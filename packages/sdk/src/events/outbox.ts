@@ -22,8 +22,13 @@ export interface OutboxRow {
 
 export interface OutboxStore {
   insert(tx: SqlTx, envelope: Envelope): Promise<void>;
-  /** Takes up to `limit` rows that are due and not claimed, for `leaseMs`. */
+  /**
+   * Takes up to `limit` rows that are due and not claimed, for `leaseMs`: the least tried first,
+   * then the oldest, so rows that keep failing never hold up new ones.
+   */
   claim(tx: SqlTx, limit: number, leaseMs: number): Promise<OutboxRow[]>;
+  /** Gives claimed rows back untouched: due at once, and the claim is not counted as a try. */
+  release(tx: SqlTx, ids: readonly string[]): Promise<void>;
   remove(tx: SqlTx, ids: readonly string[]): Promise<void>;
   /** Puts rows back for a later try. Only an error code is kept, never the envelope or a message. */
   retryLater(tx: SqlTx, ids: readonly string[], delayMs: number, errorCode: string): Promise<void>;
@@ -107,9 +112,13 @@ export interface FlushOptions {
   store: OutboxStore;
   send: SendEvent;
   limit?: number;
+  /** How long the claimed rows are this run's own. It stops sending half way through (below). */
   leaseMs?: number;
+  /** How long one event may take to send, to all its queues: 10 seconds, or less with a short lease. */
+  sendTimeoutMs?: number;
   /** Delay before the next try of a row that failed, by how many tries it has had. */
   retryDelayMs?: (attempts: number) => number;
+  now?: () => number;
 }
 
 export interface FlushResult {
@@ -124,29 +133,79 @@ const errorCodeOf = (error: unknown): string => {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : "SEND_FAILED";
 };
 
+const SEND_TIMEOUT = "SEND_TIMEOUT";
+
+/** A send that takes longer fails here; it may still land, and its consumers then drop one. */
+async function within(sending: Promise<void>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error("The queue did not answer in time"), { code: SEND_TIMEOUT }));
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([sending, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Sends what is due: claim in a short transaction, send outside any transaction (never hold a row
  * lock across a network call), then delete what was sent and put back what was not. Run it right
  * after a commit (ctx.waitUntil) and from a scheduled sweeper every minute.
+ *
+ * Sent rows are deleted only at the end, so a run that outlived its claim would have its rows sent
+ * again by the next one. It therefore starts no send once half the lease is gone (always one, so a
+ * slow database never stops everything), gives up on a send after `sendTimeoutMs`, and hands the
+ * rest back. An event can still go twice when the database is slower than the rest of the lease,
+ * when a send we gave up on lands after all, or when a run dies: consumers drop the duplicate.
+ *
+ * After one send timed out, the other claimed events of its type fail without being tried: they go
+ * to the same queues, and one that hangs may not use up the run for every other type.
  */
 export async function flushOutbox(options: FlushOptions): Promise<FlushResult> {
   const { db, store, send } = options;
-  const rows = await db.transaction((tx) =>
-    store.claim(tx, options.limit ?? 50, options.leaseMs ?? 60_000),
-  );
+  const leaseMs = options.leaseMs ?? 60_000;
+  const now = options.now ?? Date.now;
+  // Counted from before the claim: the lease starts inside it, so this never runs late.
+  const startedAt = now();
+  const rows = await db.transaction((tx) => store.claim(tx, options.limit ?? 50, leaseMs));
+  const sendTimeoutMs = options.sendTimeoutMs ?? Math.min(10_000, leaseMs / 4);
   const sent: string[] = [];
   const failed = new Map<string, { attempts: number; code: string }>();
+  const notReached: string[] = [];
+  const hanging = new Set<string>();
+  let stopped = false;
   for (const row of rows) {
+    const type = row.envelope.type;
+    if (hanging.has(type)) {
+      failed.set(row.id, { attempts: row.attempts, code: SEND_TIMEOUT });
+      continue;
+    }
+    if (stopped) {
+      notReached.push(row.id);
+      continue;
+    }
     try {
-      await send(row.envelope);
+      await within(send(row.envelope), sendTimeoutMs);
       sent.push(row.id);
     } catch (error) {
-      failed.set(row.id, { attempts: row.attempts, code: errorCodeOf(error) });
+      const code = errorCodeOf(error);
+      if (code === SEND_TIMEOUT) hanging.add(type);
+      failed.set(row.id, { attempts: row.attempts, code });
     }
+    stopped = now() - startedAt >= leaseMs / 2;
   }
   if (sent.length > 0) await db.transaction((tx) => store.remove(tx, sent));
+  // Past the lease another run may hold what is left: it is left alone, and is due again by itself.
+  const stillOurs = () => now() - startedAt < leaseMs;
+  if (notReached.length > 0 && stillOurs()) {
+    await db.transaction((tx) => store.release(tx, notReached));
+  }
   const retryDelay = options.retryDelayMs ?? defaultRetryDelay;
   for (const [id, { attempts, code }] of failed) {
+    if (!stillOurs()) break;
     await db.transaction((tx) => store.retryLater(tx, [id], retryDelay(attempts), code));
   }
   return { sent: sent.length, failed: failed.size };
@@ -197,20 +256,31 @@ export function postgresOutbox(schemaName: string): OutboxStore {
          where id in (
            select id from ${table}
            where available_at <= now() and (claimed_until is null or claimed_until < now())
-           order by id
+           order by attempts, id
            limit $1
            for update skip locked
          )
          returning id, envelope, attempts`,
         [limit, leaseMs],
       );
-      return rows.map((row) => ({
-        id: String(row["id"]),
-        envelope: (typeof row["envelope"] === "string"
-          ? JSON.parse(row["envelope"])
-          : row["envelope"]) as Envelope,
-        attempts: Number(row["attempts"]),
-      }));
+      return (
+        rows
+          .map((row) => ({
+            id: String(row["id"]),
+            envelope: (typeof row["envelope"] === "string"
+              ? JSON.parse(row["envelope"])
+              : row["envelope"]) as Envelope,
+            attempts: Number(row["attempts"]),
+          }))
+          // RETURNING keeps no order: the same one again, as text, which sorts uuids alike.
+          .sort((a, b) => a.attempts - b.attempts || (a.id < b.id ? -1 : 1))
+      );
+    },
+    async release(tx, ids) {
+      await tx.query(
+        `update ${table} set claimed_until = null, attempts = attempts - 1 where id = any($1::uuid[])`,
+        [ids],
+      );
     },
     async remove(tx, ids) {
       await tx.query(`delete from ${table} where id = any($1::uuid[])`, [ids]);

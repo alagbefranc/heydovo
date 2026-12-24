@@ -79,7 +79,7 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 - A closing or a consent whose five deliveries all fall in one outage (more than about 76 minutes) is dead-lettered, and nobody is told: nothing watches that queue (docs/PENDING.md, Step 17; before user-service's publisher ships).
 - `user.closed` is believed because of the queue it comes on, which is not signed: any service that may send to our inbox could forge one (docs/THREAT_MODEL.md, the same for every service that takes it).
 - The owner's: how late the PIN-reset email may still go (30 minutes now; a security warning may deserve a day).
-- api-gateway binds `NOTIFICATION_VENDOR_PORTAL` on staging once this Worker is there (D-181), and the vendor portal calls it.
+- api-gateway binds `NOTIFICATION_VENDOR_PORTAL` on staging since D-238 (D-181); the vendor portal does not call it yet.
 - The unit tests' fakes the real-dependency tests replace (test/helpers.ts `recipients`, `addresses`, `mailer`) retired once the rest of the paths have real tests.
 - `decideSend` (src/policy.ts) has no caller yet: wire it with the first marketing or deferrable message.
 - The button id `va:<token>:<action>` (decision 5) differs from the documented `va:<token>` (§17, `ButtonToken`'s note): docs/ALGORITHMS.md §17, packages/contracts and agent-orchestrator's parser follow (D-181).

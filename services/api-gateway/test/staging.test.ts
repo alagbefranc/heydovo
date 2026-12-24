@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, inject, it, vi } from "vitest";
 
+import workflow from "../../../.github/workflows/deploy-staging.yml?raw";
 import { errorOf, makeWorld, routeOf, routesBy } from "./helpers";
 import { STAGING_OPTIONAL } from "../src/config";
 
@@ -14,8 +15,6 @@ const ABSENT_BINDINGS = [
   "MCP_CONNECTOR_SECURE_PAGES",
   "ORDER_BOOKING_SECURE_PAGES",
   "ORDER_BOOKING_VENDOR_PORTAL",
-  "NOTIFICATION_VENDOR_PORTAL",
-  "REVIEWS_DISPUTES_VENDOR_PORTAL",
 ];
 const ABSENT = [...ABSENT_BINDINGS, "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"];
 const without = (names: readonly string[]) =>
@@ -97,6 +96,9 @@ describe("staging without the parts that are not there yet (D-143 item 1)", () =
     "AUTH_SECURITY_ADMIN_PORTAL",
     "USER_SECURE_PAGES",
     "WALLET_PAYMENTS_SECURE_PAGES",
+    // On staging, so no longer optional there (D-181 item 2, D-238).
+    "NOTIFICATION_VENDOR_PORTAL",
+    "REVIEWS_DISPUTES_VENDOR_PORTAL",
     "RATE_LIMIT_STRICT",
     "TURNSTILE_SECRET_KEY",
     "ALLOWED_ORIGINS",
@@ -138,4 +140,67 @@ describe("production and local still require everything", () => {
       expect(await healthWith({ ENVIRONMENT: environment, [name]: undefined })).toBe(503);
     },
   );
+});
+
+describe("the staging deploy (deploy-staging.yml)", () => {
+  /** Each job's steps in file order: the id, and the condition on the step, if any. */
+  const jobs = workflow
+    .slice(workflow.indexOf("\njobs:\n"))
+    .split(/^ {2}(?=[\w-]+:$)/m)
+    .slice(1)
+    .map((job) =>
+      job
+        .split(/^ {6}- /m)
+        .slice(1)
+        .map((step) => ({
+          id: /^ {8}id: (\S+)$/m.exec(step)?.[1],
+          condition: /^(?: {8})?if: (.+)$/m.exec(step)?.[1],
+        })),
+    );
+  /** The steps a condition reads. */
+  const readsOf = (condition = "") =>
+    [...condition.matchAll(/steps\.([\w-]+)\./g)].map((match) => match[1]);
+  const [deploy = []] = jobs;
+  const at = (id: string) => deploy.findIndex((step) => step.id === id);
+
+  it("deploys the gateway only once every Worker it binds on staging has deployed", () => {
+    const bound = inject("wranglerStagingServices").map((binding) =>
+      binding.service.replace(/^heydovo-/, "").replace(/-staging$/, ""),
+    );
+    const condition = deploy[at("api-gateway")]?.condition ?? "";
+    // The whole condition, not only the names in it: `!=`, `||` or a missing `!cancelled()` would
+    // let the gateway deploy too early, or skip it on every run.
+    const [first, ...terms] = condition
+      .replace(/^\$\{\{ (.*) \}\}$/, "$1")
+      .split(" && ")
+      .map((term) => term.trim());
+    expect(first).toBe("!cancelled()");
+    expect(terms.sort()).toEqual(
+      [...new Set(bound)].map((name) => `steps.${name}.outcome == 'success'`).sort(),
+    );
+  });
+
+  it("builds the two web apps that call the gateway only after it", () => {
+    for (const app of ["secure-pages-build", "vendor-portal-build"]) {
+      expect(at(app), app).toBeGreaterThan(at("api-gateway"));
+      expect(deploy[at(app)]?.condition, app).toBe(
+        "${{ !cancelled() && steps.api-gateway.outcome == 'success' }}",
+      );
+    }
+  });
+
+  it("has every step an `if:` reads earlier in the same job: a later or missing one is a silent skip", () => {
+    for (const steps of jobs) {
+      const seen = new Set<string | undefined>();
+      for (const step of steps) {
+        // A condition over several lines would hide what it reads from this test.
+        expect(step.condition ?? "", step.id).not.toMatch(/^[>|]/);
+        for (const read of readsOf(step.condition))
+          expect(seen, `${step.id ?? "a step"} reads ${read}`).toContain(read);
+        seen.add(step.id);
+      }
+    }
+    expect(jobs.length).toBe(2);
+    expect(deploy.filter((step) => readsOf(step.condition).length > 0).length).toBeGreaterThan(15);
+  });
 });
