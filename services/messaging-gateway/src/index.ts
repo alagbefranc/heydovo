@@ -1,4 +1,5 @@
 import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { kvAlerter } from "./alerts";
@@ -24,13 +25,14 @@ import { lookupRpc } from "./lookup";
 import { menuRpc } from "./menu";
 import { otpRpc } from "./otp";
 import { handleSend, reapSends } from "./outbound";
-import { handleClosed, unbuiltErasureTarget } from "./privacy";
+import { ERASURE_RETRY_SECONDS, erasureGaveUp, handleClosed } from "./privacy";
 import { publishAndReport } from "./publisher";
 import { relayRpc } from "./relay";
 import { runRetention } from "./retention";
 import { desiredFor, driftDue, runDriftCheck } from "./settings";
 import type { DriftDeps, DriftState } from "./settings";
 import { telnyxSender } from "./telnyx-send";
+import { userServiceErasureTarget } from "./user-service";
 import { importPublicKey } from "./verify";
 import { runWatch } from "./watch";
 import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
@@ -61,12 +63,9 @@ import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
  *   when texts or model use pass a limit of src/limits.ts.
  */
 
-/**
- * Erasure waits on user-service (or on a photo copy, or a message arriving meanwhile): spaced out,
- * so its 5 deliveries (wrangler.jsonc max_retries 4) cover about an hour before the dead-letter
- * queue.
- */
-const ERASURE_RETRY_SECONDS = 900;
+/** Queue messages that ask for an erasure (src/privacy.ts); the others are texts to send. */
+const isClosing = (message: Message): boolean =>
+  (message.body as { type?: unknown } | null)?.type === "user.closed";
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
 
@@ -100,7 +99,7 @@ function ownNumbersOf(env: Env, config: Config, log: Logger): readonly string[] 
 
 const publishNow = (env: Env, log: Logger) =>
   publishAndReport(
-    postgresDb(hyperdriveConnect(env.HYPERDRIVE)),
+    postgresDb(hyperdriveConnect(env.HYPERDRIVE, log)),
     env as unknown as Record<string, unknown>,
     log,
   );
@@ -126,7 +125,7 @@ async function retain(env: Env, log: Logger): Promise<void> {
   try {
     const kv = env.OPS_KV;
     await runRetention({
-      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, log)),
       media: env.MEDIA_BUCKET,
       state: { get: (key) => kv.get(key), put: (key, value) => kv.put(key, value) },
       now: () => Date.now(),
@@ -169,7 +168,7 @@ async function checkDrift(env: Env, scheduledTime: number, base: Logger): Promis
       log.error("telnyx_drift_refused", { reason: desired });
       return;
     }
-    const relayStore = postgresRelayStore(hyperdriveConnect(env.HYPERDRIVE));
+    const relayStore = postgresRelayStore(hyperdriveConnect(env.HYPERDRIVE, log));
     const deps: DriftDeps = {
       apiKey: config.TELNYX_API_KEY,
       fetch: (url, init) => fetch(url, init),
@@ -251,7 +250,7 @@ export class AuthSecurityCodeApi extends WorkerEntrypoint<Env> {
       }
       log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
       return {
-        store: postgresStore(hyperdriveConnect(this.env.HYPERDRIVE)),
+        store: postgresStore(hyperdriveConnect(this.env.HYPERDRIVE, log)),
         sender: sender(config),
         optOutKey: config.OPT_OUT_HASH_KEY,
         now: () => Date.now(),
@@ -282,7 +281,7 @@ export class AgentOrchestratorRelayApi extends WorkerEntrypoint<Env> {
         apiKey: config.TELNYX_API_KEY,
         fetch: (url, init) => fetch(url, init),
         now: () => Date.now(),
-        store: postgresRelayStore(hyperdriveConnect(this.env.HYPERDRIVE)),
+        store: postgresRelayStore(hyperdriveConnect(this.env.HYPERDRIVE, log)),
         hashKey: config.OPT_OUT_HASH_KEY,
         log,
         alert: kvAlerter(this.env.OPS_KV, () => Date.now(), log),
@@ -330,7 +329,7 @@ export default {
         }
         const response = await handleBlooioWebhook(
           {
-            store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+            store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, log)),
             now: () => Date.now(),
             log,
             optOutKey: config.OPT_OUT_HASH_KEY,
@@ -355,7 +354,7 @@ export default {
       }
       const response = await handleWebhook(
         {
-          store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+          store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, log)),
           now: () => Date.now(),
           log,
           publicKey: await publicKey,
@@ -397,7 +396,7 @@ export default {
       return;
     }
     const deps = {
-      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, log)),
       now: () => Date.now(),
       log: createLogger({
         service: config.SERVICE_NAME,
@@ -412,28 +411,37 @@ export default {
     };
     const erasure = {
       store: deps.store,
-      // shortcut: user-service's getErasureTarget is not built yet (D-119 item 3): fails closed.
-      target: unbuiltErasureTarget,
+      target: userServiceErasureTarget(env.USER_SERVICE as unknown as RpcStub),
       media: env.MEDIA_BUCKET,
       hashKey: config.OPT_OUT_HASH_KEY,
       now: deps.now,
       log: deps.log,
+      alert: kvAlerter(env.OPS_KV, deps.now, deps.log),
     };
-    for (const message of batch.messages) {
-      const closed = (message.body as { type?: unknown } | null)?.type === "user.closed";
-      const delaySeconds = closed ? ERASURE_RETRY_SECONDS : 30;
+    // Texts first: a closing can wait 9 seconds on user-service, and a text can be a PIN link.
+    for (const message of batch.messages.filter((m) => !isClosing(m))) {
       try {
-        const decision = closed
-          ? await handleClosed(erasure, message.body)
-          : await handleSend(deps, message.body, message.attempts);
+        const decision = await handleSend(deps, message.body, message.attempts);
         if (decision === "ack") message.ack();
-        else message.retry({ delaySeconds });
+        else message.retry({ delaySeconds: 30 });
       } catch (error) {
-        deps.log.error(closed ? "erasure_failed" : "send_store_failed", {
-          errorType: (error as Error).name,
-        });
-        message.retry({ delaySeconds });
+        deps.log.error("send_store_failed", { errorType: (error as Error).name });
+        message.retry({ delaySeconds: 30 });
       }
+    }
+    for (const message of batch.messages.filter(isClosing)) {
+      try {
+        if ((await handleClosed(erasure, message.body, message.timestamp)) === "ack") {
+          message.ack();
+          continue;
+        }
+      } catch (error) {
+        deps.log.error("erasure_failed", { errorType: (error as Error).name });
+      }
+      const delaySeconds = ERASURE_RETRY_SECONDS[message.attempts - 1];
+      // No wait left: this was the last delivery, and the retry sends it to the dead-letter queue.
+      if (delaySeconds === undefined) await erasureGaveUp(erasure, message.body, message.id);
+      message.retry({ delaySeconds: delaySeconds ?? 0 });
     }
     publishLater(env, ctx, deps.log);
   },
@@ -441,7 +449,7 @@ export default {
   async scheduled(controller, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     const deps = {
-      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, log)),
       now: () => Date.now(),
       log,
     };
@@ -465,7 +473,7 @@ export default {
     if (driftDue(controller.scheduledTime)) {
       await runWatch({
         ...deps,
-        model: postgresModelUse(hyperdriveConnect(env.HYPERDRIVE)),
+        model: postgresModelUse(hyperdriveConnect(env.HYPERDRIVE, log)),
         state: opsState(env.OPS_KV),
         alert: kvAlerter(env.OPS_KV, () => Date.now(), log),
       });

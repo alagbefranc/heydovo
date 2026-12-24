@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as db from "../src/db";
 import { postgresRelayStore, postgresStore } from "../src/db";
 import type { Connection } from "../src/db";
+import { createLogger } from "../src/lib/logger";
 import pgtap from "../../../infra/db/tests/21_messaging_inbound.sql?raw";
 import pgtap22 from "../../../infra/db/tests/22_messaging_sending.sql?raw";
 import pgtap23 from "../../../infra/db/tests/23_messaging_relay.sql?raw";
@@ -241,5 +242,39 @@ describe("the data module", () => {
     expect(values(db.RETAIN_OUTBOUND_SQL)).toEqual([before, 1000]);
     expect(values(db.RETAIN_CONTACTS_SQL)).toEqual([before, 1000]);
     expect(values(db.RETAIN_RELAY_USAGE_SQL)).toEqual(["2026-11-03", 1000]);
+  });
+});
+
+describe("the Hyperdrive client's error listener", () => {
+  const capture = () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "messaging-gateway",
+      correlationId: "c",
+      sink: (line) => lines.push(line),
+    });
+    return { lines, log };
+  };
+
+  it("warns with the SQLSTATE and the error's type only, never its message", () => {
+    const { lines, log } = capture();
+    const onError = db.clientErrorListener(log, () => false);
+    onError(Object.assign(new Error("password failed for svc_x at 10.0.0.1"), { code: "28P01" }));
+    onError(Object.assign(new Error("x"), { name: "Error at 10.0.0.1", code: "EPIPE" }));
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      level: "warn",
+      message: "db_client_error",
+      sqlState: "28P01",
+      errorType: "Error",
+    });
+    expect(JSON.parse(lines[1] ?? "{}")).toMatchObject({ errorType: "unknown" });
+    expect(JSON.parse(lines[1] ?? "{}")).not.toHaveProperty("sqlState");
+    expect(lines.join("\n")).not.toMatch(/password|10\.0\.0\.1/);
+  });
+
+  it("stays quiet once the client was ended (pg-cloudflare reports the closed socket)", () => {
+    const { lines, log } = capture();
+    db.clientErrorListener(log, () => true)(new TypeError("This socket has been closed."));
+    expect(lines).toEqual([]);
   });
 });

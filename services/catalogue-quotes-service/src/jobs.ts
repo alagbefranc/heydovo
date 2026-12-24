@@ -1,10 +1,11 @@
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { expireImports } from "./imports";
 import { expireQuotes } from "./quotes";
 
 /**
  * The scheduled work (wrangler.jsonc crons):
- * - every minute: the embedding jobs (§2) and quote expiry;
+ * - every minute: the embedding jobs (§2), quote expiry, and imports past their 30 days (D-221);
  * - daily: retention (§22).
  * Each part runs on its own, so one failing does not stop the others (logged, tried again on the
  * next run).
@@ -80,6 +81,7 @@ export async function runMinute(deps: Deps, correlationId: string): Promise<void
   for (const [name, work] of [
     ["embeddings", () => runEmbeddings(deps, correlationId)],
     ["quote_expiry", () => expireQuotes(deps, correlationId)],
+    ["import_expiry", () => expireImports(deps, correlationId)],
   ] as const) {
     try {
       await work();

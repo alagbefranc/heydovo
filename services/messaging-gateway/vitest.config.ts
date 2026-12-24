@@ -23,6 +23,11 @@ export default defineConfig({
           HEYDOVO_NUMBER_E164: FAKE_OUR_NUMBER,
           TELNYX_MESSAGING_PROFILE_ID: FAKE_PROFILE_ID,
         },
+        // user-service does not run in these tests: its binding answers nothing over RPC, so the
+        // real configuration fails closed. test/integration runs its real Worker.
+        serviceBindings: {
+          USER_SERVICE: () => new Response("not running in unit tests", { status: 503 }),
+        },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },
     }),
@@ -30,6 +35,7 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    exclude: ["test/integration/**"],
     testTimeout: 30_000,
     // The webhook's signature check and the opt-out record: the critical floor (docs/TESTING.md).
     coverage: { thresholds: coverageThresholds.critical },

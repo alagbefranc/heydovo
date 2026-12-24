@@ -8,6 +8,8 @@ import type { Deps, Embedder, PhotoStorage, Pictures } from "../src/deps";
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
+import { RESTRICTED_WORDS } from "../src/restricted-words";
+import type { RestrictedWords } from "../src/restricted-words";
 import { createMemoryStore } from "./memory-store";
 
 export const meta = () => ({ correlationId: uuidv7() });
@@ -148,7 +150,7 @@ export function fakePhotos() {
 }
 
 /** Everything the handlers need, in memory, with vendor-service as packages/sdk's typed fake. */
-export function setup(options: { embedder?: Embedder } = {}) {
+export function setup(options: { embedder?: Embedder; restricted?: RestrictedWords } = {}) {
   let clock = START;
   const now = () => clock;
   const memory = createMemoryStore(now);
@@ -216,6 +218,7 @@ export function setup(options: { embedder?: Embedder } = {}) {
     embedder: options.embedder,
     pictures,
     photos,
+    restricted: options.restricted ?? RESTRICTED_WORDS,
   };
   const h = createHandlers(deps);
 

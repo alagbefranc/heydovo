@@ -237,13 +237,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
-      # messaging-gateway (step 8): binds no other Worker, so it needs only the binding check. Its
-      # route serves Telnyx's webhook. No /health check here: the Worker refuses to serve until its
-      # secrets are set after the first deploy (docs/PENDING.md). ops-monitor's HEALTH_URLS lists it:
-      # a later merge that adds a required secret makes it answer 503 (a DOWN email) until it is set.
+      # messaging-gateway (step 8): binds user-service (MessagingErasureApi, D-235), so it deploys
+      # only once user-service has. Its route serves Telnyx's webhook. No /health check here: the
+      # Worker refuses to serve until its secrets are set after the first deploy (docs/PENDING.md).
+      # ops-monitor's HEALTH_URLS lists it: a later merge that adds a required secret makes it
+      # answer 503 (a DOWN email) until it is set.
       - name: Deploy messaging-gateway
         id: messaging-gateway
-        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.user-service.outcome == 'success' }}
         working-directory: services/messaging-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
