@@ -171,12 +171,13 @@ export function service(start: Partial<Held>[] = []) {
         .sort((a, b) => (keyOf(a) < keyOf(b) ? 1 : -1))
         .filter((row) => cursor === undefined || keyOf(row) < cursor);
       const last = all[limit - 1];
-      // What the contract does not name (a brand, a tax type) does not leave the service.
+      // What the contract does not name (a tax type) does not leave the service. Nor does the brand,
+      // which it names since D-241 and the service does not answer in this list yet.
       return ok(
         JSON.parse(
           JSON.stringify(
             listVendorProducts.output.parse({
-              items: all.slice(0, limit).map(({ id, imageKey: _, ...row }) => ({
+              items: all.slice(0, limit).map(({ id, imageKey: _, brand: _brand, ...row }) => ({
                 productId: id,
                 ...row,
               })),

@@ -829,8 +829,15 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   startEmailCode: {
     input: {
-      valid: [{ token }],
-      invalid: [{}, { token, userId: sample.userId }, { token, email: "person@example.com" }],
+      // Without a key, as every page sends it today (D-241).
+      valid: [{ token }, { token, idempotencyKey: key }],
+      invalid: [
+        {},
+        { token, userId: sample.userId },
+        { token, email: "person@example.com" },
+        { token, idempotencyKey: "" },
+        { idempotencyKey: key },
+      ],
     },
     output: {
       valid: [{ expiresAt: sample.later }],

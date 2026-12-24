@@ -837,6 +837,38 @@ describe("compensateVendor (D-022): the prepared items, once, never above what t
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+
+  it("no_courier (D-241) moves nothing until the wallet takes it: the store's part and the customer's together", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await placeHold(t);
+    const input = { refType: "order" as const, refId, reasonKind: "no_courier" as const };
+    await expect(
+      t.h.compensateVendor(
+        { ...input, vendorId: VENDOR, amountCents: 3800, idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(
+      t.h.refund(
+        { ...input, amountCents: 5182, reason: "no courier", idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(t.db.balanceOf("refund_expense")).toBe(0);
+    // Nothing was kept: the store is still paid under today's reason.
+    await t.h.compensateVendor(
+      {
+        ...input,
+        vendorId: VENDOR,
+        reasonKind: "over_cap_cancel",
+        amountCents: 3800,
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    expect(t.db.balanceOf("refund_expense")).toBe(3800);
+  });
 });
 
 describe("no prepaid wallet (D-089): the old methods answer as a wallet that holds nothing", () => {

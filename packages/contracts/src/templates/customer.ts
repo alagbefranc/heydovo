@@ -431,6 +431,49 @@ const CancelReason = z.enum([
   "not_ready",
 ]);
 
+const NoCourierVars = z.strictObject({
+  ref: OrderRef,
+  vendorName: text(80),
+  pickupRefundCents: Cents,
+  cancelRefundCents: Cents,
+  /**
+   * Whole hours until the event's `replyBy` when the message is written, rounded down, so it never
+   * promises more than there is; 0 is less than an hour. After `replyBy` it is not sent.
+   */
+  hoursLeft: z.int().min(0).max(24),
+});
+type NoCourierVars = z.output<typeof NoCourierVars>;
+
+function noCourierEn(v: NoCourierVars): string {
+  const pickup =
+    v.pickupRefundCents === 0
+      ? ""
+      : ` and get ${money(v.pickupRefundCents, "en")} back for the delivery`;
+  const full = v.cancelRefundCents === 0 ? "" : `, ${money(v.cancelRefundCents, "en")}`;
+  const looking =
+    v.hoursLeft === 0
+      ? "a little longer"
+      : v.hoursLeft === 1
+        ? "for 1 more hour"
+        : `for ${v.hoursLeft} more hours`;
+  return `Order ${v.ref} from ${v.vendorName} is ready, but we can't find a driver. You can pick it up at the store${pickup}, or we can cancel it and refund you in full${full}. If I don't hear from you, we'll keep looking ${looking}, then cancel it with the full refund. Which would you like?`;
+}
+
+function noCourierFr(v: NoCourierVars): string {
+  const pickup =
+    v.pickupRefundCents === 0
+      ? ""
+      : ` et récupérer ${money(v.pickupRefundCents, "fr")} pour la livraison`;
+  const full = v.cancelRefundCents === 0 ? "" : `, ${money(v.cancelRefundCents, "fr")}`;
+  const looking =
+    v.hoursLeft === 0
+      ? "un peu"
+      : v.hoursLeft === 1
+        ? "pendant 1 heure"
+        : `pendant ${v.hoursLeft} heures`;
+  return `La commande ${v.ref} de ${v.vendorName} est prête, mais nous ne trouvons pas de livreur. Vous pouvez passer la chercher au commerce${pickup}, ou nous pouvons l'annuler et vous rembourser au complet${full}. Sans réponse de votre part, nous chercherons encore ${looking}, puis nous l'annulerons avec le remboursement complet. Que préférez-vous?`;
+}
+
 // --- Safety --------------------------------------------------------------------------------------
 
 const hazardEn = {
@@ -1244,6 +1287,25 @@ export const customerTemplates = defineTemplates({
           `${museAskFr(v).replace(/ :$/, ".")} Le lien expire dans ${v.expiresMinutes} min. ${MUSE_NOT_ASKED_FR}`,
       },
       buttons: [{ kind: "open_link", label: { en: "Open secure page", fr: "Ouvrir la page" } }],
+    },
+    whatsappUtility: true,
+  }),
+
+  /**
+   * No courier can be had for a ready order (order-booking's `delivery.no_courier`, D-241): pickup,
+   * or cancel with everything back; with no answer we keep looking until the event's `replyBy`. The
+   * reply is matched in code and goes to `chooseOverCapOption`. An amount of 0 is left out.
+   */
+  "delivery.no_courier": template({
+    audience: "customer",
+    vars: NoCourierVars,
+    text: { en: noCourierEn, fr: noCourierFr },
+    rich: {
+      text: { en: noCourierEn, fr: noCourierFr },
+      buttons: [
+        { kind: "pickup", label: { en: "Pick it up", fr: "Passer la chercher" } },
+        { kind: "cancel", label: { en: "Cancel order", fr: "Annuler la commande" } },
+      ],
     },
     whatsappUtility: true,
   }),

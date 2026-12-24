@@ -533,6 +533,46 @@ export const TEMPLATE_FIXTURES: {
     valid: [{ ref: "D4821" }],
     invalid: [{ ref: "d4821" }, {}],
   },
+  "delivery.no_courier": {
+    valid: [
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        hoursLeft: 2,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 0,
+        cancelRefundCents: 3447,
+        hoursLeft: 1,
+      },
+    ],
+    invalid: [
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        hoursLeft: -1,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 7.34,
+        cancelRefundCents: 3447,
+        hoursLeft: 2,
+      },
+    ],
+  },
   "marketing.footer_stop": {
     valid: [{}],
     invalid: [{ keyword: "STOP" }, null],
