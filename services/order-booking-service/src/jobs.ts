@@ -1,5 +1,6 @@
+import { tellStaff } from "./alerts";
 import { autoBookingStep, autoStep } from "./auto";
-import { bookCourier, overCapTimeout } from "./courier";
+import { bookCourier, courierDue, overCapTimeout, waitsForCourier } from "./courier";
 import { holdDeadline } from "./deadline";
 import { finalStep } from "./final";
 import { SYSTEM, transition } from "./deps";
@@ -16,15 +17,17 @@ import {
 import { unclaim, withBooking, withOrder } from "./orders";
 import type { BookingRow, OrderRow } from "./store";
 import { retain } from "./privacy";
+import { dueNow, untaken } from "./retry";
 import { settle } from "./settle";
 import { autoCancel } from "./vendor";
 
 /**
  * The timeouts and retries of `OrderWorkflow` (services/order-booking-service/CLAUDE.md), run by
  * the minute's cron as one sweep: an unconfirmed summary or an unpaid link expires, an order not
- * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried, an
- * over-cap choice past its time is decided (D-037), a wallet step that failed is taken again with
- * its own key, and an order still holding its card authorisation 6 days after CONFIRMED is
+ * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried (less
+ * and less often, src/courier.ts), an over-cap choice past its time is decided (D-037), a wallet step
+ * that failed is taken again with its own key (src/retry.ts), staff are told of what stays undone or
+ * was refused for good (src/alerts.ts), and an order still holding its card authorisation 6 days after CONFIRMED is
  * cancelled with everything given back (src/deadline.ts; option C, 2026-12-08, D-165). Each step
  * re-checks the order under its lock, so the sweep, an event and a person acting at the same moment
  * still change it once. One order's failure never stops the rest.
@@ -36,6 +39,10 @@ const MAX_PAGES = 25;
 export async function runDue(deps: Deps, correlationId: string): Promise<void> {
   const log = deps.logger(correlationId);
   const settings = await deps.settings();
+  // First, whatever the tries below take: what the last sweep, and people since, left undone.
+  await tellStaff(deps, correlationId).catch(() => {
+    log.warn("staff alerts failed");
+  });
   // Every open order, a page at a time by id, so no order waits behind 200 others for ever.
   let after: string | undefined;
   for (let page = 0; ; page++) {
@@ -71,9 +78,7 @@ async function step(
   const log = deps.logger(correlationId);
   const now = deps.now();
   try {
-    if (order.settlements.some((s) => s.done !== true)) {
-      await settle(deps, order.id, correlationId);
-    }
+    if (dueNow(order.settlements, now)) await settle(deps, order.id, correlationId);
     // First, so a stalled order never runs past its card authorisation (option C, 2026-12-08).
     if (await holdDeadline(deps, order, correlationId)) return;
     const summaryOver = order.summaryShownAt.getTime() + settings.summaryTtlMin * 60_000;
@@ -106,8 +111,8 @@ async function step(
         else await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" });
       });
       if (late) await settle(deps, order.id, correlationId);
-    } else if (order.status === "READY" && order.courierPending) {
-      await bookCourier(deps, order.id, correlationId);
+    } else if (waitsForCourier(order)) {
+      if (courierDue(order, now)) await bookCourier(deps, order.id, correlationId);
     } else if (order.status === "READY" && order.overCap !== undefined) {
       await overCapTimeout(deps, order.id, correlationId);
     }
@@ -144,9 +149,9 @@ async function expireBookings(
     const bookings = await deps.store.tx(SYSTEM, (tx) => tx.openBookings(PAGE, after));
     for (const booking of bookings) {
       try {
-        if (booking.settlements.some((s) => s.done !== true)) {
+        if (dueNow(booking.settlements, deps.now())) {
           await settleBooking(deps, booking.id, correlationId);
-        } else if (booking.status === "DONE") {
+        } else if (booking.status === "DONE" && !booking.settlements.some(untaken)) {
           // Charged, and the move to COMPLETED lost between two commits (review M1a).
           await completeIfCharged(deps, booking.id, correlationId);
         }

@@ -525,7 +525,8 @@ describe("a step at the deadline that fails", () => {
     const order = t.order(d.draftId);
     expect(order.status).toBe("CANCELLED");
     expect(order.settlements).toEqual([
-      expect.objectContaining({ key: `${d.draftId}:hold-deadline`, done: true, refused: true }),
+      // Not done until staff are told, at the next sweep.
+      expect.objectContaining({ key: `${d.draftId}:hold-deadline`, refused: true }),
       expect.objectContaining({ key: `${d.draftId}:compensate`, done: true }),
       expect.objectContaining({ key: `${d.draftId}:cancel-delivery`, done: true }),
     ]);
@@ -535,6 +536,8 @@ describe("a step at the deadline that fails", () => {
     ]);
     await expectNothingTwice(t, d.draftId);
     expect(t.calls(t.fakes.wallet, "release")).toHaveLength(1);
+    expect(t.order(d.draftId).settlements.every((s) => s.done === true)).toBe(true);
+    expect(t.alerts.map((a) => a.record["kind"])).toEqual(["settlement_refused"]);
   });
 
   it("a cancellation that fails is logged at error each time it is tried, and goes through once it can", async () => {
@@ -762,6 +765,22 @@ describe("holding an authorisation it cannot end: ops told once an hour from the
     await t.h.runDue(SWEEP);
     expect(t.order(d.draftId).status).toBe("UNCLAIMED");
     await hourly(t, d.draftId);
+  });
+
+  it("a charge refused for good is not one still to take, even while staff cannot be told of it", async () => {
+    const t = setup();
+    t.control.fails.capture = "CONFLICT";
+    t.control.kvFails = true;
+    const d = await ready(t, { fulfilment: "pickup" });
+    t.advance(121 * MINUTE);
+    await t.h.runDue(SWEEP);
+    expect(t.order(d.draftId).status).toBe("UNCLAIMED");
+    const charge = () => must(t.order(d.draftId).settlements.find((s) => s.kind === "capture"));
+    expect(charge().refused).toBe(true);
+    await sweepAt(t, deadlineOf(t, d.draftId));
+    await sweepAt(t, deadlineOf(t, d.draftId) + HOUR);
+    expect(charge().done).toBeUndefined();
+    expect(coded(t, "hold_deadline_not_cancellable")).toEqual([]);
   });
 
   it("a closed order whose only step left is a release is not reported: a lapse gives that money back anyway", async () => {
