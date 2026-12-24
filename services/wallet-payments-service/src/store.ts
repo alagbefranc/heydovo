@@ -103,6 +103,8 @@ export interface RefundRow {
   refType: RefType;
   refId: string;
   itemId?: string | undefined;
+  /** The payment given back (D-223); absent: the whole ref. */
+  part?: Part | undefined;
   reasonKind: string;
   amountCents: number;
   pointsReturned: number;
@@ -158,6 +160,8 @@ export interface PayoutRow {
   status: "pending" | "sent" | "failed";
   createdAt: Date;
   sentAt?: Date | undefined;
+  /** When a run last took it to send `amountCents`; absent once Stripe refused that for good. */
+  claimedAt?: Date | undefined;
 }
 
 export interface LedgerPost {

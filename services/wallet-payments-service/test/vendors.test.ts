@@ -6,6 +6,7 @@ import { buildEnvelope } from "@heydovo/sdk";
 
 import { uuidv7 } from "../src/lib/ids";
 import { refuse } from "../src/refuse";
+import { StripeError } from "../src/stripe";
 import {
   harness,
   homeWeek,
@@ -201,6 +202,189 @@ describe("payouts never pay twice (review High 1)", () => {
     await t.h.runPayouts({ period, idempotencyKey: key() }, meta());
     expect(t.stripe.transfers.map((x) => x.amount)).toEqual([2800]);
     expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(0);
+  });
+});
+
+describe("two payout runs at once pay a store once (D-223)", () => {
+  const MINUTE = 60_000;
+  const period = { from: day(NOW - DAY), to: day(NOW + DAY) };
+  const run = (t: Harness) => t.h.runPayouts({ period, idempotencyKey: key() }, meta());
+  const lessDue = (t: Harness, refId: string) =>
+    t.h.refund(
+      {
+        refType: "order",
+        refId,
+        amountCents: 1000,
+        reasonKind: "vendor_declined",
+        reason: "out of stock",
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+  /** 3800 due to a store with a payout account. */
+  async function due() {
+    const t = harness();
+    withCard(t);
+    t.db.seed.connect(VENDOR, "acct_fakeVENDOR01");
+    const refId = await sale(t, 4000);
+    t.advance(10 * DAY);
+    return { t, refId };
+  }
+  /** The next transfer waits at Stripe's door until `go`; `reached` resolves once it is there. */
+  function holdTransfer(t: Harness) {
+    const real = t.deps.stripe.createTransfer.bind(t.deps.stripe);
+    const signal = () => {
+      const s = { done: (): void => undefined, wait: Promise.resolve() };
+      s.wait = new Promise((resolve) => {
+        s.done = resolve;
+      });
+      return s;
+    };
+    const reached = signal();
+    const gate = signal();
+    t.deps.stripe.createTransfer = async (input) => {
+      t.deps.stripe.createTransfer = real;
+      reached.done();
+      await gate.wait;
+      return real(input);
+    };
+    return { reached: reached.wait, go: gate.done };
+  }
+  const paid = (t: Harness) => t.stripe.transfers.map((x) => x.amount);
+
+  it("a run that finds another one paying the store leaves it alone, whatever is due by then", async () => {
+    const { t, refId } = await due();
+    const slow = holdTransfer(t);
+    const first = run(t);
+    await slow.reached;
+    await lessDue(t, refId);
+    await run(t);
+    expect(paid(t)).toEqual([]);
+    slow.go();
+    await first;
+    expect(paid(t)).toEqual([3800]);
+    expect(t.db.eventsOf("payout.sent")).toHaveLength(1);
+    // What the store was paid too much comes off its next payout.
+    expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(1000);
+  });
+
+  it("a run that died while paying is taken over after 10 minutes, not before", async () => {
+    const { t } = await due();
+    const dead = holdTransfer(t);
+    void run(t);
+    await dead.reached;
+    t.advance(10 * MINUTE - 1);
+    await run(t);
+    expect(paid(t)).toEqual([]);
+    t.advance(1);
+    await run(t);
+    expect(paid(t)).toEqual([3800]);
+    expect(t.db.eventsOf("payout.sent")).toHaveLength(1);
+  });
+
+  it("a transfer whose answer never came may still arrive: no other amount is sent for 10 minutes", async () => {
+    const { t, refId } = await due();
+    const real = t.deps.stripe.createTransfer.bind(t.deps.stripe);
+    let arrive = () => Promise.resolve();
+    t.deps.stripe.createTransfer = (input) => {
+      t.deps.stripe.createTransfer = real;
+      arrive = async () => {
+        await real(input);
+      };
+      return Promise.reject(new StripeError("unavailable"));
+    };
+    await run(t);
+    expect(t.db.eventsOf("payout.failed")).toHaveLength(1);
+    await lessDue(t, refId);
+    await run(t);
+    expect(paid(t)).toEqual([]);
+    await arrive();
+    t.advance(10 * MINUTE);
+    await run(t);
+    expect(paid(t)).toEqual([3800]);
+    expect(t.db.eventsOf("payout.sent")).toHaveLength(1);
+  });
+
+  it("a second transfer that happens all the same is logged as an error, never passed over", async () => {
+    const { t, refId } = await due();
+    const slow = holdTransfer(t);
+    const first = run(t);
+    await slow.reached;
+    t.advance(10 * MINUTE);
+    await lessDue(t, refId);
+    await run(t);
+    slow.go();
+    await first;
+    expect(paid(t)).toEqual([2800, 3800]);
+    const line = t.logs.find((l) => l.includes("payout_sent_twice"));
+    expect(line).toContain('"level":"error"');
+  });
+
+  it("Stripe refused the transfer: nothing left, so the next run pays at once, whatever is due by then", async () => {
+    const { t, refId } = await due();
+    t.stripe.failNext("createTransfer", "invalid");
+    await run(t);
+    await lessDue(t, refId);
+    await run(t);
+    expect(paid(t)).toEqual([2800]);
+  });
+
+  it("Stripe refused only to list transfers: one may still be on its way, so no other amount is sent", async () => {
+    const { t, refId } = await due();
+    const real = t.deps.stripe.createTransfer.bind(t.deps.stripe);
+    let arrive = () => Promise.resolve();
+    t.deps.stripe.createTransfer = (input) => {
+      t.deps.stripe.createTransfer = real;
+      arrive = async () => {
+        await real(input);
+      };
+      return Promise.reject(new StripeError("unavailable"));
+    };
+    await run(t);
+    t.stripe.failNext("transferInGroup", "invalid");
+    await run(t);
+    await lessDue(t, refId);
+    await run(t);
+    expect(paid(t)).toEqual([]);
+    await arrive();
+    t.advance(10 * MINUTE);
+    await run(t);
+    expect(paid(t)).toEqual([3800]);
+  });
+
+  it("a run that fails after another took its payout over changes nothing under it", async () => {
+    const { t } = await due();
+    const slow = holdTransfer(t);
+    const first = run(t);
+    await slow.reached;
+    t.advance(10 * MINUTE);
+    const taker = holdTransfer(t);
+    const second = run(t);
+    await taker.reached;
+    t.stripe.failNext("createTransfer", "invalid");
+    slow.go();
+    await first;
+    expect(t.db.eventsOf("payout.failed")).toEqual([]);
+    await run(t);
+    expect(paid(t)).toEqual([]);
+    taker.go();
+    await second;
+    expect(paid(t)).toEqual([3800]);
+    expect(t.db.eventsOf("payout.sent")).toHaveLength(1);
+  });
+
+  it("the run's key: asked again it runs nothing; for another period it is refused", async () => {
+    const { t } = await due();
+    const idempotencyKey = key();
+    t.stripe.failNext("createTransfer", "invalid");
+    const out = await t.h.runPayouts({ period, idempotencyKey }, meta());
+    expect(await t.h.runPayouts({ period, idempotencyKey }, meta())).toEqual(out);
+    expect(paid(t)).toEqual([]);
+    await expect(
+      t.h.runPayouts({ period: { ...period, to: day(NOW + 2 * DAY) }, idempotencyKey }, meta()),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    await run(t);
+    expect(paid(t)).toEqual([3800]);
   });
 });
 

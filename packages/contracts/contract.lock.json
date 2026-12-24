@@ -1209,7 +1209,7 @@
   },
   "rpc:wallet-payments-service.refund@1": {
     "status": "draft",
-    "fingerprint": "479cf4bfaa005101"
+    "fingerprint": "57bad67be1b13ab4"
   },
   "rpc:wallet-payments-service.release@1": {
     "status": "draft",
