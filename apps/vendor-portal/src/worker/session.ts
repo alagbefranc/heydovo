@@ -88,12 +88,14 @@ export interface TokenClaims {
   sessionId?: string;
   /** Whether `app_metadata` names a store or a role (vendor-service writes both, docs/AUTH.md §3). */
   store: boolean;
+  /** `app_metadata.vendor_role` (owner, manager or staff), when it is a word. */
+  role?: string;
 }
 
 /**
- * The claims the Worker needs from a token Supabase just gave it (whether it is AAL2, when it
- * expires). The signature is not checked here: these tokens come straight from Supabase over TLS,
- * and api-gateway (through auth-security) checks every one it is sent.
+ * The claims the Worker needs from a token (whether it is AAL2, when it expires, the person's
+ * role). The signature is not checked here: a token comes straight from Supabase over TLS or from
+ * its own cookie, and api-gateway (through auth-security) checks every one it is sent.
  */
 export function tokenClaims(jwt: string): TokenClaims | null {
   const parts = jwt.split(".");
@@ -113,6 +115,7 @@ export function tokenClaims(jwt: string): TokenClaims | null {
     if (typeof p["aal"] === "string") claims.aal = p["aal"];
     if (typeof p["exp"] === "number") claims.exp = p["exp"];
     if (typeof p["session_id"] === "string") claims.sessionId = p["session_id"];
+    if (typeof role === "string") claims.role = role;
     return claims;
   } catch {
     return null;

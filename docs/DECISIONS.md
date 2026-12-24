@@ -2739,3 +2739,19 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Known limit, the database can still fill up:** ten minutes after the cap, eight services held 5 each and the database had 48 connections open (43 ours) of the 57 it can give. All 13 configs in use today, at 5 each, would need 65. So the cap stops one busy service from taking everything, but not all of them being busy at once, and analytics would add 5 more. The fix for that is Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. All 14 configs and Supabase's own then fit (about 75 of 87). It costs money, so it is the owner's choice (docs/PENDING.md); analytics-service waits for it.
 - **Review (2026-12-24, one independent review, no Critical or High):** it corrected the first count here (it had included the database's own background processes) and found two places that hold a connection while they call another service, which matters more with 5 than with 60 (docs/PENDING.md).
 - **Files:** scripts/db-roles.py and its test, infra/CLAUDE.md. No migration, no contract change, no new dependency.
+
+### D-228 Earnings: the page (2026-12-24)
+- **Who decided:** the owner approved the redesign this page belongs to (D-207, D-208), and D-167 Q3 keeps earnings to the owner. Where nothing was said, Claude chose; those points are marked (C) and can be changed.
+- **Decision:**
+  1. One page, `/[lang]/earnings`: a month's statement, and beside it the payouts. In the menu for an approved, paused or closed store; on a phone, in the menu behind More. (C)
+  2. "You earned" is sales and their tax, less our fee and refunds, and says "tax included", as the balance beside it does: a refund holds the tax given back (D-220), so leaving the tax out would show a fully refunded sale as a loss. Home's week adds up the same way, with the tax as its own row. A month below zero says that more was refunded than earned. (C)
+  3. Only the owner sees statements and payouts, refused at the service too; a manager keeps this week's figures on Home (D-220; D-167 Q3).
+  4. The Earnings item is in the owner's menu only (D-167 Q3). A manager or staff member who opens the address is told kindly that it is the owner's. The portal's Worker tells the page whose session it is with one header on its own answers (`X-VP-Owner`), which decides the menu and nothing else.
+  5. A month is the store's own, midnight to midnight (D-220), in the timezone of the wallet's first answer, kept while the page is open. (C)
+  6. No chart and no lime button: four figures read faster as a list, and nothing here is a next step. (C)
+  7. "No sales yet" shows only when every month back to the store's first is empty, nothing is owed and nothing was ever paid. (C)
+  8. Not shown: the fee's rate (the backend returns amounts only); a month's "paid out" sum (the backend's counts every payout whose days touch the month); the next payout's date (never returned). (C)
+  9. A payout that was not sent or did not go through says its money is still counted in "Not paid out yet". No payout day and no second try is promised, because the wallet has no schedule and pays what is due at the time. (C)
+  10. The statement is a CSV file (D-167), as the wallet makes it. (C)
+- **Flag:** `NEXT_PUBLIC_VP_EARNINGS_ENABLED`, on for staging and the tests, off in a production build (docs/ENV.md). Off, the portal's Worker serves neither the page nor its two routes. (C)
+- **Files:** apps/vendor-portal, `.github/workflows/deploy-staging.yml` (the flag), docs. No contract, service, migration or money logic change. One access rule (item 3) and one answer header (item 4) added in the portal's Worker.

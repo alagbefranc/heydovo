@@ -16,6 +16,7 @@ import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
 import { ORDERS_TEXT } from "../lib/orders-i18n";
 import { catalogueHref } from "../lib/catalogue";
 import { catalogueWords } from "../lib/catalogue-i18n";
+import { EARNINGS_TEXT } from "../lib/earnings-i18n";
 import { type Group, type Portal, portalOf } from "../lib/setup";
 import type { StoreSummary } from "../lib/vendor";
 import { SignOutButton, useSignOut } from "./SignOut";
@@ -61,6 +62,7 @@ const glyph = (d: string): ReactNode => (
 const HOME = glyph("M3.5 9 10 3.5 16.5 9v6.5a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V9Z");
 const MAIN = glyph("M4.5 7h11l-.8 9.5H5.3L4.5 7ZM7.5 7V5.8a2.5 2.5 0 0 1 5 0V7");
 const ITEMS = glyph("M3.5 10.5v-6a1 1 0 0 1 1-1h6l6.500 6.500-7 7-6.500-6.500ZM7 7v.1");
+const MONEY = glyph("M3 5.5h14v9H3v-9ZM10 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5.7 10v.1M14.3 10v.1");
 const HELP = glyph(
   "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM8 8a2 2 0 1 1 2.9 1.800c-.6.3-.9.7-.9 1.4M10 13.6v.1",
 );
@@ -70,11 +72,10 @@ const MORE = <Icon icon="menu" aria-hidden />;
 /**
  * The app shell (D-208, Understory's dashboard): a white menu floating on the grey page, the
  * wordmark and the store's card on top, then only the pages that exist (Home, the niche's main item,
- * Orders, Jobs or Calendar: disabled until it can open, and the store's list), Help and Sign out at
- * the foot. The
- * main item counts what waits to be accepted. On the phone the menu is a drawer behind More in the
- * bottom bar, and the store's name heads the page; until a store is read, "Sign out" stands there
- * instead, so there is always a way out in view (D-206).
+ * Orders, Jobs or Calendar: disabled until it can open, the store's list and Earnings), Help and
+ * Sign out at the foot. The main item counts what waits to be accepted. On the phone the menu is a
+ * drawer behind More in the bottom bar, and the store's name heads the page; until a store is read,
+ * "Sign out" stands there instead, so there is always a way out in view (D-206).
  */
 export function PortalShell({
   lang,
@@ -82,6 +83,7 @@ export function PortalShell({
   menu,
   mainHref,
   catalogue,
+  earnings,
   waiting = 0,
   current = "home",
   children,
@@ -94,10 +96,12 @@ export function PortalShell({
   mainHref?: string | undefined;
   /** Its list's item; undefined leaves it out (a store that may not read it yet). */
   catalogue?: CatalogueItem | undefined;
+  /** Where Earnings is; undefined leaves it out. On the phone it is in the menu behind More. */
+  earnings?: string | undefined;
   /** New orders waiting for the store. */
   waiting?: number;
   /** The page showing. */
-  current?: "home" | "main" | "catalogue";
+  current?: "home" | "main" | "catalogue" | "earnings";
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
@@ -166,6 +170,14 @@ export function PortalShell({
           isSelected={current === "catalogue"}
         />
       )}
+      {earnings === undefined ? null : (
+        <SideNavItem
+          label={EARNINGS_TEXT[lang].title}
+          href={earnings}
+          icon={MONEY}
+          isSelected={current === "earnings"}
+        />
+      )}
     </SideNav>
   );
 
@@ -196,7 +208,7 @@ export function PortalShell({
       <TabList
         className="vp-bottom"
         aria-label={t.navMenu}
-        value={current}
+        value={current === "earnings" ? "more" : current}
         onChange={(value) => {
           if (value === "more") setMenuOpen(true);
         }}

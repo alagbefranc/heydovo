@@ -32,6 +32,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { earningsHref } from "../lib/earnings";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import {
   type Action,
@@ -114,7 +115,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
         ended();
         return;
       }
-      const store = answer.ok ? readVendor(answer.body) : undefined;
+      const store = answer.ok ? readVendor(answer.body, answer.isOwner) : undefined;
       setStoreView(store === undefined ? { kind: "failed" } : { kind: "ready", store });
     })();
   }, [ended]);
@@ -221,6 +222,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
       menu={menu}
       mainHref={href}
       catalogue={catalogueItem(lang, store, group)}
+      earnings={earningsHref(lang, store)}
       current="main"
     >
       <div

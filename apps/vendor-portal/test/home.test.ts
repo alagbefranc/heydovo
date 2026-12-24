@@ -8,6 +8,7 @@ import {
   newOrders,
   readEarnings,
   weekPeriod,
+  zoneOf,
   dayText,
 } from "../src/lib/home";
 import type { OrderStatus, VendorOrder } from "../src/lib/orders";
@@ -39,6 +40,7 @@ const store = (over: Partial<StoreSummary> = {}): StoreSummary => ({
     hours: [{ weekday: 3, opens: "09:00", closes: "20:00" }],
     closures: [],
   },
+  isOwner: true,
   ...over,
 });
 const withHours = (
@@ -117,24 +119,46 @@ describe("doorText and clockText", () => {
   });
 });
 
-describe("weekPeriod: Monday to now, as the wallet's UTC days", () => {
+describe("zoneOf: whose days the wallet is asked for", () => {
+  it("is the store's own zone", () => {
+    expect(zoneOf(store())).toBe(TORONTO);
+  });
+
+  it("is UTC when the store's cannot be read: never this device's", () => {
+    // A device ahead of the store is already in a week, or a month, the store has not reached.
+    const device = process.env["TZ"];
+    process.env["TZ"] = "Asia/Tokyo";
+    try {
+      expect(zoneOf(store({ place: undefined }))).toBe("UTC");
+      // 08:00 on Monday 28 December in Tokyo, 23:00 on Sunday in UTC.
+      const { from, to } = weekPeriod(zoneOf(store({ place: undefined })), at("2026-12-27T23:00Z"));
+      expect([from, to]).toEqual(["2026-12-21", "2026-12-27"]);
+    } finally {
+      if (device === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = device;
+    }
+  });
+});
+
+describe("weekPeriod: Monday to today, on the store's own calendar (D-220)", () => {
   it("starts on the store's Monday", () => {
     expect(weekPeriod(TORONTO, WED_2PM)).toEqual({ from: "2026-12-21", to: "2026-12-23" });
   });
 
-  it("counts an evening sale at once: the wallet's day is already tomorrow in UTC", () => {
-    // 20:00 on Wednesday in Toronto is 01:00 on Thursday in UTC.
-    expect(weekPeriod(TORONTO, at("2026-12-24T01:00:00Z"))).toEqual({
+  it("ends on the store's today late in its evening, when UTC says tomorrow", () => {
+    // 23:30 on Wednesday in Toronto is 04:30 on Thursday in UTC.
+    expect(weekPeriod(TORONTO, at("2026-12-24T04:30:00Z"))).toEqual({
       from: "2026-12-21",
-      to: "2026-12-24",
+      to: "2026-12-23",
     });
+    expect(weekPeriod(TORONTO, at("2026-12-24T05:00:00Z")).to).toBe("2026-12-24");
   });
 
   it("keeps Sunday in the week that is ending, also once UTC says Monday", () => {
     expect(weekPeriod(TORONTO, at("2026-12-27T20:00:00Z")).from).toBe("2026-12-21");
-    expect(weekPeriod(TORONTO, at("2026-12-28T02:00:00Z"))).toEqual({
+    expect(weekPeriod(TORONTO, at("2026-12-28T04:59:00Z"))).toEqual({
       from: "2026-12-21",
-      to: "2026-12-28",
+      to: "2026-12-27",
     });
     expect(weekPeriod(TORONTO, at("2026-12-28T14:00:00Z")).from).toBe("2026-12-28");
   });
@@ -150,25 +174,34 @@ describe("readEarnings: the wallet's figures for the week", () => {
     salesCents: 128_460,
     commissionCents: 6_423,
     refundsCents: 1_000,
-    taxCollectedCents: 0,
+    taxCollectedCents: 15_415,
     paidCents: 0,
     heldCents: 0,
     inDisputeCents: 0,
   };
 
-  it("keeps sales, the fee and refunds, and what is left to the store", () => {
+  it("keeps sales, tax, the fee and refunds, and what is left to the store, tax included", () => {
     expect(readEarnings(answer)).toEqual({
       salesCents: 128_460,
+      taxCents: 15_415,
       feeCents: 6_423,
       refundsCents: 1_000,
-      earnedCents: 121_037,
+      earnedCents: 136_452,
     });
+    // A manager's answer has no `paidCents` (D-220); nothing here reads it.
+    expect(readEarnings({ ...answer, paidCents: undefined })?.earnedCents).toBe(136_452);
+  });
+
+  it("comes to nothing when a taxed sale is refunded in full: a refund holds its tax (D-220)", () => {
+    const sale = { salesCents: 4_000, taxCollectedCents: 520, commissionCents: 200 };
+    expect(readEarnings({ ...answer, ...sale, refundsCents: 4_320 })?.earnedCents).toBe(0);
   });
 
   it("refuses anything but whole cents, never a half-read amount", () => {
     expect(readEarnings({ ...answer, salesCents: "128460" })).toBeUndefined();
     expect(readEarnings({ ...answer, commissionCents: 64.23 })).toBeUndefined();
     expect(readEarnings({ ...answer, refundsCents: undefined })).toBeUndefined();
+    expect(readEarnings({ ...answer, taxCollectedCents: undefined })).toBeUndefined();
     expect(readEarnings(null)).toBeUndefined();
   });
 });

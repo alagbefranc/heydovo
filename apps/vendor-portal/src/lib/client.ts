@@ -4,7 +4,8 @@
  */
 
 export type Answer =
-  | { ok: true; status: number; body: unknown }
+  /** `isOwner`: the person signed in is the store's owner (the Worker's X-VP-Owner, on `/api/`). */
+  | { ok: true; status: number; body: unknown; isOwner?: boolean }
   | { ok: false; status: number; code: string; requestId?: string | undefined };
 
 /**
@@ -85,7 +86,10 @@ export async function post(
     } catch {
       parsed = null;
     }
-    if (res.ok) return { ok: true, status: res.status, body: parsed };
+    if (res.ok) {
+      const isOwner = res.headers.get("x-vp-owner") === "1";
+      return { ok: true, status: res.status, body: parsed, ...(isOwner ? { isOwner } : {}) };
+    }
     return { ok: false, status: res.status, ...refusalOf(parsed) };
   } catch {
     // Dropped by a sign-out: the page is leaving, so there is nobody to tell.

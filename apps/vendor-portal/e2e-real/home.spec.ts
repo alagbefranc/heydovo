@@ -92,8 +92,8 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     const second = seedOrder(vendorId, locationId, "delivery");
     const inHand = seedOrder(vendorId, locationId, "pickup");
     setOrderStatus(inHand.orderId, "PREPARING");
-    seedSale(vendorId, 100_000, 5_000);
-    seedSale(vendorId, 28_460, 1_423);
+    seedSale(vendorId, 100_000, 5_000, { taxCents: 12_000 });
+    seedSale(vendorId, 28_460, 1_423, { taxCents: 3_415 });
 
     await page.goto(`/${lang}`);
     await expect(headline(page, fill(t.home_new, { count: "2" }))).toBeVisible({ timeout: 30_000 });
@@ -117,12 +117,14 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
       o.delivery.toLowerCase(),
     );
 
-    // Two sales: $1,284.60, less the 5% fee ($64.23).
+    // Two sales: $1,284.60 and their $154.15 of tax, less the 5% fee ($64.23).
     const week = page.getByRole("region", { name: t.week });
     await expect(week).toContainText(lang === "en" ? "$1,284.60" : /1.284,60.\$/, {
       timeout: 30_000,
     });
-    await expect(week).toContainText(lang === "en" ? "$1,220.37" : /1.220,37.\$/);
+    await expect(week).toContainText(t.weekTax);
+    await expect(week).toContainText(lang === "en" ? "$154.15" : /154,15.\$/);
+    await expect(week).toContainText(lang === "en" ? "$1,374.52" : /1.374,52.\$/);
     await expect(week).toContainText(t.weekFee);
     await expect(week.getByText(t.weekRefunds)).toHaveCount(0);
     await checks(page, csp);
