@@ -151,6 +151,22 @@ export async function expectNoBlue(page: Page): Promise<void> {
   if ((await page.locator("input").count()) > 0) expect(autofill).toBe(true);
 }
 
+/**
+ * Chooses from a list that opens (Astryx's Selector), once it has opened. A click on an option that
+ * still moves is tried again, and Playwright then scrolls the page by force: the list moves on, the
+ * click lands beside it, and that closes the list for good.
+ */
+export async function pick(select: Locator, name: string): Promise<void> {
+  await select.click();
+  const option = select.page().getByRole("option", { name, exact: true });
+  await expect(option).toBeVisible();
+  await option.evaluate(async (el) => {
+    const moving = el.closest("[popover]")?.getAnimations({ subtree: true }) ?? [];
+    await Promise.allSettled(moving.map((one) => one.finished));
+  });
+  await option.click();
+}
+
 /** One step of Home's setup list, by its name. */
 export const stepOf = (page: Page, name: string): Locator =>
   page.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });

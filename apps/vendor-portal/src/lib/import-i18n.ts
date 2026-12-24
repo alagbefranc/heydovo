@@ -19,26 +19,31 @@ const en = {
   toList: "Back to the list",
   // 1. The file
   fileTitle: "Choose your file",
-  fileLabel: "Your list, as a CSV file",
+  fileLabel: "Your list, as an Excel or CSV file",
   fileHint: "It needs a name and a price for each item. Up to 2,000 items.",
-  filePick: "Choose a CSV file",
-  fileExcel: "Using Excel? Choose File, Save As, then CSV.",
+  filePick: "Choose an Excel or CSV file",
+  fileOther: "Using Google Sheets or Numbers? Save your list as Excel or CSV first.",
   fileReading: "Reading your file",
   file_empty: "There are no items in that file.",
-  file_excel: "That's an Excel file. In Excel, choose File, Save As, then CSV, and bring that one.",
-  file_notCsv: "We can't read that kind of file. Save your list as CSV, then choose it here.",
+  file_excel:
+    "That Excel file is an older kind, or it's locked with a password. Save it as an Excel Workbook (.xlsx) without a password, then choose it again.",
+  file_notCsv:
+    "We can't read that kind of file. Save your list as Excel or CSV, then choose it here.",
   file_tooBig: "That file is over 3 MB. Split it, then add the parts one after the other.",
+  file_heavy:
+    "That file holds more than we can read here. Copy just your items into a new file, then choose that one.",
   file_quote:
     "In row {row}, a quote mark opens and never closes. Fix it in your file, then choose it again.",
   file_tooManyRows:
-    "That file has more than 2,000 items. Split it, then add the parts one after the other.",
+    "That list has more than 2,000 items. Split it, then add the parts one after the other.",
   file_tooManyColumns:
-    "That file has more than 100 columns. Keep the ones you need, then choose it again.",
+    "That list has more than 100 columns. Keep the ones you need, then choose it again.",
   file_unread: "We couldn't open that file. Try again.",
   // 2. The columns
   matchTitle: "What is in each column?",
   matchOne: "We found 1 item. Check what we matched, and change what isn't right.",
   matchMany: "We found {n} items. Check what we matched, and change what isn't right.",
+  sheetLabel: "Which sheet is your list on?",
   matchLabel: "Your columns",
   column: "Column {n}",
   columnIs: "What {column} is",
@@ -173,28 +178,31 @@ const fr: ImportText = {
   staffBody: "Vous pouvez toujours indiquer ce qui est en stock ou épuisé dans la liste.",
   toList: "Retour à la liste",
   fileTitle: "Choisissez votre fichier",
-  fileLabel: "Votre liste, en fichier CSV",
+  fileLabel: "Votre liste, en fichier Excel ou CSV",
   fileHint: `Il faut un nom et un prix pour chaque article. Jusqu'à 2${NBSP}000 articles.`,
-  filePick: "Choisir un fichier CSV",
-  fileExcel: `Avec Excel${NBSP}: Fichier, Enregistrer sous, puis CSV.`,
+  filePick: "Choisir un fichier Excel ou CSV",
+  fileOther: `Avec Google Sheets ou Numbers${NBSP}: enregistrez d'abord votre liste en Excel ou en CSV.`,
   fileReading: "Lecture de votre fichier",
   file_empty: "Il n'y a aucun article dans ce fichier.",
   file_excel:
-    "C'est un fichier Excel. Dans Excel, choisissez Fichier, Enregistrer sous, puis CSV, et apportez celui-là.",
+    "Ce fichier Excel est d'un ancien format ou protégé par un mot de passe. Enregistrez-le en classeur Excel (.xlsx) sans mot de passe, puis choisissez-le de nouveau.",
   file_notCsv:
-    "Nous ne pouvons pas lire ce type de fichier. Enregistrez votre liste en CSV, puis choisissez-la ici.",
+    "Nous ne pouvons pas lire ce type de fichier. Enregistrez votre liste en Excel ou en CSV, puis choisissez-la ici.",
   file_tooBig: "Ce fichier dépasse 3 Mo. Divisez-le, puis ajoutez les parties l'une après l'autre.",
+  file_heavy:
+    "Ce fichier contient plus que ce que nous pouvons lire ici. Copiez seulement vos articles dans un nouveau fichier, puis choisissez celui-là.",
   file_quote:
     "À la ligne {row}, un guillemet s'ouvre et ne se ferme jamais. Corrigez-le dans votre fichier, puis choisissez-le de nouveau.",
-  file_tooManyRows: `Ce fichier a plus de 2${NBSP}000 articles. Divisez-le, puis ajoutez les parties l'une après l'autre.`,
+  file_tooManyRows: `Cette liste a plus de 2${NBSP}000 articles. Divisez-la, puis ajoutez les parties l'une après l'autre.`,
   file_tooManyColumns:
-    "Ce fichier a plus de 100 colonnes. Gardez celles qu'il vous faut, puis choisissez-le de nouveau.",
+    "Cette liste a plus de 100 colonnes. Gardez celles qu'il vous faut, puis choisissez-la de nouveau.",
   file_unread: "Nous n'avons pas pu ouvrir ce fichier. Réessayez.",
   matchTitle: `Que contient chaque colonne${NBSP}?`,
   matchOne:
     "Nous avons trouvé 1 article. Vérifiez ce que nous avons associé et changez ce qui n'est pas juste.",
   matchMany:
     "Nous avons trouvé {n} articles. Vérifiez ce que nous avons associé et changez ce qui n'est pas juste.",
+  sheetLabel: `Sur quelle feuille est votre liste${NBSP}?`,
   matchLabel: "Vos colonnes",
   column: "Colonne {n}",
   columnIs: "Ce que contient {column}",

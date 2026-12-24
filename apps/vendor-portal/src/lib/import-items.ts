@@ -39,13 +39,18 @@ const GROUPED = [
  * One price in dollars as cents, or undefined: "1,299" can be a thousand or three decimals, "2/$5"
  * is an offer, another currency is not ours to turn into dollars. Those are asked, never guessed.
  */
-export function cellCents(raw: string): number | undefined {
+export function cellCents(
+  raw: string,
+  /** Excel keeps it as a number: its point is a decimal one, and it is shown to the cent. */
+  isNumber = false,
+): number | undefined {
   const text = tidy(raw)
     .replace(/^(?:CAD|CA|C)?\s*\$\s*|^CAD\s*/i, "")
     .replace(/\s*\$?\s*(?:CAD)?$/i, "")
     // Tills keep four decimals.
     .replace(/^(\d+[.,]\d{2})00+$/, "$1")
     .replace(/^[.,](?=\d{1,2}$)/, "0.");
+  if (isNumber) return priceOf((Math.round(Number(text) * 100 + 1e-6) / 100).toFixed(2));
   for (const shape of GROUPED) {
     const m = shape.exec(text);
     if (m !== null) return priceOf(`${(m[1] ?? "").replace(/\D/g, "")}.${m[2] ?? "0"}`);
@@ -139,18 +144,19 @@ export function itemsOf(
     isCents = false,
   }: { tax: string; lang: Lang; /** The file's prices are in cents. */ isCents?: boolean },
 ): Item[] {
-  return sheet.rows.map(({ line, cells }) => {
+  return sheet.rows.map(({ line, cells, numbers }) => {
     const cell = (field: Field): string => cells[choices.indexOf(field)] ?? "";
     const text = { name: cell("name"), size: cell("size") };
     const more = { description: cell("description"), brand: cell("brand") };
-    const cents = (isCents ? centsOf : cellCents)(cell("price"));
+    const price = cell("price");
+    const cents = isCents ? centsOf(price) : cellCents(price, numbers?.has(price));
     const signed = Object.values({ ...text, ...more }).find((raw) => cellText(raw) !== tidy(raw));
     return {
       id: line,
       name: cellText(text.name),
       size: cellText(text.size),
       price: centsText(cents, lang),
-      said: cents === undefined ? short(tidy(cell("price")), 60) : "",
+      said: cents === undefined ? short(tidy(price), 60) : "",
       description: cellText(more.description),
       brand: cellText(more.brand),
       tax,
