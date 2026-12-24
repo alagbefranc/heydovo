@@ -106,15 +106,35 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
       holdId: uuidv7(),
       acceptDeadline: at("2001-01-01T00:10:00.000Z"),
     });
+    // Refused before this cron, and staff not told yet: it is told first, and holds back the next.
+    const earlier = order({
+      status: "CANCELLED",
+      settlements: [
+        {
+          ...{ key: `${uuidv7()}:cancel`, kind: "release", holdId: uuidv7() },
+          ...{ refused: true, since: "2001-01-01T00:00:00.000Z" },
+        },
+      ],
+    });
     expect(Date.now()).toBe(Date.parse(CRON_AT));
     await store.tx(
       system,
       async (tx) => {
         await tx.insertOrder(stale);
         await tx.insertOrder(late);
+        await tx.insertOrder(earlier);
       },
       "write",
     );
+    // Staff's ten minutes between two records (the lease, on the database's clock) are over.
+    const tenMinutesLater = () =>
+      withActor(
+        hyperdriveConnect(env.HYPERDRIVE),
+        system,
+        (db) => db.query(`delete from orders.idempotency where method = 'mintLeaseAlert'`, []),
+        "write",
+      );
+    await tenMinutesLater();
     const controller = { cron: "* * * * *", scheduledTime: Date.now(), noRetry: () => undefined };
     await worker.scheduled(controller, env);
     const after = await store.tx(system, async (tx) => [
@@ -125,14 +145,42 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
     expect(after[1]?.status).toBe("AUTO_CANCELLED");
     // The release is decided in the same transaction and taken through the real wallet Worker,
     // which never made this hold: refused for good (NOT_FOUND), marked so, never retried.
-    expect(after[1]?.settlements).toEqual([
-      expect.objectContaining({
-        kind: "release",
-        holdId: late.holdId,
-        done: true,
-        refused: true,
-      }),
-    ]);
+    const [step] = after[1]?.settlements ?? [];
+    expect(step).toMatchObject({ kind: "release", holdId: late.holdId, refused: true });
+    expect(step?.done).toBeUndefined();
+    // Staff told through the Worker's own OPS_KV, one record of a kind every ten minutes: the first
+    // cron told of the earlier one (another test file's may be counted with it), so the next says
+    // nothing until the ten minutes are over.
+    const settled = (id: string) =>
+      store.tx(system, async (tx) => (await tx.order(id))?.settlements);
+    const records = async () => {
+      const { keys } = await env.OPS_KV.list({ prefix: "alert:order-booking-service:" });
+      const all = await Promise.all(
+        keys.map(async ({ name, expiration }) => ({
+          ...{ name, expiration },
+          record: await env.OPS_KV.get<Record<string, unknown>>(name, "json"),
+        })),
+      );
+      return all.filter(({ record }) => record?.["kind"] === "settlement_refused");
+    };
+    expect(await settled(earlier.id)).toMatchObject([{ refused: true, done: true }]);
+    expect(await records()).toMatchObject([{ record: { refId: earlier.id, step: "release" } }]);
+    await worker.scheduled(controller, env);
+    expect(await records()).toHaveLength(1);
+    expect((await settled(late.id))?.[0]?.done).toBeUndefined();
+    await tenMinutesLater();
+    await worker.scheduled(controller, env);
+    expect(await settled(late.id)).toMatchObject([{ kind: "release", refused: true, done: true }]);
+    const told = await records();
+    expect(told).toHaveLength(2);
+    for (const { name, expiration, record } of told) {
+      expect(name).toMatch(/^alert:order-booking-service:[0-9a-f-]{36}$/);
+      expect(expiration).toBeGreaterThan(0);
+      expect(Object.keys(record ?? {}).sort()).toEqual(
+        ["at", "count", "kind", "refId", "refType", "source", "step"].sort(),
+      );
+      expect(record).toMatchObject({ source: "order-booking-service", at: CRON_AT });
+    }
     // Then the outbox: the auto-cancel's order.cancelled went to its consumers' inboxes.
     const left = await withActor(
       hyperdriveConnect(env.HYPERDRIVE),

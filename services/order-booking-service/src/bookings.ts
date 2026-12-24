@@ -21,7 +21,8 @@ import {
 } from "./orders";
 import type { AwaitingPayment } from "./orders";
 import { refuse } from "./refuse";
-import { refusedForGood } from "./settle";
+import { answered, untaken } from "./retry";
+import { holdBack, refusedForGood, withSteps } from "./settle";
 import type { BookingRow, Settlement, StatusEventRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
 
@@ -784,8 +785,8 @@ export async function cancelBooking(
 
 /**
  * Takes the booking's wallet steps not taken yet (a refund, or a no-show's capture), as `settle` does an
- * order's: after commit, each under its own key; a failure that may pass is left for the sweep; a
- * refusal for good is marked done and `refused` and ops are told.
+ * order's: after commit, each under its own key; a failure that may pass is left for the sweep
+ * (src/retry.ts); a refusal for good is never asked again and staff are told (src/alerts.ts).
  */
 export async function settleBooking(
   deps: Deps,
@@ -800,9 +801,10 @@ export async function settleBooking(
   // refuses the difference's too, without asking the wallet.
   let calloutRefused = booking.settlements.some((s) => s.key === calloutKey && s.refused === true);
   for (const step of booking.settlements) {
-    if (step.done === true || step.kind === "slot_check") continue;
+    if (!untaken(step)) continue;
     if (step.kind !== "refund" && step.kind !== "capture" && step.kind !== "consume") {
       log.error("settlement refused", { bookingId, step: step.kind, code: "not_for_bookings" });
+      await holdBack(deps, "booking", bookingId, step.key, correlationId);
       return;
     }
     const call = { correlationId, retry: "same-key-once" as const };
@@ -828,6 +830,7 @@ export async function settleBooking(
         const holdId = step.part === "final_extra" ? step.holdId : (step.holdId ?? booking.holdId);
         if (holdId === undefined) {
           log.info("capture waits for its hold", { bookingId });
+          await holdBack(deps, "booking", bookingId, step.key, correlationId);
           return;
         }
         await deps.clients.wallet.capture(
@@ -851,6 +854,7 @@ export async function settleBooking(
       const code = refusedForGood(error);
       if (code === undefined) {
         log.warn("settlement pending", { bookingId, step: step.kind });
+        await holdBack(deps, "booking", bookingId, step.key, correlationId);
         return;
       }
       log.error("settlement refused", { bookingId, step: step.kind, code });
@@ -861,12 +865,10 @@ export async function settleBooking(
       refused = true;
     }
     if (refused && step.key === calloutKey) calloutRefused = true;
-    await withBooking(deps, booking.id, (_tx, fresh) => {
-      const mine = fresh.settlements.find((s) => s.key === step.key);
+    await withSteps(deps, "booking", booking.id, (steps) => {
+      const mine = steps.find((s) => s.key === step.key);
       // Taken meanwhile by the other caller under the same key (review M1b): its success stands.
-      if (mine === undefined || mine.done === true) return;
-      mine.done = true;
-      if (refused) mine.refused = true;
+      return mine !== undefined && answered(mine, refused, deps.now());
     });
   }
   await completeIfCharged(deps, bookingId, correlationId);

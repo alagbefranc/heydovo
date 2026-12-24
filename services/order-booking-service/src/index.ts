@@ -12,6 +12,7 @@ import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import { kvAlerter } from "./alerts";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { CLIENT_METHODS, defaultSettings, noTaxRates, pickupStoreContact, vaultFrom } from "./deps";
@@ -80,11 +81,14 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const clients = boundClients(env);
+  const now = () => Date.now();
+  const logger: Deps["logger"] = (correlationId) =>
+    createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
   const deps: Deps = {
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
-    now: () => Date.now(),
-    logger: (correlationId) =>
-      createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+    now,
+    logger,
+    alert: kvAlerter(env.OPS_KV, now, logger),
     clients,
     vault: vaultFrom(config.VAULT_ENABLED, clients.wallet),
     pointsEnabled: config.POINTS_ENABLED === "true",

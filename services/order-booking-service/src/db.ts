@@ -341,6 +341,7 @@ const SettlementRecord = z
       "cancel_delivery",
       "slot_check",
       "consume",
+      "courier_tries",
     ]),
   })
   .transform((s) => s as unknown as Settlement);

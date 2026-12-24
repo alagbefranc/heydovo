@@ -167,7 +167,6 @@ describe("the courier after an over-cap decision (D-022, D-037)", () => {
       meta(),
     );
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     await t.deliver(authSecurityEvents["pin.verified"], {
       userId: USER,
       linkId: "00000000-0000-7000-8000-000000000077",
@@ -191,7 +190,6 @@ describe("the courier after an over-cap decision (D-022, D-037)", () => {
     const d = await ready(t);
     t.advance(11 * MINUTE);
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     await t.h.runDue(SWEEP);
     expect(t.order(d.draftId).deliveryId).toBeUndefined();
     await t.h.runDue(SWEEP);
@@ -203,7 +201,6 @@ describe("booking the courier: one quote, one key (rule 9)", () => {
   it("a retry books the same quote under the same key, never a fresh one", async () => {
     const t = setup();
     t.control.quotes = [800, 900];
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     const d = await ready(t);
     await t.h.runDue(SWEEP);
