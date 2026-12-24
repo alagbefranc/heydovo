@@ -18,11 +18,11 @@ import { uberStatus } from "./uber-direct";
  * event. Kept from the payload: the status, the ETA, a tracking link on a listed courier host
  * (D-153) and the courier's
  * first name; never the courier's phone, the addresses or the rest.
- * A delivery we do not know yet (its booking not recorded yet) answers 503, after the signature
- * check and without recording the event id (a recorded id would dedupe Uber's retry away): Uber
- * sends a webhook again only after a 5xx or a timeout (3 sends at most). An event older than 24
- * hours ([CONFIRM], D-127) is answered 200 and logged; what is still missing is for the reconcile
- * pass (not built yet, docs/PENDING.md). Other kinds (courier location updates) are acknowledged.
+ * A delivery we have no row of (`unknownDelivery` below): 503 only while its booking may still be
+ * landing, else 200 and dropped, always after the signature check. A 5xx or a timeout is all Uber
+ * sends again, 3 sends in under a minute (its webhook guide, read 2026-12-24), so nothing repeats
+ * without end; a 4xx is never sent again, so an odd optional detail never refuses a status. Other
+ * kinds (courier location updates) are acknowledged.
  * The status itself goes through `applyStatus`, the path staging's poll uses too (D-151).
  */
 
@@ -31,6 +31,10 @@ const MAX_BODY_BYTES = 64 * 1024;
 const UNKNOWN_DELIVERY_RETRY_MS = 24 * 3_600_000;
 const Id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
+/**
+ * Only the kind, the ids and the status can refuse an event (400, which Uber never sends again): a
+ * detail we cannot read is left out, and the status still counts.
+ */
 const Event = z.looseObject({
   kind: z.string().max(100),
   id: Id.optional(),
@@ -40,13 +44,16 @@ const Event = z.looseObject({
   data: z
     .looseObject({
       dropoff_eta: z.iso.datetime({ offset: true }).optional().catch(undefined),
-      tracking_url: z.string().optional(),
+      tracking_url: z.string().optional().catch(undefined),
       courier: z
         .looseObject({ name: z.string().max(200).optional() })
-        .nullable()
-        .optional(),
+        .optional()
+        .catch(undefined),
+      /** What we sent at Create Delivery: our order id (src/uber-direct.ts). */
+      external_id: z.string().optional().catch(undefined),
     })
-    .optional(),
+    .optional()
+    .catch(undefined),
 });
 
 const RANK: Record<RowStatus, number> = {
@@ -165,6 +172,50 @@ export async function applyStatus(
   return true;
 }
 
+interface Unknown {
+  answer: 200 | 503;
+  reason: "not_ours" | "other_delivery" | "refused_booking" | "too_old" | "booking" | "no_order_id";
+}
+
+/**
+ * A verified event for a delivery we have no row of. `book` commits the order's row before it asks
+ * Uber for a courier, and every Create carries the order's id. Uber gives it back as `external_id`
+ * (its documented webhook sample has the field; seen on Get Delivery, not yet on a webhook of
+ * ours), so the order says whether the row may still be coming:
+ * - no booking of that order here, or an id we never send: not ours (Uber's test app is shared by
+ *   CI and staging). 200, dropped;
+ * - its booking still waits for Uber's answer, or was recorded since we looked: 503, sent again;
+ * - its booking is another delivery (a return trip, a courier booked twice): 200, logged as an
+ *   error unless the event says it is cancelled;
+ * - its only booking was refused or freed, so nobody here knows this courier: 200, logged the same;
+ * - no order id in the event: we cannot tell, so 503 as if it were ours.
+ * [CONFIRM] past 24 hours (D-127) nothing is worth asking for again: 200.
+ */
+async function unknownDelivery(
+  deps: Deps,
+  tx: Tx,
+  event: z.output<typeof Event>,
+  providerDeliveryId: string,
+): Promise<Unknown> {
+  const created = event.created === undefined ? undefined : Date.parse(event.created);
+  if (created !== undefined && deps.now() - created > UNKNOWN_DELIVERY_RETRY_MS) {
+    return { answer: 200, reason: "too_old" };
+  }
+  const externalId = event.data?.external_id;
+  if (externalId === undefined || externalId === "") {
+    return { answer: 503, reason: "no_order_id" };
+  }
+  const orderId = z.uuid().safeParse(externalId);
+  const booking = orderId.success ? await tx.deliveryForOrder(orderId.data) : undefined;
+  if (booking === undefined) {
+    const refused = orderId.success ? await tx.refusedForOrder(orderId.data) : undefined;
+    return { answer: 200, reason: refused === undefined ? "not_ours" : "refused_booking" };
+  }
+  return booking.status === "requested" || booking.providerDeliveryId === providerDeliveryId
+    ? { answer: 503, reason: "booking" }
+    : { answer: 200, reason: "other_delivery" };
+}
+
 export async function handleWebhook(
   deps: Deps,
   request: Request,
@@ -178,31 +229,39 @@ export async function handleWebhook(
     log.warn("webhook_unverified", { provider: "uber_direct" });
     return 401;
   }
+  // Signed, yet not what Uber documents: a status is lost here, so it is logged as an error.
+  const unreadable = () => {
+    log.error("webhook_unreadable", { provider: "uber_direct" });
+    return 400;
+  };
   let json: unknown;
   try {
     json = JSON.parse(body);
   } catch {
-    return 400;
+    return unreadable();
   }
   const parsed = Event.safeParse(json);
-  if (!parsed.success) return 400;
+  if (!parsed.success) return unreadable();
   const event = parsed.data;
   if (event.kind !== "event.delivery_status") return 200;
   if (event.id === undefined || event.delivery_id === undefined || event.status === undefined) {
-    return 400;
+    return unreadable();
   }
   const { id: eventId, delivery_id: providerDeliveryId, status, data } = event;
   return deps.store.tx(async (tx) => {
     const row = await tx.deliveryByProviderId("uber_direct", providerDeliveryId);
     if (row === undefined) {
-      // [CONFIRM] the bound (D-127): after 24 hours Uber's retries are not worth asking for.
-      const created = event.created === undefined ? undefined : Date.parse(event.created);
-      if (created !== undefined && deps.now() - created > UNKNOWN_DELIVERY_RETRY_MS) {
-        log.warn("webhook_unknown_delivery_dropped", { provider: "uber_direct" });
-        return 200;
-      }
-      log.warn("webhook_unknown_delivery", { provider: "uber_direct" });
-      return 503;
+      const { answer, reason } = await unknownDelivery(deps, tx, event, providerDeliveryId);
+      // A courier of ours beside the one we know, unless it is cancelled: staff find it at Uber
+      // by Uber's own id.
+      const alarming =
+        (reason === "other_delivery" || reason === "refused_booking") &&
+        uberStatus(status) !== "cancelled";
+      log[alarming ? "error" : "warn"](
+        answer === 200 ? "webhook_unknown_delivery_dropped" : "webhook_unknown_delivery",
+        { provider: "uber_direct", reason, ...(alarming ? { providerDeliveryId } : {}) },
+      );
+      return answer;
     }
     await applyStatus(
       deps,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
 import { ProviderRefusal } from "../src/provider";
+import type { ProviderDelivery } from "../src/provider";
 import {
   booked,
   COURIER,
@@ -13,6 +14,7 @@ import {
   setup,
   START,
 } from "./helpers";
+import type { Setup } from "./helpers";
 
 describe("book", () => {
   it("books the quote and reports the booked fee (the courier's, not the quote's)", async () => {
@@ -311,6 +313,235 @@ describe("book", () => {
     expect(t.lines.some((l) => l.includes("book_unresolved"))).toBe(true);
   });
 
+  it("an unknown outcome is asked about again for 50 minutes only, then never sent to Uber again", async () => {
+    // Uber keeps an idempotency key 60 minutes: after that the same Create could book a second courier.
+    const t = setup();
+    t.uber.control.create = new Error("timeout");
+    const q = await getQuote(t);
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
+    await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    t.advance(50 * MINUTE);
+    await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.uber.calls.create).toHaveLength(2);
+    t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
+    t.lines.length = 0;
+    for (const wait of [MINUTE, 24 * 60 * MINUTE]) {
+      t.advance(wait);
+      await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    }
+    expect(t.uber.calls.create).toHaveLength(2);
+    // The order stays reserved: no other courier either, and staff can find it.
+    expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["requested"]);
+    expect(t.lines.map((l) => JSON.parse(l) as unknown)).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        message: "book_unresolved",
+        kind: "too_late_to_ask",
+        deliveryId: t.memory.state.deliveries[0]?.id,
+      }),
+    );
+  });
+
+  /**
+   * One key sent twice at once. The first call's Create is refused for certain (`refusal`) after
+   * the second call resumed its row; the second one's then reaches Uber, which books one courier
+   * per idempotency key (our delivery id), and `answer` says what comes back of it.
+   */
+  const sentTwice = async (t: Setup, refusal: ProviderRefusal, answer: "lost" | "received") => {
+    const q = await getQuote(t);
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
+    const couriers = new Map<string, ProviderDelivery>();
+    const atUber = () => {
+      const deliveryId = t.uber.calls.create.at(-1)?.deliveryId ?? "";
+      const known = couriers.get(deliveryId) ?? {
+        providerDeliveryId: `del_${String(couriers.size + 1)}`,
+        status: "created" as const,
+        feeCents: 812,
+      };
+      couriers.set(deliveryId, known);
+      return Promise.resolve(known);
+    };
+    let second: Promise<unknown> | undefined;
+    let go: () => void = () => undefined;
+    const firstIsOver = new Promise<void>((resolve) => (go = resolve));
+    let asks: () => void = () => undefined;
+    const secondAsks = new Promise<void>((resolve) => (asks = resolve));
+    t.uber.control.create = async () => {
+      if (t.uber.calls.create.length === 1) {
+        second = t.h.book(input, meta());
+        second.catch(() => undefined);
+        await secondAsks;
+        throw refusal;
+      }
+      const booked = await atUber();
+      asks();
+      await firstIsOver;
+      if (answer === "lost") throw new Error("timeout");
+      return booked;
+    };
+    const first = t.h.book(input, meta());
+    await expect(first).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    go();
+    t.uber.control.create = atUber;
+    return { input, second, couriers };
+  };
+
+  it("a refused call never frees an order another call is booking: its lost answer is found again, one courier", async () => {
+    for (const kind of ["not_sent", "quote_expired", "rejected"] as const) {
+      const t = setup();
+      const { input, second, couriers } = await sentTwice(t, new ProviderRefusal(kind), "lost");
+      await expect(second).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["requested"]);
+      expect(t.lines.some((l) => l.includes("book_unresolved"))).toBe(true);
+      const out = await t.h.book(input, meta());
+      expect(new Set(t.uber.calls.create.map((c) => c.deliveryId)).size).toBe(1);
+      expect(couriers.size).toBe(1);
+      expect(t.memory.state.deliveries).toHaveLength(1);
+      expect(t.memory.state.deliveries[0]).toMatchObject({
+        id: (out as { deliveryId: string }).deliveryId,
+        status: "created",
+        providerDeliveryId: "del_1",
+      });
+    }
+  });
+
+  it("when the other call's answer does arrive, its courier is the order's and nothing is cancelled", async () => {
+    const t = setup();
+    const { input, second } = await sentTwice(t, new ProviderRefusal("not_sent"), "received");
+    const out = await second;
+    expect(out).toMatchObject({ feeCents: 812 });
+    expect(await t.h.book(input, meta())).toEqual(out);
+    expect(t.uber.calls.cancel).toEqual([]);
+    expect(t.events("delivery.created")).toHaveLength(1);
+  });
+
+  it("a retry that finds its order freed once it holds the row's lock books afresh, under a new delivery id", async () => {
+    const t = setup();
+    t.uber.control.create = new ProviderRefusal("not_sent");
+    const q = await getQuote(t);
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
+    await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
+    const refused = t.memory.state.deliveries[0];
+    const real = t.deps.store;
+    t.deps.store = {
+      tx: (work, access) =>
+        real.tx(
+          (tx) =>
+            work({
+              ...tx,
+              // Read just before the first call's refusal was committed.
+              deliveryForOrder: async (id) =>
+                (await tx.deliveryForOrder(id)) ??
+                (refused === undefined ? undefined : { ...refused, status: "requested" }),
+            }),
+          access,
+        ),
+    };
+    await expect(t.h.book(input, meta())).resolves.toMatchObject({ feeCents: 800 });
+    const [first, second] = t.uber.calls.create;
+    expect(second?.deliveryId).not.toBe(first?.deliveryId);
+    expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["refused", "created"]);
+  });
+
+  /** A booking whose order staff free by hand while Uber is still answering. */
+  const freedByHand = async (
+    t: Setup,
+    meanwhile: () => Promise<void> = () => Promise.resolve(),
+  ) => {
+    const q = await getQuote(t);
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
+    t.uber.control.create = async () => {
+      const row = t.memory.state.deliveries[0];
+      if (row !== undefined) row.status = "refused";
+      await meanwhile();
+      return { providerDeliveryId: "del_orphan", status: "created", feeCents: 812 };
+    };
+    return { input, answer: () => t.h.book(input, meta()) };
+  };
+  const logged = (t: Setup) => t.lines.map((l) => JSON.parse(l) as unknown);
+
+  it("a courier booked for an order freed meanwhile is cancelled, and staff can find it at Uber", async () => {
+    const t = setup();
+    const { input, answer } = await freedByHand(t);
+    await expect(answer()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(t.uber.calls.cancel).toEqual(["del_orphan"]);
+    expect(t.events("delivery.created")).toHaveLength(0);
+    expect(logged(t)).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        message: "book_orphan_cancelled",
+        deliveryId: t.uber.calls.create[0]?.deliveryId,
+        providerDeliveryId: "del_orphan",
+      }),
+    );
+    t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
+    await expect(t.h.book(input, meta())).resolves.toMatchObject({ feeCents: 800 });
+  });
+
+  it("when that cancel fails, staff are told: an error with our delivery id and Uber's", async () => {
+    const t = setup();
+    t.uber.control.cancel = new Error("timeout");
+    const { answer } = await freedByHand(t);
+    await expect(answer()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(logged(t)).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        message: "book_orphan_not_cancelled",
+        deliveryId: t.uber.calls.create[0]?.deliveryId,
+        providerDeliveryId: "del_orphan",
+      }),
+    );
+  });
+
+  it("when the same key booked again meanwhile, that booking is the answer and only the first courier is cancelled", async () => {
+    const t = setup();
+    let again: unknown;
+    const { input, answer } = await freedByHand(t, async () => {
+      t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
+      again = await t.h.book(input, meta());
+    });
+    expect(await answer()).toEqual(again);
+    expect(again).toMatchObject({ feeCents: 800 });
+    expect(t.uber.calls.cancel).toEqual(["del_orphan"]);
+    expect(t.events("delivery.created")).toHaveLength(1);
+  });
+
+  it("a courier that is already an order's is never cancelled as an orphan", async () => {
+    const t = setup();
+    const { input, answer } = await freedByHand(t, async () => {
+      // Uber gives both Creates one delivery (the same quote).
+      t.uber.control.create = {
+        providerDeliveryId: "del_orphan",
+        status: "created",
+        feeCents: 812,
+      };
+      await t.h.book(input, meta());
+    });
+    await expect(answer()).resolves.toMatchObject({ feeCents: 812 });
+    expect(t.uber.calls.cancel).toEqual([]);
+  });
+
   it("the pickup time sent to the courier is never in the past", async () => {
     const t = setup();
     const q = await getQuote(t);
@@ -399,6 +630,78 @@ describe("cancel", () => {
     await expect(late.h.cancel(again, meta())).rejects.toMatchObject({
       code: "INVALID_TRANSITION",
     });
+  });
+
+  describe("a retry after an unknown outcome, Uber saying not cancellable: Uber is asked what became of it", () => {
+    const retried = async (get: Setup["uber"]["control"]["get"]) => {
+      const t = setup();
+      const out = await booked(t);
+      const input = { deliveryId: out.deliveryId, idempotencyKey: key() };
+      t.uber.control.cancel = new Error("timeout");
+      await expect(t.h.cancel(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      t.uber.control.cancel = new ProviderRefusal("not_cancellable");
+      t.uber.control.get = get;
+      return { t, input };
+    };
+    const at = (status: ProviderDelivery["status"], providerDeliveryId = "del_fake1") => ({
+      providerDeliveryId,
+      status,
+      feeCents: 812,
+    });
+
+    it("cancelled: our first try did it. Recorded, published once, and answered ok", async () => {
+      const { t, input } = await retried(at("cancelled"));
+      expect(await t.h.cancel(input, meta())).toEqual({ ok: true });
+      expect(await t.h.cancel(input, meta())).toEqual({ ok: true });
+      expect(t.memory.state.deliveries[0]?.status).toBe("cancelled");
+      expect(t.events("delivery.cancelled").map((e) => e.data)).toEqual([
+        expect.objectContaining({ reasonCode: "order_cancelled" }),
+      ]);
+      expect(t.uber.calls.cancel).toHaveLength(2);
+    });
+
+    it("picked up, delivered or returned: INVALID_TRANSITION, so the caller stops asking", async () => {
+      for (const status of ["picked_up", "delivered", "failed"] as const) {
+        const { t, input } = await retried(at(status));
+        await expect(t.h.cancel(input, meta())).rejects.toMatchObject({
+          code: "INVALID_TRANSITION",
+        });
+        // Not our cancel after all: a later cancel of Uber's is reported as Uber's.
+        expect(t.memory.state.deliveries[0]?.cancelRequestedAt).toBeUndefined();
+        expect(t.events("delivery.cancelled")).toHaveLength(0);
+      }
+    });
+
+    it("still before pickup, another delivery's answer, or no answer: UNAVAILABLE, asked again later", async () => {
+      for (const get of [at("assigned"), at("cancelled", "del_other"), new Error("timeout")]) {
+        const { t, input } = await retried(get);
+        await expect(t.h.cancel(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+        expect(t.lines.some((l) => l.includes("cancel_unresolved"))).toBe(true);
+        expect(t.memory.state.deliveries[0]?.status).toBe("created");
+        expect(t.memory.state.deliveries[0]?.cancelRequestedAt).toBeDefined();
+      }
+    });
+  });
+
+  it("a delivery that was delivered or returned while Uber was cancelling it: INVALID_TRANSITION, its end and its last event kept", async () => {
+    for (const status of ["failed", "delivered"] as const) {
+      const t = setup();
+      const out = await booked(t);
+      t.uber.control.cancel = () => {
+        const row = t.memory.state.deliveries[0];
+        if (row !== undefined) row.status = status; // its webhook, meanwhile
+        return Promise.resolve(undefined);
+      };
+      const input = { deliveryId: out.deliveryId, idempotencyKey: key() };
+      for (let i = 0; i < 2; i += 1) {
+        await expect(t.h.cancel(input, meta())).rejects.toMatchObject({
+          code: "INVALID_TRANSITION",
+        });
+      }
+      expect(t.uber.calls.cancel).toHaveLength(1);
+      expect(t.memory.state.deliveries[0]?.status).toBe(status);
+      expect(t.events("delivery.cancelled")).toHaveLength(0);
+    }
   });
 
   it("reads the delivery with its row lock, so a webhook's change committing meanwhile is not overwritten", async () => {

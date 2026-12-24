@@ -21,13 +21,19 @@ import { couriersBusy } from "./uber-busy";
  * Without Docker or the credentials the tests are skipped with the reason; in CI they fail. One
  * exception (D-137): when Uber answers that all couriers are busy on the test route, the suite is
  * skipped with that reason, in CI too, and a warning says so.
+ * test/integration/postgres.test.ts asks Uber nothing: it needs only the database, so it runs
+ * wherever Docker does, whatever is said above about Uber.
  */
 
 declare module "vitest" {
   interface ProvidedContext {
     integration: Integration;
+    postgres: PostgresOnly;
   }
 }
+
+/** The database alone, as `svc_delivery_app`, or why there is none. */
+export type PostgresOnly = { skip: string } | { skip?: undefined; url: string };
 
 export interface UberCredentials {
   clientId: string;
@@ -195,35 +201,36 @@ async function uberCouriersBusy(uber: UberCredentials): Promise<boolean> {
 
 export default async function setup(project: TestProject): Promise<() => void> {
   const uber = uberCredentials(process.env);
-  const skip =
+  const noDocker =
     spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0
       ? "Docker is not available on this machine"
-      : typeof uber === "string"
-        ? uber
-        : undefined;
-  if (skip !== undefined || typeof uber === "string") {
-    // In CI a missing dependency is a broken runner, never a green run with nothing tested.
-    if (process.env["CI"] !== undefined) throw new Error(`integration tests cannot run: ${skip}`);
-    project.provide("integration", { skip: skip ?? "no credentials" });
+      : undefined;
+  let skip = noDocker ?? (typeof uber === "string" ? uber : undefined);
+  // In CI a missing dependency is a broken runner, never a green run with nothing tested.
+  if (skip !== undefined && process.env["CI"] !== undefined) {
+    throw new Error(`integration tests cannot run: ${skip}`);
+  }
+  if (noDocker !== undefined) {
+    project.provide("integration", { skip: noDocker });
+    project.provide("postgres", { skip: noDocker });
     return () => undefined;
   }
   // Uber's own "all couriers are busy" (D-137, the owner 2026-12-04): skipped with that reason,
   // in CI too; every other condition runs the suite as before.
   // A network error or timeout here runs the suite, which fails or passes on its own (D-137);
   // only the live-mode stop is thrown.
-  const busy = await uberCouriersBusy(uber).catch((error: unknown) => {
-    if (error instanceof Error && error.message.includes("live mode")) throw error;
-    return false;
-  });
+  const busy =
+    typeof uber !== "string" &&
+    (await uberCouriersBusy(uber).catch((error: unknown) => {
+      if (error instanceof Error && error.message.includes("live mode")) throw error;
+      return false;
+    }));
   if (busy) {
-    const reason =
-      "Uber's test app answers that all couriers are currently busy on the test route (D-137)";
+    skip = "Uber's test app answers that all couriers are currently busy on the test route (D-137)";
     // Printed (a warning annotation in CI): a skipped file shows no title, so the reason goes here.
     process.stderr.write(
-      `${process.env["CI"] === undefined ? "" : "::warning::"}skipped: ${reason}\n`,
+      `${process.env["CI"] === undefined ? "" : "::warning::"}skipped: ${skip}\n`,
     );
-    project.provide("integration", { skip: reason });
-    return () => undefined;
   }
   const container = `heydovo-delivery-it-${hex(4)}`;
   const work = mkdtempSync(join(tmpdir(), "delivery-it-"));
@@ -294,6 +301,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
       timeout: LIMIT_MS,
     });
 
+    const url = `postgres://svc_delivery_app:${appPassword}@127.0.0.1:${port}/postgres`;
+    project.provide("postgres", { url });
+    if (skip !== undefined || typeof uber === "string") {
+      project.provide("integration", { skip: skip ?? "no credentials" });
+      return cleanup;
+    }
+
     // The real Worker, bundled as Wrangler deploys it. `--dry-run` uploads nothing, and the child
     // gets no Cloudflare or Uber credentials (D-126 item 2).
     const childEnv = { ...childEnvironment(), CI: "1" };
@@ -305,7 +319,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
     );
 
     project.provide("integration", {
-      deliveryDb: `postgres://svc_delivery_app:${appPassword}@127.0.0.1:${port}/postgres`,
+      deliveryDb: url,
       deliveryScript: join(out, "index.js"),
       uber,
       tokenKey: randomBytes(32).toString("base64"),

@@ -14,7 +14,7 @@ import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
-import { publish } from "./publisher";
+import { publishAndReport } from "./publisher";
 import { uberSignatureVerifier } from "./signature";
 import { pollsProvider, uberTestMode } from "./staging";
 import type { TokenSource } from "./token-cache";
@@ -112,7 +112,7 @@ export function providerWiring(
 }
 
 const publishNow = (env: Env, log: Logger) =>
-  publish(
+  publishAndReport(
     postgresDb(hyperdriveConnect(env.HYPERDRIVE)),
     env as unknown as Record<string, unknown>,
     log,

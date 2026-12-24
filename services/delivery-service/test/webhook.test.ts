@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { booked, key, meta, setup, START } from "./helpers";
+import { uuidv7 } from "../src/lib/ids";
+import { ProviderRefusal } from "../src/provider";
+import { booked, COURIER, getQuote, key, meta, setup, START } from "./helpers";
 import type { Setup } from "./helpers";
 
 /** Uber Direct's delivery status webhook (event.delivery_status), as Uber posts it. */
@@ -107,6 +109,192 @@ describe("the Uber Direct webhook", () => {
     expect((await post(t, recent)).status).toBe(503);
     expect(t.memory.state.providerEvents).toHaveLength(0);
     expect(t.lines.join("\n")).toContain('"message":"webhook_unknown_delivery_dropped"');
+  });
+
+  describe("a delivery we have not recorded", () => {
+    const unknown = (id: string, data: Record<string, unknown>) => ({
+      ...statusEvent(id, "pickup", { id: "del_unknown", ...data }),
+      delivery_id: "del_unknown",
+    });
+    const reasons = (t: Setup) =>
+      t.lines
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .filter((l) => String(l["message"]).startsWith("webhook_unknown_delivery"))
+        .map((l) => [l["message"], l["reason"]]);
+
+    it("booked for an order we have no booking of (CI's, another environment's): 200, dropped and logged", async () => {
+      const t = setup();
+      await booked(t);
+      expect((await post(t, unknown("evt_1", { external_id: uuidv7() }))).status).toBe(200);
+      // We send our order id, a UUID: anything else there was never ours, and never reaches the database.
+      expect((await post(t, unknown("evt_2", { external_id: "Table 4" }))).status).toBe(200);
+      expect(reasons(t)).toEqual([
+        ["webhook_unknown_delivery_dropped", "not_ours"],
+        ["webhook_unknown_delivery_dropped", "not_ours"],
+      ]);
+      expect(t.memory.state.providerEvents).toHaveLength(0);
+      expect(t.memory.state.deliveries[0]?.status).toBe("created");
+      expect(t.lines.join("\n")).not.toContain("Table 4");
+    });
+
+    it("landing while `book` still waits for Uber's answer: 503, and Uber's next send is applied", async () => {
+      const t = setup();
+      const q = await getQuote(t);
+      const orderId = uuidv7();
+      const event = {
+        ...statusEvent("evt_1", "pickup", { external_id: orderId, courier: { name: "Jordan S" } }),
+      };
+      let early: number | undefined;
+      t.uber.control.create = async () => {
+        early = (await post(t, event)).status;
+        return { providerDeliveryId: "del_fake1", status: "created", feeCents: 812 };
+      };
+      await t.h.book(
+        { orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      );
+      expect(early).toBe(503);
+      expect(reasons(t)).toEqual([["webhook_unknown_delivery", "booking"]]);
+      expect((await post(t, event)).status).toBe(200);
+      expect(t.memory.state.deliveries[0]).toMatchObject({
+        status: "assigned",
+        courierFirstName: "Jordan",
+      });
+      expect(types(t)).toEqual(["delivery.created", "delivery.assigned"]);
+    });
+
+    it("of an order whose booking Uber refused: 200, an error for staff unless it is cancelled", async () => {
+      const t = setup();
+      t.uber.control.create = new ProviderRefusal("rejected");
+      const q = await getQuote(t);
+      const orderId = uuidv7();
+      await expect(
+        t.h.book(
+          { orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+          meta(),
+        ),
+      ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      expect((await post(t, unknown("evt_1", { external_id: orderId }))).status).toBe(200);
+      const cancelled = { ...unknown("evt_2", { external_id: orderId }), status: "canceled" };
+      expect((await post(t, cancelled)).status).toBe(200);
+      expect(
+        t.lines
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+          .filter((l) => l["message"] === "webhook_unknown_delivery_dropped")
+          .map((l) => [l["level"], l["reason"]]),
+      ).toEqual([
+        ["error", "refused_booking"],
+        ["warn", "refused_booking"],
+      ]);
+      expect(t.lines.join("\n")).not.toContain(orderId);
+    });
+
+    it("another delivery for an order that has its own (a return trip, a second courier): 200, an error for staff", async () => {
+      const t = setup();
+      const out = await booked(t);
+      const levels = () =>
+        t.lines
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+          .filter((l) => l["reason"] === "other_delivery")
+          .map((l) => [l["level"], l["message"], l["providerDeliveryId"]]);
+      expect((await post(t, unknown("evt_1", { external_id: out.orderId }))).status).toBe(200);
+      // With Uber's own id, so staff can find it there.
+      expect(levels()).toEqual([["error", "webhook_unknown_delivery_dropped", "del_unknown"]]);
+      // Cancelled (as our own cancel of a second courier reports it): nobody is coming.
+      const cancelled = {
+        ...unknown("evt_2", { external_id: out.orderId }),
+        status: "canceled",
+      };
+      expect((await post(t, cancelled)).status).toBe(200);
+      expect(levels()[1]).toEqual(["warn", "webhook_unknown_delivery_dropped", undefined]);
+      expect(t.memory.state.deliveries[0]?.status).toBe("created");
+      expect(types(t)).toEqual(["delivery.created"]);
+      expect(t.lines.join("\n")).not.toContain(out.orderId);
+    });
+
+    it("recorded between our two looks: 503, so Uber's next send finds it", async () => {
+      const t = setup();
+      const out = await booked(t);
+      const real = t.deps.store;
+      let hidden = true;
+      t.deps.store = {
+        tx: (work, access) =>
+          real.tx(
+            (tx) =>
+              work({
+                ...tx,
+                deliveryByProviderId: (provider, id) =>
+                  hidden ? Promise.resolve(undefined) : tx.deliveryByProviderId(provider, id),
+              }),
+            access,
+          ),
+      };
+      const event = statusEvent("evt_1", "pickup", { external_id: out.orderId });
+      expect((await post(t, event)).status).toBe(503);
+      hidden = false;
+      expect((await post(t, event)).status).toBe(200);
+      expect(t.memory.state.deliveries[0]?.status).toBe("assigned");
+    });
+
+    it("carrying no order id we could look up: 503 as before, and the log says so", async () => {
+      const t = setup();
+      for (const [i, data] of [{}, { external_id: "" }, { external_id: 7 }].entries()) {
+        expect((await post(t, unknown(`evt_${String(i)}`, data))).status).toBe(503);
+      }
+      expect(reasons(t)).toEqual(Array(3).fill(["webhook_unknown_delivery", "no_order_id"]));
+    });
+
+    it("a stranger's answer is the same for a delivery we have, one we do not, and nonsense", async () => {
+      const t = setup();
+      const out = await booked(t);
+      t.control.verified = false;
+      const store = t.deps.store;
+      t.deps.store = { tx: () => Promise.reject(new Error("the database was asked")) };
+      const answers = [];
+      for (const body of [
+        statusEvent("evt_1", "pickup", { external_id: out.orderId }),
+        unknown("evt_2", { external_id: out.orderId }),
+        unknown("evt_3", { external_id: uuidv7() }),
+        "not json",
+      ]) {
+        const response = await post(t, body);
+        answers.push([response.status, await response.text(), [...response.headers]]);
+      }
+      t.deps.store = store;
+      expect(answers).toEqual(Array(4).fill([401, "", []]));
+    });
+  });
+
+  it("details we cannot read never lose the status itself", async () => {
+    const t = setup();
+    await booked(t);
+    const odd = {
+      courier: { name: null },
+      tracking_url: null,
+      dropoff_eta: 7,
+      external_id: { a: 1 },
+    };
+    expect((await post(t, statusEvent("evt_1", "pickup", odd))).status).toBe(200);
+    expect(t.memory.state.deliveries[0]?.status).toBe("assigned");
+    const none = { ...statusEvent("evt_2", "delivered"), data: null };
+    expect((await post(t, none)).status).toBe(200);
+    expect(t.memory.state.deliveries[0]?.status).toBe("delivered");
+  });
+
+  it("a signed status we cannot read is refused (400, never sent again) and logged, without its content", async () => {
+    const t = setup();
+    for (const body of [
+      "not json",
+      { kind: "event.delivery_status", id: "evt_secret" },
+      { ...statusEvent("evt_secret", "pickup"), delivery_id: "no spaces allowed" },
+    ]) {
+      t.lines.length = 0;
+      expect((await post(t, body)).status).toBe(400);
+      expect(t.lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+        expect.objectContaining({ level: "error", message: "webhook_unreadable" }),
+      ]);
+      expect(t.lines.join("")).not.toMatch(/evt_secret|spaces/);
+    }
   });
 
   it("a provider cancel landing during an order's cancel is reported once, as order_cancelled", async () => {
