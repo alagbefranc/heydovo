@@ -2,6 +2,8 @@ import {
   authSecurityMethods,
   catalogueQuotesMethods,
   deliveryServiceMethods,
+  orderBookingMcpMethods,
+  RpcMeta,
   userServiceMethods,
   vendorServiceMethods,
   walletPaymentsMethods,
@@ -10,6 +12,7 @@ import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import { kvAlerter } from "./alerts";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { CLIENT_METHODS, defaultSettings, noTaxRates, pickupStoreContact, vaultFrom } from "./deps";
@@ -26,6 +29,7 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
 import { publish } from "./publisher";
+import { refuse } from "./refuse";
 import { unconfirmedTaxRates } from "./tax";
 
 /**
@@ -34,7 +38,8 @@ import { unconfirmedTaxRates } from "./tax";
  *
  * One named entrypoint per caller, each exposing only that caller's methods (packages/contracts
  * `callers`, and `web` for api-gateway), built by composition. api-gateway binds `SecurePagesApi`
- * and `VendorPortalApi` (D-199); `WebApi` is bound by nobody.
+ * and `VendorPortalApi` (D-199); `WebApi` is bound by nobody, nor is `McpApi`, which is closed until
+ * Meta Muse's methods are built.
  * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
  * delivery-service, auth-security-service, vendor-service and user-service (each one's
  * OrderBookingApi but delivery's), catalogue-quotes-service's and wallet-payments-service's
@@ -76,11 +81,14 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const clients = boundClients(env);
+  const now = () => Date.now();
+  const logger: Deps["logger"] = (correlationId) =>
+    createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
   const deps: Deps = {
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
-    now: () => Date.now(),
-    logger: (correlationId) =>
-      createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+    now,
+    logger,
+    alert: kvAlerter(env.OPS_KV, now, logger),
     clients,
     vault: vaultFrom(config.VAULT_ENABLED, clients.wallet),
     pointsEnabled: config.POINTS_ENABLED === "true",
@@ -206,37 +214,50 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   }
 }
 
-/** mcp-connector-service (Meta Muse): the customer's order tools only, never a vendor action. */
+/**
+ * Meta Muse's door, not built yet (docs/ALGORITHMS.md §24): the call is checked against the
+ * connector's own shape (VALIDATION_FAILED), then UNAVAILABLE. No handler, store or binding is
+ * reached: the code behind the plain methods does not check whose order a call names.
+ */
+function closedToMuse(
+  method: keyof typeof orderBookingMcpMethods,
+  input: unknown,
+  meta: unknown,
+): Promise<never> {
+  const valid =
+    RpcMeta.safeParse(meta).success &&
+    orderBookingMcpMethods[method].input.safeParse(input).success;
+  return Promise.reject(refuse(valid ? "UNAVAILABLE" : "VALIDATION_FAILED"));
+}
+
+/**
+ * mcp-connector-service (Meta Muse): exactly the methods of ORDER_BOOKING_MCP_ENTRYPOINT, closed
+ * until each one checks the customer's id. Nothing binds it.
+ */
 export class McpApi extends WorkerEntrypoint<Env> {
   createDraft(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["createDraft"], i, m);
-  }
-  createBookingDraft(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["createBookingDraft"], i, m);
+    return closedToMuse("createDraft", i, m);
   }
   updateDraft(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["updateDraft"], i, m);
-  }
-  requestConfirmation(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["requestConfirmation"], i, m);
-  }
-  requestBookingConfirmation(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["requestBookingConfirmation"], i, m);
-  }
-  getStatus(i: unknown, m: unknown) {
-    return h(this.env)["getStatus"]?.(i, m);
-  }
-  cancel(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, handlersFor(this.env).cancelAs(["user"]), i, m);
+    return closedToMuse("updateDraft", i, m);
   }
   switchFulfilment(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["switchFulfilment"], i, m);
+    return closedToMuse("switchFulfilment", i, m);
   }
-  chooseOverCapOption(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["chooseOverCapOption"], i, m);
+  requestConfirmation(i: unknown, m: unknown) {
+    return closedToMuse("requestConfirmation", i, m);
   }
-  requestExtraConfirmation(i: unknown, m: unknown) {
-    return write(this.env, this.ctx, h(this.env)["requestExtraConfirmation"], i, m);
+  createBookingDraft(i: unknown, m: unknown) {
+    return closedToMuse("createBookingDraft", i, m);
+  }
+  requestBookingConfirmation(i: unknown, m: unknown) {
+    return closedToMuse("requestBookingConfirmation", i, m);
+  }
+  getStatus(i: unknown, m: unknown) {
+    return closedToMuse("getStatus", i, m);
+  }
+  cancel(i: unknown, m: unknown) {
+    return closedToMuse("cancel", i, m);
   }
 }
 

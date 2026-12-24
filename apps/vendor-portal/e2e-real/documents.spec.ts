@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 
 import { type Page, expect, test } from "@playwright/test";
 
-import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
+import {
+  expectAccessible,
+  expectNoBlue,
+  expectNoCspViolations,
+  stepOf,
+  watchCsp,
+} from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
@@ -94,17 +100,17 @@ test("a trade sends its licence and insurance, sees them, and downloads one (en)
   await expect(page.getByText(fill(t.progressDone, { done: "1", total: "5" }))).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByRole("heading", { name: t.step_licence })).toBeVisible();
+  await expect(stepOf(page, t.step_licence)).toBeVisible();
   await page.waitForLoadState("networkidle");
   await check(false);
-  await page.getByRole("heading", { name: t.step_licence }).scrollIntoViewIfNeeded();
+  await stepOf(page, t.step_licence).scrollIntoViewIfNeeded();
   await shot("0-get-started");
   await page.getByRole("link", { name: t.cta_licence }).click({ timeout: 30_000 });
   await expect(page.getByRole("heading", { level: 1, name: t.licenceTitle })).toBeVisible({
     timeout: 30_000,
   });
   await expect(
-    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "7" }) }),
+    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "4", total: "8" }) }),
   ).toBeVisible();
   await page.waitForLoadState("networkidle");
   await check();
@@ -231,9 +237,9 @@ test("an applicant sends a licence before the token carries the store (fr)", asy
   await expect(page.getByRole("heading", { level: 1, name: t.licenceTitle })).toBeVisible({
     timeout: 30_000,
   });
-  // No answer kept on this device: the page is still a service vendor's step 3 of 7.
+  // No answer kept on this device: the page is still a service vendor's step 4 of 8.
   await expect(
-    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "7" }) }),
+    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "4", total: "8" }) }),
   ).toBeVisible();
   await page.getByRole("button", { name: t.doc_licence, exact: true }).click();
   await page
@@ -274,7 +280,7 @@ test("a grocer has no licence card on Get started (D-196: service vendors only)"
     timeout: 30_000,
   });
   await expect(page.getByRole("link", { name: t.cta_where })).toBeVisible();
-  await expect(page.getByRole("heading", { name: t.step_licence })).toHaveCount(0);
+  await expect(stepOf(page, t.step_licence)).toHaveCount(0);
   await expect(page.getByRole("link", { name: t.cta_licence })).toHaveCount(0);
 });
 

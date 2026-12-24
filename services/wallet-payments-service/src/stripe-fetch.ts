@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { StripeError, StripeId, VAULT_SETUP_PURPOSE } from "./stripe";
-import type { HoldStatus, PaymentMetadata, Stripe } from "./stripe";
+import type { HoldStatus, PaymentMetadata, Stripe, StripeRefund } from "./stripe";
 
 /**
  * The real Stripe adapter: plain fetch to api.stripe.com only, the secret key only in the
@@ -18,6 +18,8 @@ export const STRIPE_V2_API_VERSION = "2025-09-30.preview";
 const BASE = "https://api.stripe.com";
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 256 * 1024;
+/** Pages of 100 refunds read for one payment: far past any payment's, so a list always ends. */
+const REFUND_PAGES = 10;
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -73,6 +75,20 @@ const PaymentIntentBody = z.object({
   latest_charge: z.union([StripeId("ch"), StripeId("py"), z.null()]).optional(),
   amount_received: z.int().min(0).optional(),
   cancellation_reason: z.string().max(60).nullable().optional(),
+});
+
+const RefundPage = z.object({
+  data: z
+    .array(
+      z.object({
+        id: StripeId("re", "pyr"),
+        amount: z.int().min(0),
+        status: z.string().max(40).nullable().optional(),
+        metadata: z.record(z.string(), z.string()).nullable().optional(),
+      }),
+    )
+    .max(100),
+  has_more: z.boolean(),
 });
 
 async function readCapped(response: Response): Promise<string> {
@@ -366,6 +382,34 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
         },
         idempotencyKey,
       }),
+
+    async refundsOn(paymentIntentId) {
+      const all: StripeRefund[] = [];
+      let after: string | undefined;
+      for (let page = 0; page < REFUND_PAGES; page += 1) {
+        const query = new URLSearchParams({
+          payment_intent: pathId(paymentIntentId),
+          limit: "100",
+          ...(after === undefined ? {} : { starting_after: after }),
+        });
+        const out = await call(RefundPage, {
+          method: "GET",
+          path: `/v1/refunds?${query.toString()}`,
+        });
+        for (const r of out.data) {
+          all.push({
+            id: r.id,
+            refundId: r.metadata?.["refund_id"],
+            amountCents: r.amount,
+            status: r.status ?? undefined,
+          });
+        }
+        if (!out.has_more) return all;
+        after = out.data.at(-1)?.id;
+        if (after === undefined) break;
+      }
+      throw new StripeError("unavailable");
+    },
 
     async createCheckoutSession(input) {
       const out = await call(

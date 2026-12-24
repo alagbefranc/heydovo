@@ -8,6 +8,7 @@ import { classifierMessages } from "../src/consent";
 import { sendKeyFor } from "../src/messages";
 import type { ConversationDO } from "../src/conversation";
 import { uuidv7 } from "../src/lib/ids";
+import { noReplies } from "../src/limits";
 import { PROMPT_VERSION, systemPrompt } from "../src/prompt";
 import { MODEL, servicesFrom } from "../src/services";
 import { newState } from "../src/state";
@@ -681,6 +682,7 @@ describe("a turn whose model asks for the Vault (prompt rule 18)", () => {
         correlationId: uuidv7(),
         keyBase: "ao-unit",
         bookings: true,
+        replies: noReplies(),
       },
     );
     expect(asked).toBe(1);

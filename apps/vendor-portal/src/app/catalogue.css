@@ -1,0 +1,239 @@
+/*
+ * Products, Menu and Services (D-210), on the packages/ui tokens only, in portal.css's last layer;
+ * the list shares orders.css's table. The reference lock: Shopify's product table and Lemon
+ * Squeezy's tabs, Klarna's rows on a phone, Programa's side sheet with Save pinned at its foot.
+ * Layout and tokens only: every control is Astryx. No colour literal; no blue.
+ */
+@layer hd-app {
+  /* The two ways to add: one at a time, or a whole list. */
+  .vp-hello__do {
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-hello__do {
+      flex: none;
+      flex-direction: row;
+      align-self: flex-end;
+    }
+  }
+
+  /* ---- The list ---- */
+  .vp-item td {
+    height: 72px;
+    font-size: 15px;
+    line-height: 20px;
+    vertical-align: middle;
+  }
+
+  .vp-item__what {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .vp-item__pic {
+    display: flex;
+    flex: none;
+  }
+
+  .vp-item__pic .astryx-thumbnail {
+    width: 48px;
+  }
+
+  .vp-item__text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  /* Two lines at most, so one long name does not make the row the tallest thing on the page. */
+  .vp-item__name {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-item__meta {
+    color: var(--color-text-muted);
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .vp-item__sale {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .vp-item__sale s {
+    color: var(--color-text-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-item__switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+
+  /* The word keeps its width when it changes, so the switch stays where the finger is. */
+  @media (max-width: 1023px) {
+    .vp-item__switch {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      font-size: 13px;
+      line-height: 16px;
+    }
+  }
+
+  .vp-items-page__more {
+    display: flex;
+    justify-content: center;
+    padding: 16px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-orders__list .vp-items-page__loading {
+    padding: 16px 20px 20px;
+  }
+
+  .vp-items-page .vp-empty * {
+    text-wrap: balance;
+  }
+
+  /* From the set-up: a name, its price, Add. */
+  .vp-draft__end {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* ---- The sheet ---- */
+  .vp-sheet__form {
+    display: contents;
+  }
+
+  .vp-sheet__body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding-block: 4px 8px;
+  }
+
+  .vp-sheet__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+
+  .vp-sheet__more .vp-sheet__row {
+    padding-top: 12px;
+  }
+
+  .vp-sheet__body :has(> input:not([type="checkbox"], [type="file"], [type="radio"])),
+  .vp-sheet__body .astryx-input-group,
+  .vp-sheet__body .astryx-selector {
+    box-sizing: border-box;
+    min-height: var(--size-touch-main);
+  }
+
+  /* One ring, on the field's own box: the plain input would draw a second inside it. */
+  .vp-sheet__body
+    :has(> input:not([type="checkbox"], [type="file"], [type="radio"]):focus-visible) {
+    outline: var(--focus-width) solid var(--color-ink);
+    outline-offset: var(--focus-offset);
+  }
+
+  .vp-sheet__body input:not([type="checkbox"], [type="file"], [type="radio"]):focus-visible {
+    outline: none;
+  }
+
+  .vp-sheet__body .astryx-input-group > * {
+    height: auto;
+    align-self: stretch;
+  }
+
+  .vp-sheet__body .astryx-field-status {
+    margin-top: 8px;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-error);
+  }
+
+  .vp-sheet__note:empty {
+    display: none;
+  }
+
+  .vp-sheet__note {
+    margin: 0 0 12px;
+    font-size: 0.9375rem;
+    line-height: 20px;
+  }
+
+  /* Side by side on a phone too: the form keeps the height. */
+  .vp-sheet .vp-dialog__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .vp-sheet .vp-notice {
+    margin-bottom: 12px;
+  }
+
+  /* Its photos, five to a row, then where more go. */
+  .vp-photos {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-photos__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-photos__one.astryx-thumbnail {
+    width: 100%;
+  }
+
+  .vp-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-choice__label {
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-choice__hint {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 21px;
+  }
+
+  .vp-choice__hint:empty {
+    display: none;
+  }
+}

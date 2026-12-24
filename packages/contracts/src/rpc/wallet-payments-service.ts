@@ -17,6 +17,7 @@ import {
   SignedCents,
   SummaryHash,
   text,
+  Timezone,
   Uuid,
 } from "../common/primitives";
 import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
@@ -109,6 +110,8 @@ export const RefundReasonKind = z
     "item_issue",
     "over_cap_cancel",
     "over_cap_pickup",
+    "no_courier",
+    "no_courier_pickup",
     "dispute_outcome",
     "goodwill",
     "other",
@@ -118,7 +121,10 @@ export const RefundReasonKind = z
 /**
  * System refunds: decided by policy, sent by order-booking, no staff approval (D-026). `item_issue`
  * is "missing or wrong items reported with a photo" and must carry that photo. The two `over_cap_*`
- * reasons are the customer's choice when the courier costs more than the cap (D-022).
+ * reasons are the customer's choice when the courier costs more than the cap (D-022). The two
+ * `no_courier*` reasons are for a ready order no courier could be had for (D-241): `no_courier` gives
+ * everything back when it is cancelled (told in the cancellation's own text), `no_courier_pickup` the
+ * delivery fee, its tax and any extra when the customer picks it up (told in a text of its own).
  */
 export const SYSTEM_REFUNDS = [
   "customer_cancelled",
@@ -129,6 +135,8 @@ export const SYSTEM_REFUNDS = [
   "item_issue",
   "over_cap_cancel",
   "over_cap_pickup",
+  "no_courier",
+  "no_courier_pickup",
 ] as const;
 
 /**
@@ -192,6 +200,11 @@ const LedgerEntry = z.object({
   createdAt: IsoUtc,
 });
 
+/**
+ * One period of a store's money. `refundsCents`: what refunds made in the period took off the
+ * store's credit in the ledger, for every reason, never what the customer got back (the owner,
+ * 2026-12-23); getVendorEarnings' is the same figure.
+ */
 const StatementLine = z.object({
   period: Period,
   salesCents: Cents,
@@ -459,8 +472,17 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
         amountCents: PositiveCents,
         reasonKind: RefundReasonKind,
         reason: text(300),
-        /** The order line, when the refund is for one item (idempotent per ref, reason and item). */
+        /**
+         * The order line, when the refund is for one item. A refund is idempotent per ref, reason,
+         * item and `part`: every item's refund must name its item, or the second one is refused.
+         */
         itemId: Uuid.optional(),
+        /**
+         * Which payment is given back, as on `hold` and `createPaymentLink`: named, only that
+         * part's money is used, and it is a refund of its own beside the order's with the same
+         * reason (D-223). Absent, as before: the whole order or booking, whichever part paid.
+         */
+        part: PaymentPart.optional(),
         /** Photos of the problem, required for `item_issue` (keys in the private bucket). */
         evidenceKeys: z.array(text(300)).min(1).max(10).optional(),
         /** Staff approval ids: required when a person decided the refund (§20, D-026). */
@@ -487,7 +509,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
           !(SYSTEM_REFUNDS as readonly string[]).includes(input.reasonKind) ||
           input.approvalIds === undefined,
         { message: "A system refund carries no staff approvals", path: ["approvalIds"] },
-      ),
+      )
+      .refine(finalExtraOnBooking, FINAL_EXTRA_ON_BOOKING),
     output: z.object({ refundId: Uuid, refundedCents: Cents, destination: RefundDestination }),
     errors: [
       "REFUND_EXCEEDS_PAID",
@@ -495,18 +518,19 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       "APPROVAL_INVALID",
       "REVIEW_REQUIRED",
       "NOT_FOUND",
+      "CONFLICT",
     ],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038).",
+    note: "Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038). CONFLICT (D-223): an earlier refund has the same ref, reason, item and part but another amount, so this is not that refund asked again; nothing moves, and it is never answered with the earlier one. The same amount answers the earlier refund, as before.",
   },
 
   compensateVendor: {
     kind: "write",
     callers: ["order-booking-service"],
     /**
-     * The customer cancelled an over-cap delivery and got everything back; the platform still pays
-     * the vendor for the prepared items (D-022). Posted refund_expense → vendor_payable, bounded by
+     * The customer got everything back through no fault of the store (an over-cap delivery cancelled,
+     * D-022; no courier to be had, D-241); the platform still pays the vendor for the prepared items. Posted refund_expense → vendor_payable, bounded by
      * the order's items subtotal.
      */
     input: z.strictObject({
@@ -514,13 +538,13 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       refId: Uuid,
       vendorId: Uuid,
       amountCents: PositiveCents,
-      reasonKind: z.literal("over_cap_cancel"),
+      reasonKind: z.enum(["over_cap_cancel", "no_courier"]),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ compensationId: Uuid, amountCents: Cents }),
     errors: ["REFUND_EXCEEDS_PAID", "NOT_FOUND", "CONFLICT"],
     shape: "designed",
-    note: "The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents.",
+    note: "The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents. Once per order whatever the reason: a second one is CONFLICT. `no_courier` (D-241) is VALIDATION_FAILED here, as it and `no_courier_pickup` are on `refund`, until the wallet's own change.",
   },
 
   getLedger: {
@@ -606,22 +630,31 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   getVendorStatement: {
     kind: "read",
     callers: [],
-    // Owner and manager read earnings (AUTH.md §7); the scope comes from the verified actor.
-    web: viaVendorSession(["owner", "manager"], {
+    // The store's owner alone (the owner, 2026-12-23; AUTH.md §7); the scope comes from the verified actor.
+    web: viaVendorSession(["owner"], {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /** `period`: the store's own calendar days, midnight to midnight in its timezone. */
     input: z.strictObject({ actor: VendorActor, period: Period, format: z.enum(["json", "csv"]) }),
+    /** `timezone`: the one the days were cut in, so the page can name it. */
     output: z.union([
       z.object({
         format: z.literal("json"),
+        timezone: Timezone.optional(),
         lines: z.array(StatementLine).max(100),
         totalPaidCents: Cents,
       }),
-      z.object({ format: z.literal("csv"), filename: text(120), csv: z.string().max(2_000_000) }),
+      z.object({
+        format: z.literal("csv"),
+        timezone: Timezone.optional(),
+        filename: text(120),
+        csv: z.string().max(2_000_000),
+      }),
     ]),
     errors: ["FORBIDDEN"],
     shape: "mixed",
+    note: "The owner, 2026-12-23: the owner role only, and the days are the store's own. The wallet reads the timezone from vendor-service (getVendorTimezone), never from the page; when it cannot, UNAVAILABLE, never another timezone's figures. `refundsCents` is what refunds made in the period took off the store's credit in the ledger, for every reason.",
   },
 
   getCheckoutUrl: {
@@ -666,10 +699,12 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   listVendorPayouts: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], {
+    // The store's owner alone (the owner, 2026-12-23; AUTH.md §7).
+    web: viaVendorSession(["owner"], {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /** `period`: payouts whose own dates overlap it, compared as dates: no day is cut in a timezone. */
     input: z.strictObject({
       actor: VendorActor,
       status: z
@@ -700,21 +735,32 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /**
+     * `period`: the store's own calendar days, midnight to midnight in its timezone. A manager's
+     * may only be this week's: from 7 days before the store's today, at most, to its tomorrow, at
+     * most; any other is FORBIDDEN.
+     */
     input: z.strictObject({ actor: VendorActor, period: Period }),
-    /** The Earnings page: what was sold, kept, refunded and paid, and what is still held. */
+    /**
+     * The Earnings page: what was sold, kept, refunded and paid, and what is still held.
+     * `timezone`: the one the days were cut in, so the page can name it. `paidCents` is the
+     * payouts' total, so it is left out for a manager, who never sees payouts.
+     */
     output: z.object({
       period: Period,
+      timezone: Timezone.optional(),
       salesCents: Cents,
       commissionCents: Cents,
       refundsCents: Cents,
       taxCollectedCents: Cents,
-      paidCents: Cents,
+      paidCents: Cents.optional(),
       heldCents: Cents,
       inDisputeCents: Cents,
       nextPayout: z.object({ amountCents: Cents, expectedOn: z.iso.date() }).optional(),
     }),
     errors: ["FORBIDDEN"],
     shape: "designed",
+    note: "The owner, 2026-12-23: the days are the store's own. The wallet reads the timezone from vendor-service (getVendorTimezone), never from the page; when it cannot, UNAVAILABLE, never another timezone's figures. `refundsCents` is what refunds made in the period took off the store's credit in the ledger, for every reason. A manager may ask for this week alone (from 7 days back at most to tomorrow at most, on the store's calendar); any other period is FORBIDDEN.",
   },
 
   getChargebackCase: {

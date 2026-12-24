@@ -50,12 +50,14 @@ const base32Secret = () => Array.from({ length: 32 }, () => BASE32[randomInt(32)
 
 export interface SeedOptions {
   storeName?: string;
-  status?: "approved" | "under_review" | "paused" | "applied";
+  status?: "approved" | "under_review" | "paused" | "applied" | "rejected";
   /** False: the person has no authenticator (only an AAL1 sign-in is possible). */
   factor?: boolean;
   /** The store's kind and one category (which portal it gets, src/lib/setup.ts). */
   kind?: "product" | "service";
   category?: string;
+  /** The timezone its days are cut in (D-220). */
+  timezone?: string;
   /**
    * An applicant whose token does not carry the store yet (D-023): the store and its owner row,
    * but no `vendor_ids` on the sign-in and no staff index row, so only the applicant routes work.
@@ -69,6 +71,7 @@ export async function seedVendorPerson({
   factor = true,
   kind = "product",
   category = "groceries",
+  timezone = "America/Winnipeg",
   applicant = false,
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
@@ -102,7 +105,7 @@ export async function seedVendorPerson({
     insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
       geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m)
       values ('${locationId}', '${vendorId}', '1 Main St', null, 'Winnipeg', 'MB', 'R3C 1A1',
-              'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000);
+              'SRID=4326;POINT(-97.1384 49.9041)', '${timezone}', true, true, 8000);
     insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
       values ('${staffId}', '${vendorId}', '${userId}', 'owner', '{}');
     ${
@@ -228,6 +231,111 @@ export function seedOrder(
   return { orderId, ref };
 }
 
+/** Move a seeded order on, as order-booking would have (a list needs orders at every step). */
+export function setOrderStatus(orderId: string, status: "PREPARING" | "COLLECTED"): void {
+  sql(
+    `update orders.orders set status = '${status}', accept_deadline = null where id = '${orderId}'`,
+  );
+}
+
+/** Open every day from midnight to midnight (closes 23:59, D-191), whatever hour the tests run. */
+export function seedHours(locationId: string): void {
+  sql(`insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+         select '${locationId}', d, '00:00', '23:59' from generate_series(0, 6) d;`);
+}
+
+export interface SaleOptions {
+  /** When it was charged (UTC); now when left out. */
+  at?: string;
+  /** Tax the store collected on it. */
+  taxCents?: number;
+  /** An open dispute at the customer's bank. */
+  disputeCents?: number;
+}
+
+/** A charged order in the wallet, as a capture leaves it: what the store's figures add up. */
+export function seedSale(
+  vendorId: string,
+  salesCents: number,
+  commissionCents: number,
+  { at, taxCents = 0, disputeCents }: SaleOptions = {},
+): void {
+  const [hold, user, order] = [uuidv7(), uuidv7(), uuidv7()];
+  const total = String(salesCents + taxCents + 250);
+  sql(`insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
+         status, vendor_id, captured_cents, items_subtotal_cents, vendor_tax_cents, commission_cents,
+         captured_at)
+       values ('${hold}', '${user}', 'order', '${order}', 'order', 'link', ${total}, ${total},
+         'captured', '${vendorId}', ${total}, ${String(salesCents)},
+         ${String(taxCents)}, ${String(commissionCents)}, ${at === undefined ? "now()" : `'${at}'`});
+       ${
+         disputeCents === undefined
+           ? ""
+           : `insert into wallet.chargebacks (id, dispute_id, hold_id, user_id, ref_type, ref_id,
+                vendor_id, amount_cents, status, evidence_due_at)
+              values ('${uuidv7()}', 'dp_${hold.replaceAll("-", "")}', '${hold}', '${user}', 'order',
+                '${order}', '${vendorId}', ${String(disputeCents)}, 'open', now() + interval '7 days');`
+       }`);
+}
+
+/** One posting on the store's account in the ledger; the wallet owes it what is below zero. */
+function seedLedger(vendorId: string, kind: "capture" | "refund", cents: number, at: string): void {
+  const id = uuidv7();
+  sql(`begin;
+       insert into wallet.ledger_transactions (id, kind, entry_key, created_at)
+         values ('${id}', '${kind}', 'e2e:${id}', ${at});
+       insert into wallet.ledger_entries (transaction_id, account, amount_cents)
+         values ('${id}', 'vendor_payable:${vendorId}', ${String(cents)}),
+                ('${id}', 'stripe_clearing', ${String(-cents)});
+       commit;`);
+}
+
+/** What the wallet owes the store, before any refund seeded below. */
+export function seedOwed(vendorId: string, cents: number): void {
+  seedLedger(vendorId, "capture", -cents, "now()");
+}
+
+/** What a refund made at `at` (UTC) took off the store's credit, tax included (D-220). */
+export function seedRefund(vendorId: string, cents: number, at: string): void {
+  seedLedger(vendorId, "refund", cents, `'${at}'`);
+}
+
+/** One payout for these days, as the wallet's weekly run leaves it; `sentAt` only once sent. */
+export function seedPayout(
+  vendorId: string,
+  { from, to }: { from: string; to: string },
+  amountCents: number,
+  status: { sentAt: string } | "pending" | "failed",
+): void {
+  const id = uuidv7();
+  const sent = typeof status === "object";
+  sql(`insert into wallet.payouts (id, vendor_id, period_from, period_to, amount_cents, status,
+         stripe_transfer_id, sent_at)
+       values ('${id}', '${vendorId}', '${from}', '${to}', ${String(amountCents)},
+         '${sent ? "sent" : status}', ${sent ? `'tr_${id.replaceAll("-", "")}'` : "null"},
+         ${sent ? `'${status.sentAt}'` : "null"});`);
+}
+
+/** When the store applied: how far back its months go. */
+export function setStoreSince(vendorId: string, at: string): void {
+  sql(`update vendors.vendors set created_at = '${at}' where id = '${vendorId}'`);
+}
+
+/** Pause or resume by text, as vendor-service leaves it: the portal hears nothing of it. */
+export function setPausedByText(locationId: string, paused: boolean): void {
+  sql(`update vendors.vendor_locations set paused = ${String(paused)},
+         paused_at = ${paused ? "now()" : "null"} where id = '${locationId}'`);
+}
+
+/** The store's status as Hey Dovo's staff set it. */
+export function setStoreStatus(vendorId: string, status: "approved" | "paused"): void {
+  sql(`update vendors.vendors set status = '${status}' where id = '${vendorId}'`);
+}
+
+/** Whether vendor-service has the location paused. */
+export const isPaused = (locationId: string): boolean =>
+  sql(`select paused from vendors.vendor_locations where id = '${locationId}'`) === "t";
+
 /** The order's status and whether it holds a pickup code's hash, as order-booking left them. */
 export function orderRow(orderId: string): { status: string; hasCode: boolean } {
   const [status = "", code = ""] = sql(
@@ -286,3 +394,36 @@ export function emailsSent(email: string): number {
   if (!/^[a-z0-9.@-]+$/.test(email)) throw new Error("not a test address");
   return Number(sql(`select count(*) from public.e2e_sent_emails where email = '${email}';`));
 }
+
+const text = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+/** A listing with every optional field filled in, as a bulk import or an earlier form left it. */
+export function seedProduct(
+  vendorId: string,
+  locationId: string,
+  name: string,
+  { priceCents = 1299, inStock = true, active = true } = {},
+): string {
+  const id = uuidv7();
+  sql(`insert into catalogue.products (id, vendor_id, location_id, name, description, category,
+         brand, size_label, unit, price_cents, sale_price_cents, tax_category, in_stock, stock_qty,
+         active)
+       values ('${id}', '${vendorId}', '${locationId}', ${text(name)}, 'Cold pressed, deep red.',
+               'groceries', 'Zomi', '1 L', 'bottle', ${String(priceCents)},
+               ${String(priceCents - 200)}, 'grocery', ${String(inStock)}, 12, ${String(active)});`);
+  return id;
+}
+
+/** What the store sells by this name, as Postgres holds it: one object a row, `null` for none. */
+export const productRows = (vendorId: string, name: string): Record<string, unknown>[] =>
+  JSON.parse(
+    sql(`select coalesce(json_agg(to_jsonb(p) - 'search_tsv'), '[]') from catalogue.products p
+         where vendor_id = '${vendorId}' and name = ${text(name)};`),
+  ) as Record<string, unknown>[];
+
+export const serviceRows = (vendorId: string, name: string): Record<string, unknown>[] =>
+  JSON.parse(
+    sql(`select coalesce(json_agg(to_jsonb(s) - 'search_tsv'), '[]')
+         from catalogue.services_offered s
+         where vendor_id = '${vendorId}' and name = ${text(name)};`),
+  ) as Record<string, unknown>[];

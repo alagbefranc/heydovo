@@ -12,7 +12,7 @@ import {
   savePushSubscription,
   setPreference,
 } from "./portal";
-import { refuse } from "./refuse";
+import { refuse, sqlState } from "./refuse";
 import { sendEmailConfirm, sendSecurityCode } from "./security-email";
 
 /**
@@ -30,9 +30,16 @@ import { sendEmailConfirm, sendSecurityCode } from "./security-email";
 type Method = keyof typeof notificationMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
+/**
+ * The text with a link Meta Muse asked for (docs/ALGORITHMS.md §24): in the contract, not built
+ * yet. It reads, writes and sends nothing, and is on no entrypoint.
+ */
+const sendClientLink: Work = () => Promise.reject(refuse("UNAVAILABLE"));
+
 const METHODS: Record<Method, Work> = {
   sendSecurityCode,
   sendEmailConfirm,
+  sendClientLink,
   savePushSubscription,
   deletePushSubscription,
   getPreferences,
@@ -44,12 +51,6 @@ const ANY_METHOD: readonly string[] = [
   "IDEMPOTENCY_KEY_REUSED",
   "UNAVAILABLE",
 ];
-
-export const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
 
 export function createHandlers(deps: Deps) {
   async function call(method: Method, input: unknown, meta: unknown): Promise<unknown> {
@@ -93,6 +94,7 @@ export function createHandlers(deps: Deps) {
   return {
     sendSecurityCode: (input: unknown, meta: unknown) => call("sendSecurityCode", input, meta),
     sendEmailConfirm: (input: unknown, meta: unknown) => call("sendEmailConfirm", input, meta),
+    sendClientLink: (input: unknown, meta: unknown) => call("sendClientLink", input, meta),
     savePushSubscription: (input: unknown, meta: unknown) =>
       call("savePushSubscription", input, meta),
     deletePushSubscription: (input: unknown, meta: unknown) =>
@@ -101,8 +103,8 @@ export function createHandlers(deps: Deps) {
     setPreference: (input: unknown, meta: unknown) => call("setPreference", input, meta),
     /** A message from Email Service's event queue (bounces, complaints; src/email-events.ts). */
     handleEmailEvent: (body: unknown) => handleEmailEvent(deps, body, uuidv7()),
-    /** A queue message: "invalid" for one that breaks its contract (dead-letter it). */
-    handleEvent: (body: unknown) => handleEvent(deps, body),
+    /** A message from our inbox (src/events.ts), already known to belong there (src/lanes.ts). */
+    handleEvent: (body: unknown, attempts?: number) => handleEvent(deps, body, attempts),
     /** Every minute: the new-order reminders that are due (§17). */
     sendDueReminders: (correlationId: string) => sendDueReminders(deps, correlationId),
     /** Daily: retention (§22). */

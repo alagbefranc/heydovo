@@ -12,11 +12,21 @@ import type { Logger } from "./lib/logger";
  *   no alert written for it (`unknown`: the earlier write failed; src/settings.ts writes it on the
  *   next 5-minute run);
  * - `drift_reapplied`: Telnyx settings had drifted and were put back, verified;
- * - `reapply_failed`: they could not be read, put back or verified;
+ * - `reapply_failed`: they could not be put back or verified, or are gone from Telnyx (404); with
+ *   `unread: true`, they only could not be read, 3 checks in a row (nothing was found wrong);
  * - `not_converging`: put back 3 times that UTC day and changed again; no more writes that day.
+ * - The runaway watch (src/watch.ts, limits in src/limits.ts), each with whole numbers only:
+ *   `too_many_texts` and `too_many_texts_one_number` (the last hour), `daily_texts_one_number`
+ *   (24 hours; `stopped`: Dovo stopped answering a number), `too_many_model_turns` and
+ *   `model_spend_fast` (the last hour; the spend in US cents), `model_budget` (50 or 80 percent of
+ *   the month's).
+ * - `erasure_gave_up` (src/privacy.ts): a closed account's messages could not be erased on any of
+ *   the queue's deliveries; `eventId` is the `user.closed` event's own random id, to find it in the
+ *   dead-letter queue. Told once per event: the event's id names the record, so a second one replaces
+ *   the first, or meets ops-monitor's sent marker (30 days).
  */
 
-/** The key prefix ops-monitor lists; keys are `alert:messaging-gateway:<uuidv7>`. */
+/** The key prefix ops-monitor lists; keys are `alert:messaging-gateway:<id>`, a new uuid unless given. */
 export const ALERT_PREFIX = "alert:";
 /** Set once a kill-switch alert is written; removed when the switch is found off. */
 export const KILL_ALERTED_KEY = "messaging-gateway:kill_switch_alerted";
@@ -28,18 +38,31 @@ export type KillReason =
 
 export type Alert =
   | { kind: "kill_switch_on"; reason: KillReason }
-  | { kind: "drift_reapplied" | "reapply_failed" | "not_converging"; settings: string[] };
+  | { kind: "drift_reapplied" | "not_converging"; settings: string[] }
+  | { kind: "reapply_failed"; settings: string[]; unread?: true }
+  | {
+      kind:
+        | "too_many_texts"
+        | "too_many_texts_one_number"
+        | "too_many_model_turns"
+        | "model_spend_fast";
+      count: number;
+      limit: number;
+    }
+  | { kind: "daily_texts_one_number"; count: number; limit: number; stopped: boolean }
+  | { kind: "model_budget"; percent: number }
+  | { kind: "erasure_gave_up"; eventId?: string };
 
-/** True when the record was written. */
-export type Alerter = (alert: Alert) => Promise<boolean>;
+/** True when the record was written. With an `id`, at most one email for that id. */
+export type Alerter = (alert: Alert, id?: string) => Promise<boolean>;
 
 /** Writes the record; a KV failure is logged (`alert_write_failed`) and reported, never thrown. */
 export function kvAlerter(kv: KVNamespace, now: () => number, log: Logger): Alerter {
-  return async (alert) => {
+  return async (alert, id) => {
     const at = now();
     try {
       await kv.put(
-        `${ALERT_PREFIX}messaging-gateway:${uuidv7(at)}`,
+        `${ALERT_PREFIX}messaging-gateway:${id ?? uuidv7(at)}`,
         JSON.stringify({ source: "messaging-gateway", ...alert, at: new Date(at).toISOString() }),
         { expirationTtl: TTL_SECONDS },
       );

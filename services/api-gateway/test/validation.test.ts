@@ -1,3 +1,4 @@
+import { PRODUCT_IMAGE_MAX_BASE64 } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import { bodyFor, errorOf, makeWorld, routeOf, TURNSTILE_OK } from "./helpers";
@@ -81,6 +82,23 @@ describe("a body the route's schema refuses", () => {
     const body = { ...bodyFor(upload), contentBase64: "QUJD".repeat(100_000) };
     const response = await world.send(upload, { body });
     expect(response.status).toBe(200);
+  });
+
+  it("a product photo of the size the contract allows is let through, and one over is not (D-209)", async () => {
+    const world = await makeWorld();
+    const upload = routeOf("catalogue-quotes-service.uploadProductImage");
+    const photo = (length: number) => ({
+      ...bodyFor(upload),
+      contentType: "image/jpeg",
+      contentBase64: `/9j/4AAQSkZJRgAB${"A".repeat(length - 16)}`,
+    });
+    const largest = await world.send(upload, { body: photo(PRODUCT_IMAGE_MAX_BASE64 - 4) });
+    expect(largest.status).toBe(200);
+    const before = world.calls().length;
+    const over = await world.send(upload, { body: photo(PRODUCT_IMAGE_MAX_BASE64 + 80_000) });
+    expect(over.status).toBe(400);
+    expect((await errorOf(over)).code).toBe("VALIDATION_FAILED");
+    expect(world.calls()).toHaveLength(before);
   });
 
   it("an empty body is an empty object, for routes that take nothing from the browser", async () => {

@@ -124,6 +124,30 @@ describe("createSecureLink", () => {
     ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
   });
 
+  it("refuses a link that names a linked client until that client's cap is counted (§24)", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const used: string[] = [];
+    const store = d.pinStore;
+    d.pinStore = new Proxy(store, {
+      get(of, name) {
+        used.push(String(name));
+        return Reflect.get(of, name) as unknown;
+      },
+    });
+    const input = { ...approve(userId), idempotencyKey: key() };
+    await expect(
+      create(d, "order-booking-service", { ...input, clientId: uuidv7() }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(used).toEqual([]);
+    expect(d.store.links).toHaveLength(0);
+    // The same order without the client is what it always was, under the same key.
+    await expect(create(d, "order-booking-service", input)).resolves.toMatchObject({
+      linkId: expect.any(String) as string,
+    });
+    expect(d.store.links).toHaveLength(1);
+  });
+
   it("refuses a pin_approve link the wallet could not spend on, before it exists", async () => {
     const d = await deps();
     await expect(create(d, "order-booking-service", approve(uuidv7()))).rejects.toMatchObject({

@@ -13,6 +13,7 @@ import type { Connect } from "./db";
 
 import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
+import { AppError } from "./lib/errors";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import type { PhoneRegistry } from "./portal";
@@ -61,6 +62,24 @@ async function ownedVendor(tx: Tx, authUserId: string): Promise<VendorRow | unde
   return undefined;
 }
 
+/**
+ * One open application per account; a person who is already a vendor's staff applies with another
+ * account (CONFLICT). Under a lock on the sign-in, in the transaction that writes, so of two sent at
+ * the same instant the second waits and then sees the first's vendor (D-244).
+ */
+async function mayApply(tx: Tx, authUserId: string): Promise<void> {
+  await tx.lockKey("applicant", authUserId);
+  for (const membership of await tx.staffByAuthUser(authUserId)) {
+    const vendor = await tx.vendor(membership.vendorId);
+    if (vendor === undefined || vendor.status === "closed" || vendor.status === "rejected") {
+      continue;
+    }
+    throw refuse(
+      OPEN.has(vendor.status) && membership.role === "owner" ? "APPLICATION_OPEN" : "CONFLICT",
+    );
+  }
+}
+
 export async function apply(
   deps: Deps,
   input: {
@@ -86,30 +105,33 @@ export async function apply(
   if (membership === undefined) throw refuse("UNAVAILABLE");
   const vendorId = uuidv7(deps.now());
   const ownerStaffId = uuidv7(deps.now());
+  const live = () => deps.store.tx(SYSTEM, (tx) => ownedVendor(tx, input.authUserId));
+  const write = (id: string) =>
+    membership.write(input.authUserId, { vendorIds: [id], vendorRole: "owner" });
+  /**
+   * The sign-in's `app_metadata`, pointed at the person's live vendor; with `applied`, only while
+   * that is the one: replaying an old (rejected) application's key must not point it back there
+   * after a newer one. Looked at once more after the write, which can be slow enough to land after
+   * a newer application's own (D-244).
+   */
+  const link = async (applied?: string) => {
+    const vendor = await live();
+    if (vendor === undefined || (applied !== undefined && vendor.id !== applied)) return;
+    await write(vendor.id);
+    const now = await live();
+    if (now !== undefined && now.id !== vendor.id) await write(now.id);
+  };
   const answer = await keyedWrite(deps, {
-    actor: { kind: "vendor", vendorId, role: "owner", status: "applied" },
-    lookup: SYSTEM,
+    // Found as the system, like the other applicant routes (docs/RLS_POLICIES.md): the new vendor's
+    // own actor sees neither the person's other vendors nor another request's answer to this key.
+    // Everything is then written as that actor, so the database still holds it to its own store.
+    actor: SYSTEM,
     method: "apply",
     input,
     vendorId,
-    // One open application per account; a person who is already a vendor's staff applies with
-    // another account (CONFLICT). shortcut: two first tries with different keys at the same moment
-    // can both pass this check (a race no one-person form makes in practice).
-    prepare: () =>
-      deps.store.tx(SYSTEM, async (tx) => {
-        for (const membership of await tx.staffByAuthUser(input.authUserId)) {
-          const vendor = await tx.vendor(membership.vendorId);
-          if (vendor === undefined || vendor.status === "closed" || vendor.status === "rejected") {
-            continue;
-          }
-          throw refuse(
-            OPEN.has(vendor.status) && membership.role === "owner"
-              ? "APPLICATION_OPEN"
-              : "CONFLICT",
-          );
-        }
-      }),
     work: async (tx) => {
+      await mayApply(tx, input.authUserId);
+      await tx.actAs({ kind: "vendor", vendorId, role: "owner", status: "applied" });
       const at = new Date(deps.now());
       const vendor: VendorRow = {
         id: vendorId,
@@ -172,17 +194,15 @@ export async function apply(
       });
       return { vendorId, ownerStaffId, status: "applied" as const };
     },
+  }).catch(async (error: unknown) => {
+    // The caller takes "already applied" as done, so what the application they already have may
+    // have left undone is finished first (its request stopped before the write below); if that
+    // fails, this is UNAVAILABLE and is tried again.
+    if (error instanceof AppError && error.code === "APPLICATION_OPEN") await link();
+    throw error;
   });
-  // Every time, a replay too: a failed write here is finished by the retry (same key). Only while
-  // this is still the person's live application: replaying an old (rejected) one's key must not
-  // point app_metadata back at it after a newer application.
-  const current = await deps.store.tx(SYSTEM, (tx) => ownedVendor(tx, input.authUserId));
-  if (current?.id === answer.vendorId) {
-    await membership.write(input.authUserId, {
-      vendorIds: [answer.vendorId],
-      vendorRole: "owner",
-    });
-  }
+  // Every time, a replay too: a write that failed is finished by the retry.
+  await link(answer.vendorId);
   return answer;
 }
 
@@ -419,6 +439,22 @@ export async function getPayoutAccount(deps: Deps, input: { vendorId: string }):
 }
 
 /**
+ * The zone a store's days and months are cut in, for the wallet's earnings and statements: its
+ * first location's (the oldest, as the profile lists them), whatever the store's status, because a
+ * paused or closed store still reads the money owed to it (D-047).
+ */
+export async function getVendorTimezone(
+  deps: Deps,
+  input: { vendorId: string },
+): Promise<{ timezone: string }> {
+  return deps.store.tx(SYSTEM, async (tx) => {
+    const [first] = await tx.locations(input.vendorId);
+    if (first === undefined) throw refuse("NOT_FOUND");
+    return { timezone: first.timezone };
+  });
+}
+
+/**
  * Where a courier or a customer picks up (D-128 items 1 and 2): the location's address, the store's
  * display name and its public phone (never a staff member's). An approved vendor's location, or a
  * vendor paused by Hey Dovo staff (its in-flight orders go on, D-047); any other status, or an
@@ -542,7 +578,9 @@ export async function runExpiry(deps: Deps, log: Logger, correlationId: string):
         async (tx) => {
           const doc = await tx.document(candidate.id, true);
           if (doc?.status !== "approved" || doc.expiresAt === undefined) return;
-          const vendor = await tx.vendor(doc.vendorId);
+          // Locked, as reviewDocument does: a renewal approved at this moment either is seen below or
+          // sees the pause and lifts it (D-244).
+          const vendor = await tx.vendor(doc.vendorId, true);
           if (vendor === undefined) return;
           const daysLeft = daysBetween(today, doc.expiresAt);
           if (daysLeft < 0) {
@@ -625,22 +663,32 @@ export async function runRetention(deps: Deps, log: Logger): Promise<number> {
   let done = 0;
   for (const vendorId of due) {
     try {
-      const keys = await deps.store.tx(SYSTEM, (tx) => tx.documentKeys(vendorId));
+      const keys = await deps.store.tx(SYSTEM, async (tx) => {
+        // Listed before the vendors ahead of it were erased: a legal hold placed since keeps
+        // everything (D-244).
+        const vendor = await tx.vendor(vendorId);
+        return vendor?.legalHold === false ? tx.documentKeys(vendorId) : undefined;
+      });
+      if (keys === undefined) continue;
       if (keys.length > 0) {
         await deps.docs.deleteOriginals(keys);
         for (let i = 0; i < keys.length; i += 100) {
           await deps.docs.eraseCopies(keys.slice(i, i + 100), `retention:${vendorId}:${i / 100}`);
         }
       }
-      await deps.store.tx(
+      const erased = await deps.store.tx(
         SYSTEM,
         async (tx) => {
+          // Locked and looked at again: a hold placed while the files went keeps the rows.
+          if ((await tx.vendor(vendorId, true))?.legalHold !== false) return false;
           await tx.deleteDocuments(vendorId);
           await tx.eraseStaffPhones(vendorId);
+          return true;
         },
         "write",
       );
-      done += 1;
+      if (erased) done += 1;
+      else log.error("retention_hold_after_files", { files: keys.length });
     } catch (error) {
       log.error("retention_failed", {
         errorType: error instanceof Error ? error.name : typeof error,
@@ -748,7 +796,8 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
     SYSTEM,
     async (tx) => {
       if (!(await tx.recordEvent(event.id))) return "duplicate";
-      if ((await tx.vendor(data.vendorId)) === undefined) return "processed";
+      // Locked: two reviews of one vendor take turns, so the later count has both (D-244).
+      if ((await tx.vendor(data.vendorId, true)) === undefined) return "processed";
       if (type === "review.created") {
         if (
           data.status === "published" &&

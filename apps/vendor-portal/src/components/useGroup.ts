@@ -4,32 +4,39 @@ import { useEffect, useState } from "react";
 
 import { post } from "../lib/client";
 import type { Lang } from "../lib/i18n";
-import { type Group, groupOf, recallGroup } from "../lib/setup";
+import { type Group, groupOf, readStanding, recallGroup } from "../lib/setup";
 import { readVendor } from "../lib/vendor";
 
 /**
- * The vendor's answer to "What do you do?" for a Get started wizard, as Landing reads it: the
- * store's category (`getVendor`), else the one this browser kept at step 1 (the token does not
- * carry the store yet), else none (a store's wizard). Display only: the
- * services check everything again. A 401 is the session over.
+ * Who is opening a Get started step after the first, and their answer to "What do you do?"
+ * (D-206): the store's category when the token carries the store, else the answer this browser
+ * kept at step 1 for an applicant. A sign-in with no application is sent to step 1 (nothing here
+ * can be saved without one); a 401 is the session over; when neither call says where the sign-in
+ * stands, `failed`, and the page shows no form. Display only: the services check everything again.
  */
-export function useGroup(lang: Lang): { ready: boolean; group: Group | undefined } {
-  const [state, setState] = useState<{ ready: boolean; group: Group | undefined }>({
-    ready: false,
-    group: undefined,
-  });
+export function useGroup(lang: Lang): {
+  ready: boolean;
+  failed: boolean;
+  group: Group | undefined;
+} {
+  const [state, setState] = useState<{ ready: boolean; failed: boolean; group: Group | undefined }>(
+    { ready: false, failed: false, group: undefined },
+  );
   useEffect(() => {
     const kept = recallGroup(window.localStorage);
-    void post("/api/vendor-service/getVendor").then((answer) => {
-      if (answer.status === 401) {
-        window.location.assign(`/${lang}/sign-in?r=ended`);
-        return;
+    void readStanding(post).then((standing) => {
+      if (standing.kind === "ended") window.location.assign(`/${lang}/sign-in?r=ended`);
+      else if (standing.kind === "none") window.location.replace(`/${lang}/setup/business`);
+      else if (standing.kind === "failed")
+        setState({ ready: false, failed: true, group: undefined });
+      else {
+        const store = standing.kind === "store" ? readVendor(standing.body) : undefined;
+        setState({
+          ready: true,
+          failed: false,
+          group: (store === undefined ? undefined : groupOf(store.categories)) ?? kept,
+        });
       }
-      const store = answer.ok ? readVendor(answer.body) : undefined;
-      setState({
-        ready: true,
-        group: (store === undefined ? undefined : groupOf(store.categories)) ?? kept,
-      });
     });
   }, [lang]);
   return state;

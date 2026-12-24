@@ -6,6 +6,7 @@ import type { Deps } from "./deps";
 import { payoutLines, vendorPayable } from "./ledger";
 import { isUuid } from "./lib/ids";
 import { refuse } from "./refuse";
+import { storeDays } from "./store-days";
 import { StripeError } from "./stripe";
 import type { Actor, PayoutRow } from "./store";
 
@@ -13,7 +14,9 @@ import type { Actor, PayoutRow } from "./store";
  * The vendor's money (docs/ALGORITHMS.md §13; D-028, D-036, D-047): payouts through Stripe Connect,
  * statements, earnings and the payout account. Vendor reads take api-gateway's verified actor and
  * read only that vendor's figures (RLS binds the vendor too); a paused or closed vendor still reads
- * (D-047). The payout account is set up only by the owner with a 2FA in the last 10 minutes (D-036).
+ * (D-047). Earnings are for the owner and managers; statements and payouts for the owner alone, and
+ * a store's days end at midnight in its own timezone (the owner, 2026-12-23). The payout account is
+ * set up only by the owner with a 2FA in the last 10 minutes (D-036).
  */
 
 interface VendorActorInput {
@@ -28,41 +31,61 @@ interface Period {
   to: string;
 }
 
-const READERS = new Set(["owner", "manager"]);
+type Role = VendorActorInput["role"];
+const EARNINGS_READERS: readonly Role[] = ["owner", "manager"];
+const PAYOUTS_READERS: readonly Role[] = ["owner"];
 const READ_STATUSES = new Set(["approved", "paused", "closed"]);
 
 /** The RLS actor for a vendor's own reads, after the role and status checks. */
-function reader(actor: VendorActorInput): Actor {
-  if (!READERS.has(actor.role) || !READ_STATUSES.has(actor.vendorStatus)) throw refuse("FORBIDDEN");
+function reader(actor: VendorActorInput, roles: readonly Role[]): Actor {
+  if (!roles.includes(actor.role) || !READ_STATUSES.has(actor.vendorStatus))
+    throw refuse("FORBIDDEN");
   return { kind: "vendor", vendorId: actor.vendorId, role: actor.role, status: actor.vendorStatus };
 }
 
+// UTC days: the payout run and finance's ledger filter. What a store reads is cut by `storeDays`.
 const dayStart = (date: string) => new Date(`${date}T00:00:00.000Z`);
 const dayEnd = (date: string) => new Date(`${date}T23:59:59.999Z`);
 
-async function figures(deps: Deps, actor: VendorActorInput, period: Period) {
+/**
+ * The period's figures, its days cut at midnight in the store's own timezone. A manager reads this
+ * week's alone, for Home, never a month's statement or a span to work the payouts out from (the
+ * owner, 2026-12-23): on the store's calendar, from 7 days back at most to tomorrow at most, since
+ * Home's week ends on UTC's date.
+ */
+async function figures(
+  deps: Deps,
+  actor: VendorActorInput,
+  roles: readonly Role[],
+  period: Period,
+  correlationId: string,
+) {
+  // Who may read is settled before vendor-service is asked, and it is asked outside the transaction.
+  const as = reader(actor, roles);
+  const timezone = await deps.vendorTimezone(actor.vendorId, correlationId);
+  const days = storeDays(timezone);
+  const now = deps.now();
+  const thisWeek = period.from >= days.date(now, -7) && period.to <= days.date(now, 1);
+  if (actor.role !== "owner" && !thisWeek) throw refuse("FORBIDDEN");
   return deps.store.tx(
-    reader(actor),
+    as,
     async (tx) => {
-      const sales = await tx.vendorSales(actor.vendorId, dayStart(period.from), dayEnd(period.to));
+      const [from, to] = [days.start(period.from), days.end(period.to)];
+      const sales = await tx.vendorSales(actor.vendorId, from, to);
       const payouts = await tx.payouts(
         actor.vendorId,
         { from: period.from, to: period.to },
         undefined,
         100,
       );
-      const refunds = await Promise.all(sales.map((h) => tx.refundsFor(h.refType, h.refId)));
       return {
+        timezone,
         salesCents: sales.reduce((a, h) => a + h.itemsSubtotalCents, 0),
         commissionCents: sales.reduce((a, h) => a + h.commissionCents, 0),
         taxCollectedCents: sales.reduce((a, h) => a + h.vendorTaxCents, 0),
-        // Refunds the vendor bears (§12): those its own fault reasons charge back to it.
-        refundsCents: refunds
-          .flat()
-          .filter((r) =>
-            ["item_issue", "substitution_refused", "vendor_declined"].includes(r.reasonKind),
-          )
-          .reduce((a, r) => a + r.amountCents, 0),
+        // What refunds made in the period took off its credit in the ledger (§12), never what the
+        // customer got back (the owner, 2026-12-23).
+        refundsCents: await tx.vendorRefundCents(actor.vendorId, from, to),
         paidCents: payouts
           .filter((p) => p.status === "sent")
           .reduce((a, p) => a + p.amountCents, 0),
@@ -78,16 +101,20 @@ async function figures(deps: Deps, actor: VendorActorInput, period: Period) {
 export async function getVendorEarnings(
   deps: Deps,
   input: { actor: VendorActorInput; period: Period },
+  correlationId: string,
 ) {
-  const f = await figures(deps, input.actor, input.period);
+  const f = await figures(deps, input.actor, EARNINGS_READERS, input.period, correlationId);
   const held = Math.max(0, f.balance);
   return {
     period: input.period,
+    timezone: f.timezone,
     salesCents: f.salesCents,
     commissionCents: f.commissionCents,
     refundsCents: f.refundsCents,
     taxCollectedCents: f.taxCollectedCents,
-    paidCents: f.paidCents,
+    // The payouts' total: left out for a manager, who never sees payouts (RLS gives them none, so
+    // a figure here would be a wrong 0).
+    ...(PAYOUTS_READERS.includes(input.actor.role) ? { paidCents: f.paidCents } : {}),
     heldCents: held,
     inDisputeCents: f.inDispute,
   };
@@ -103,8 +130,9 @@ const csvCell = (value: string | number) => {
 export async function getVendorStatement(
   deps: Deps,
   input: { actor: VendorActorInput; period: Period; format: "json" | "csv" },
+  correlationId: string,
 ) {
-  const f = await figures(deps, input.actor, input.period);
+  const f = await figures(deps, input.actor, PAYOUTS_READERS, input.period, correlationId);
   const line = {
     period: input.period,
     salesCents: f.salesCents,
@@ -120,7 +148,12 @@ export async function getVendorStatement(
           : ("pending" as const),
   };
   if (input.format === "json")
-    return { format: "json" as const, lines: [line], totalPaidCents: f.paidCents };
+    return {
+      format: "json" as const,
+      timezone: f.timezone,
+      lines: [line],
+      totalPaidCents: f.paidCents,
+    };
   const header = [
     "from",
     "to",
@@ -143,11 +176,13 @@ export async function getVendorStatement(
   ];
   return {
     format: "csv" as const,
+    timezone: f.timezone,
     filename: `hey-dovo-statement-${input.period.from}-${input.period.to}.csv`,
     csv: `${header.map(csvCell).join(",")}\r\n${row.map(csvCell).join(",")}\r\n`,
   };
 }
 
+/** `period` compares the payouts' own dates (the run's), so it cuts no day in any timezone. */
 export async function listVendorPayouts(
   deps: Deps,
   input: {
@@ -162,7 +197,7 @@ export async function listVendorPayouts(
   if (input.page.cursor !== undefined && !isUuid(input.page.cursor))
     throw refuse("VALIDATION_FAILED");
   const rows = await deps.store.tx(
-    reader(input.actor),
+    reader(input.actor, PAYOUTS_READERS),
     (tx) =>
       tx.payouts(
         input.actor.vendorId,
@@ -259,6 +294,9 @@ export async function createConnectOnboardingLink(
  * One payout per vendor and period (its id derives from them). A vendor never has two payouts in
  * flight: an earlier payout left `pending` or `failed` is settled first, so a later period never
  * counts money that one may already have sent (src/vendors.ts `payVendor`).
+ * Asked again with the key of a run that has ended, it runs nothing and answers the same; while that
+ * run is still going, the claims below keep the two apart. To pay what a run could not, start a new
+ * run with a new key.
  * shortcut: runs inline, no Workflow binding yet; the answer names the run.
  */
 export async function runPayouts(
@@ -266,6 +304,15 @@ export async function runPayouts(
   input: { period: Period; idempotencyKey: string },
   correlationId: string,
 ) {
+  return keyedWrite(deps, {
+    method: "runPayouts",
+    input: { ...input },
+    prepare: () => payEveryVendor(deps, input, correlationId),
+    work: (_tx, out) => Promise.resolve(out),
+  });
+}
+
+async function payEveryVendor(deps: Deps, input: { period: Period }, correlationId: string) {
   const log = deps.logger(correlationId);
   const bufferDays = SETTINGS_DEFAULTS.payoutDisputeBufferDays;
   // A period is paid once it is over; within it, only orders completed more than the buffer ago.
@@ -295,6 +342,11 @@ export async function runPayouts(
 
 const VENDORS_PER_PAGE = 500;
 const UNSETTLED: PayoutRow["status"][] = ["pending", "failed"];
+/**
+ * How long a run that took a payout may still be sending it: far past two Stripe calls (10 seconds
+ * each, src/stripe-fetch.ts) and the time a transfer whose answer was lost takes to be listed.
+ */
+const PAYOUT_CLAIM_MS = 10 * 60_000;
 
 /**
  * One vendor's payout. Under a lock on the vendor: an unsettled payout (any period) is the one paid
@@ -302,6 +354,13 @@ const UNSETTLED: PayoutRow["status"][] = ["pending", "failed"];
  * Stripe is asked whether its transfer exists (Stripe forgets an idempotency key after 24 hours);
  * if not, it is sent for what is due now (never a stale amount), under a key naming that amount.
  * Only a sent payout is posted to the ledger, so `due` counts nothing that has not left.
+ *
+ * The lock ends before Stripe is asked, so the row says who is paying (D-223): a run claims it with
+ * the time and the amount. For 10 minutes another run leaves a claimed payout alone, for another
+ * amount is another key at Stripe, a second transfer. After a failure whose outcome is unknown (a
+ * timeout) the claim stays, and only the same amount, the same key, is asked again meanwhile. Only
+ * Stripe's refusal of the transfer itself frees the payout at once: refused anything else, an
+ * earlier run's transfer may still be on its way.
  */
 async function payVendor(
   deps: Deps,
@@ -321,7 +380,20 @@ async function payVendor(
       if (account === undefined) return undefined;
       const due =
         (await tx.vendorPayableDue(vendorId, cutoff)) - (await tx.openChargebackCents(vendorId));
-      if (prior !== undefined) return { account, due, row: prior, retry: true };
+      const claimedAt = new Date(deps.now());
+      if (prior !== undefined) {
+        const claimed =
+          prior.claimedAt !== undefined && +claimedAt - +prior.claimedAt < PAYOUT_CLAIM_MS;
+        if (claimed && (prior.status === "pending" || prior.amountCents !== due)) return undefined;
+        // Nothing due any more: Stripe is still asked whether the earlier transfer left.
+        const row: PayoutRow = {
+          ...prior,
+          claimedAt,
+          ...(due > 0 ? { status: "pending" as const, amountCents: due } : {}),
+        };
+        await tx.savePayout(row);
+        return { account, due, row, retry: true };
+      }
       if (due <= 0) return undefined;
       const row: PayoutRow = {
         id: await stableId(`payout:${vendorId}:${period.from}:${period.to}`),
@@ -330,7 +402,8 @@ async function payVendor(
         periodTo: period.to,
         amountCents: due,
         status: "pending",
-        createdAt: new Date(deps.now()),
+        createdAt: claimedAt,
+        claimedAt,
       };
       await tx.insertPayout(row);
       return { account, due, row, retry: false };
@@ -341,12 +414,14 @@ async function payVendor(
   const payoutId = plan.row.id;
   const group = `payout:${payoutId}`;
   let sent: { id: string; amountCents: number } | undefined;
+  let asked = false;
   try {
     if (plan.retry) sent = await deps.stripe.transferInGroup(group);
     if (sent === undefined) {
       // Nothing left Stripe for this payout: what is due now, or nothing if nothing is.
       if (plan.due <= 0) return;
       const amountCents = plan.due;
+      asked = true;
       const transfer = await deps.stripe.createTransfer({
         destination: plan.account,
         amountCents,
@@ -369,9 +444,17 @@ async function payVendor(
       async (tx) => {
         await tx.lockKey("payout", vendorId);
         const now = await tx.payoutFor(vendorId, plan.row.periodFrom, plan.row.periodTo);
-        // Another run may have sent it meanwhile: a sent payout is never marked failed.
+        // Another run may have sent it, or taken it over, meanwhile: never marked failed under it.
         if (now === undefined || now.status === "sent") return;
-        await tx.savePayout({ ...now, status: "failed" });
+        if (+(now.claimedAt ?? 0) !== +(plan.row.claimedAt ?? 0)) return;
+        // Stripe refused the transfer: nothing left, so it is free at once. Any other failure, or a
+        // refusal of the question before it, may leave money on its way: the claim stays.
+        const refused = asked && error instanceof StripeError && error.failure !== "unavailable";
+        await tx.savePayout({
+          ...now,
+          status: "failed",
+          ...(refused ? { claimedAt: undefined } : {}),
+        });
         await emit(tx, deps.now, walletPaymentsEvents["payout.failed"], {
           data: { payoutId, vendorId, amountCents: now.amountCents, period, reasonCode },
           correlationId,
@@ -395,7 +478,17 @@ async function payVendor(
         lines: payoutLines(vendorId, done.amountCents),
         createdAt: now,
       });
-      if (!posted) return;
+      if (!posted) {
+        // Another run recorded this payout first. The same transfer is only the same answer; another
+        // one is money the ledger does not have: staff take it back at Stripe.
+        const kept = await tx.payoutFor(vendorId, plan.row.periodFrom, plan.row.periodTo);
+        if (kept?.transferId !== done.id)
+          deps.logger(correlationId).error("payout_sent_twice", {
+            payoutId,
+            amountCents: done.amountCents,
+          });
+        return;
+      }
       await tx.savePayout({
         ...plan.row,
         amountCents: done.amountCents,

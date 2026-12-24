@@ -79,12 +79,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "The courier now costs more than the cap: ask naturally, no command words (D-022). The customer pays only the part above the cap (under $1 the platform absorbs it instead). Choices: pay the extra (a new summary), pick it up instead, or cancel, with a reply time. WhatsApp UTILITY.",
   },
   {
-    key: "delivery.pickup_offer",
-    audience: "customer",
-    step: 13,
-    why: "No courier available at booking (Uber Direct down or no coverage): offer pickup with the delivery fee refunded (ARCHITECTURE, Failure handling).",
-  },
-  {
     key: "review.request",
     audience: "customer",
     step: 15,
@@ -95,12 +89,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     audience: "customer",
     step: 15,
     why: "open_dispute and dispute.* events need customer updates.",
-  },
-  {
-    key: "muse.unlinked",
-    audience: "customer",
-    step: 22,
-    why: "Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24).",
   },
   {
     key: "vendor.block_lifted",

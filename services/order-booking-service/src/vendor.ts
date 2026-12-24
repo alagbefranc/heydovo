@@ -354,6 +354,7 @@ export async function proposeSubstitution(
             "substitution_refused",
             "item unavailable",
             `item:${line.id}`,
+            { itemId: line.id },
           ),
         );
         await emit(tx, deps.now, orderBookingEvents["order.item_refunded"], {

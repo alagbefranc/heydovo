@@ -23,3 +23,18 @@ export const funnelSans = localFont({
   variable: "--hd-font-body-face",
   adjustFontFallback: "Arial",
 });
+
+/**
+ * Covered By Your Grace (SIL OFL, Kimberly Geswein; fonts/OFL-covered-by-your-grace.txt): the
+ * handwritten labels on the people photos and nothing else (D-207). Not preloaded: a label is
+ * decoration, the headline's font comes first.
+ */
+export const handLabel = localFont({
+  src: "./fonts/covered-by-your-grace-latin.woff2",
+  weight: "400",
+  style: "normal",
+  display: "swap",
+  preload: false,
+  variable: "--vp-font-hand-face",
+  adjustFontFallback: false,
+});

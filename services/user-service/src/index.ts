@@ -22,6 +22,7 @@ import { mapboxGeocoder } from "./mapbox";
  * methods and built by composition (RPC exposes inherited methods, so none extends another):
  * - AuthSecurityProfileApi (auth-security-service, packages/contracts USER_SECURITY_ENTRYPOINT):
  *   getById, getByPhone, getByBsuid, saveEmailAddress, confirmEmailAddress, removeEmailAddress
+ * - MessagingErasureApi (messaging-gateway, USER_MESSAGING_ENTRYPOINT, D-119): getErasureTarget
  * - NotificationEmailApi (notification-service, USER_NOTIFICATION_ENTRYPOINT): getSecurityEmail
  * - SecurePagesApi (api-gateway, WEB_ENTRYPOINT): recordConsent (the setup page), exportData and
  *   closeAccount (the privacy page, confirmed with an OTP)
@@ -30,8 +31,8 @@ import { mapboxGeocoder } from "./mapbox";
  *   setOnboardingStep
  * - OrderBookingApi (order-booking-service, USER_ORDER_BOOKING_ENTRYPOINT, D-131 item 1, D-133):
  *   getCourierContact, getDeliveryAddress
- * The other callers (messaging-gateway, mcp-connector,
- * admin-service, and notification-service's getById) need a guarded entrypoint row each, which the owner approves
+ * The other callers (messaging-gateway's lookups, mcp-connector, admin-service, and
+ * notification-service's getById) need a guarded entrypoint row each, which the owner approves
  * first: until then their methods are built and on no entrypoint.
  * The default export answers `GET /health` and runs the daily job; the Worker has no route.
  */
@@ -149,6 +150,13 @@ export class AuthSecurityProfileApi extends WorkerEntrypoint<Env> {
   }
 }
 
+/** messaging-gateway alone (D-119 item 2): the number whose messages to erase. */
+export class MessagingErasureApi extends WorkerEntrypoint<Env> {
+  async getErasureTarget(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getErasureTarget(input, meta);
+  }
+}
+
 /** notification-service alone (D-096 item 8). */
 export class NotificationEmailApi extends WorkerEntrypoint<Env> {
   async getSecurityEmail(input: unknown, meta: unknown): Promise<unknown> {
@@ -203,7 +211,7 @@ export default {
     await consume(batch.queue, batch.messages, (body) => handlersFor(env).handleEvent(body), log);
   },
 
-  /** The daily erasure job (docs/ALGORITHMS.md §22, D-100 item 3). */
+  /** The daily erasure job (docs/ALGORITHMS.md §22, D-100 item 3); throws if any part failed. */
   async scheduled(_controller, env): Promise<void> {
     await handlersFor(env).runDaily(uuidv7());
   },

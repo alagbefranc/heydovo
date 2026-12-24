@@ -1,23 +1,32 @@
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { expireImports } from "./imports";
 import { expireQuotes } from "./quotes";
 
 /**
  * The scheduled work (wrangler.jsonc crons):
- * - every minute: the embedding jobs (§2) and quote expiry;
+ * - every minute: the embedding jobs (§2), quote expiry, and imports past their 30 days (D-221);
  * - daily: retention (§22).
  * Each part runs on its own, so one failing does not stop the others (logged, tried again on the
  * next run).
  */
 
-const MINUTE = 60_000;
 const DAY = 86_400_000;
-/** A claimed job not finished (the embedder failed, the run died) is tried again after this. */
-const RETRY_MS = 10 * MINUTE;
+/**
+ * An embedding is a paid call, so a listing gets this many tries (over about 14 hours, src/db.ts
+ * JOBS_CLAIM_SQL) and then none until it is changed. Search still finds it by its words.
+ */
+export const EMBED_TRIES = 5;
+/**
+ * Listings a run, one call after another: a whole run must end before the first retry is due (10
+ * minutes), or the next run takes a listing this one has not reached yet. An embedder's own timeout
+ * must keep to that.
+ */
 const BATCH = 20;
 /**
- * Quote requests' descriptions and photo keys are kept 12 months from the request, as
- * conversations are (§22). A reading, not an owner decision: [CONFIRM owner] (docs/PENDING.md).
+ * Quote requests' descriptions, photo keys and vendors' notes are kept 12 months from the request,
+ * as conversations are (§22); a quote still open then ends with them, with no event. The period is a
+ * reading, not an owner decision: [CONFIRM owner] (docs/PENDING.md).
  */
 export const QUOTE_TEXT_DAYS = 365;
 /** Consumer dedupe and keyed answers: longer than Queue and DLQ retention (packages/sdk). */
@@ -33,7 +42,10 @@ export async function runEmbeddings(deps: Deps, correlationId: string): Promise<
   const now = deps.now();
   const claims = await deps.store.tx(
     SYSTEM,
-    (tx) => tx.claimEmbeddingJobs(new Date(now), new Date(now + RETRY_MS), BATCH),
+    async (tx) => {
+      await tx.dropSupersededJobs();
+      return tx.claimEmbeddingJobs(new Date(now), EMBED_TRIES, BATCH);
+    },
     "write",
   );
   let done = 0;
@@ -56,6 +68,9 @@ export async function runEmbeddings(deps: Deps, correlationId: string): Promise<
       done += 1;
     } catch (error) {
       log.warn("embedding_failed", { entity: claim.entity, errorType: errorType(error) });
+      if (claim.attempts >= EMBED_TRIES) {
+        log.error("embedding_given_up", { entity: claim.entity, entityId: claim.entityId });
+      }
     }
   }
   return done;
@@ -66,6 +81,7 @@ export async function runMinute(deps: Deps, correlationId: string): Promise<void
   for (const [name, work] of [
     ["embeddings", () => runEmbeddings(deps, correlationId)],
     ["quote_expiry", () => expireQuotes(deps, correlationId)],
+    ["import_expiry", () => expireImports(deps, correlationId)],
   ] as const) {
     try {
       await work();
@@ -78,6 +94,13 @@ export async function runMinute(deps: Deps, correlationId: string): Promise<void
 export async function runDaily(deps: Deps, correlationId: string): Promise<void> {
   const log = deps.logger(correlationId);
   const now = deps.now();
+  try {
+    // Every change of a listing queues a job; with no embedder nothing else would drop them.
+    const dropped = await deps.store.tx(SYSTEM, (tx) => tx.dropSupersededJobs(), "write");
+    log.info("jobs_superseded", { dropped });
+  } catch (error) {
+    log.error("job_failed", { job: "jobs_superseded", errorType: errorType(error) });
+  }
   try {
     const counts = await deps.store.tx(
       SYSTEM,

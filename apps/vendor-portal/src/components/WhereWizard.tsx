@@ -13,7 +13,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
-import { heroPhoto } from "../lib/photos";
+import { groupPhoto } from "../lib/photos";
 import { type Group, type Way, portalOf } from "../lib/setup";
 import {
   type DayHours,
@@ -33,7 +33,7 @@ import {
   wizardProgress,
 } from "../lib/steps";
 import { useGroup } from "./useGroup";
-import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
+import { DoneScreen, LoadFailed, NextButton, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started, step 2 "Where and when" (D-180, D-189; GlossGenius 9970 steps 2 to 7), two screens:
@@ -45,7 +45,7 @@ import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
  * save that fails keeps the form on this device and says so; one that works forgets that copy.
  */
 export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
-  const { ready, group } = useGroup(lang);
+  const { ready, failed, group } = useGroup(lang);
   const [start, setStart] = useState<Start | undefined>(undefined);
   useEffect(() => {
     if (!ready) return;
@@ -55,8 +55,8 @@ export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
         window.location.assign(`/${lang}/sign-in?r=ended`);
         return;
       }
-      // A device copy exists only after a save that did not go through, so it is newer than
-      // the store's answer: it wins, and the page says it is not saved yet.
+      // A device copy exists only after "Save and exit" or a save that did not go through, so it
+      // is newer than the store's answer: it wins, and the page says it is not on the store yet.
       const kept = keptWhere(window.localStorage, portal);
       const fromStore = answer.ok ? whereFromSetup(answer.body, portal) : undefined;
       setStart(
@@ -68,6 +68,7 @@ export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
       );
     });
   }, [ready, group, lang]);
+  if (failed) return <LoadFailed lang={lang} />;
   if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
   return <Where lang={lang} group={group} start={start} />;
 }
@@ -76,7 +77,7 @@ interface Start {
   draft: WhereDraft | undefined;
   /** The form is the store's own answer (getSetup), not this device's copy. */
   onStore: boolean;
-  /** The form is this device's copy of a save that did not go through. */
+  /** The form is this device's copy, not on the store yet. */
   unsaved: boolean;
 }
 
@@ -119,9 +120,9 @@ function Where({
   const [errors, setErrors] = useState<StepErrors>({});
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | undefined>(
-    start.unsaved ? t.where_not_saved : undefined,
-  );
+  const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  // "Save and exit" keeps a copy only of a changed form: the store's own answer needs none.
+  const touched = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
   // One key per answer: a retry of the same form repeats it, a changed form gets a new one.
   const key = useRef(newKey());
@@ -129,6 +130,7 @@ function Where({
   const change = (next: Partial<WhereDraft>): void => {
     setDraft((d) => ({ ...d, ...next }));
     setErrors({});
+    touched.current = true;
     key.current = newKey();
   };
   const setDay = (weekday: number, next: Partial<DayHours>): void => {
@@ -137,6 +139,7 @@ function Where({
       hours: d.hours.map((h) => (h.weekday === weekday ? { ...h, ...next } : h)),
     }));
     setErrors({});
+    touched.current = true;
     key.current = newKey();
   };
   const go = (next: 0 | 1): void => {
@@ -178,7 +181,7 @@ function Where({
     }
     if (answer.status === 401) {
       // Kept first, so a session that ended while filling the form loses nothing.
-      saveDraft(window.localStorage, "where", draft);
+      saveDraft(window.localStorage, "where", { ...draft, partial: false });
       window.location.assign(`/${lang}/sign-in?r=ended`);
       return;
     }
@@ -188,7 +191,7 @@ function Where({
       return;
     }
     // Kept on this device so nothing typed is lost; Next tries again with the same key.
-    saveDraft(window.localStorage, "where", draft);
+    saveDraft(window.localStorage, "where", { ...draft, partial: false });
     setBusy(false);
     setRefusal(t.where_not_saved);
   };
@@ -197,7 +200,7 @@ function Where({
     return (
       <DoneScreen
         lang={lang}
-        object="clock"
+        group={group}
         title={t.doneTitle}
         body={t.where_done_body}
         toast={t.where_toast}
@@ -227,7 +230,17 @@ function Where({
       title={screen === 0 ? t[portal.waysTitle] : t[portal.hoursTitle]}
       titleRef={title}
       progress={wizardProgress(group, "where", screen)}
-      hero={heroPhoto(group)}
+      photo={groupPhoto(group)}
+      save={() => {
+        if (!touched.current) return;
+        const base = defaultWhere(portal);
+        saveDraft(window.localStorage, "where", {
+          ...draft,
+          prepMinutes: draft.prepMinutes ?? base.prepMinutes,
+          travelKm: draft.travelKm ?? base.travelKm,
+          partial: true,
+        });
+      }}
       refusal={refusal}
       back={
         screen === 0
@@ -246,8 +259,12 @@ function Where({
     >
       {screen === 0 ? (
         <>
-          {start.onStore && refusal === undefined ? (
-            <Banner className="vp-notice" status="info" title={t.where_on_store} />
+          {(start.onStore || start.unsaved) && refusal === undefined ? (
+            <Banner
+              className="vp-notice"
+              status="info"
+              title={start.onStore ? t.where_on_store : t.where_kept}
+            />
           ) : null}
           <div
             className="vp-ways"

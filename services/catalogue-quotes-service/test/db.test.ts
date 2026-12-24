@@ -5,7 +5,9 @@ import { postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
-import pgtap from "../../../infra/db/tests/27_catalogue.sql?raw";
+import catalogueSql from "../../../infra/db/tests/27_catalogue.sql?raw";
+import closedUsersSql from "../../../infra/db/tests/50_catalogue_closed_users.sql?raw";
+import importsSql from "../../../infra/db/tests/54_catalogue_imports.sql?raw";
 
 interface Recorded {
   text: string;
@@ -35,8 +37,9 @@ const STATEMENTS = Object.entries(db as Record<string, unknown>).filter(
 );
 
 describe("the data module", () => {
-  it("pgTAP 25 runs every statement verbatim as svc_catalogue_app", () => {
-    expect(STATEMENTS.length).toBe(40);
+  it("pgTAP 27, 50 and 54 run every statement verbatim as svc_catalogue_app", () => {
+    const pgtap = catalogueSql + closedUsersSql + importsSql;
+    expect(STATEMENTS.length).toBe(61);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`$sql$${sql}$sql$`), name).toBe(true);
     }
@@ -80,6 +83,17 @@ describe("the data module", () => {
     expect(r.queries[0]?.values[1]).toBe("garri'); drop table x; --");
     expect(r.queries[0]?.text).not.toContain("garri");
     expect(r.queries[1]?.values[2]).toBe("[0.5,1]");
+  });
+
+  it("undoes the whole call when an import's item was not written", async () => {
+    const r = recorder();
+    const tx = postgresTx(await r.connect());
+    const item = {
+      ...{ id: uuidv7(), importId: uuidv7(), vendorId: uuidv7(), position: 1 },
+      ...{ kind: "product" as const, fields: {}, state: "needs_fix" as const, flags: [] },
+      ...{ restrictedWords: [], confirmed: [], isNew: false },
+    };
+    await expect(tx.saveImportItems([item])).rejects.toThrow("import items not saved");
   });
 
   it("a key already taken is IDEMPOTENCY_KEY_REUSED", async () => {

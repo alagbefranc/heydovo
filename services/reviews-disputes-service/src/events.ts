@@ -2,7 +2,7 @@ import { orderBookingEvents, userServiceEvents, walletPaymentsEvents } from "@he
 import type { Envelope, EventDef, RefType } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
-import { EVIDENCE_LOCK, SYSTEM } from "./deps";
+import { erasureLock, EVIDENCE_LOCK, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { refuse } from "./refuse";
 import type { Tx } from "./store";
@@ -48,6 +48,8 @@ function confirmed(refType: RefType): Handler {
     >;
     const refId = refType === "order" ? data["orderId"] : data["bookingId"];
     if (refId === undefined) return;
+    // Waits for an erasure of this customer under way (src/jobs.ts), so the check below is sure.
+    await tx.lockKey(...erasureLock(data.userId));
     await tx.upsertRef({
       refType,
       refId,
@@ -101,7 +103,8 @@ const HANDLERS: Record<Name, Handler> = {
   "booking.final_quote_sent": ignored,
   "booking.cancelled": ignored,
   "chargeback.opened": async (tx, _deps, event) => {
-    // Waits for an erasure or an evidence deletion under way, so the hold is never half late.
+    // Waits (30 seconds at most, then the queue's retry) for an erasure or an evidence deletion
+    // under way, so the hold is never half late.
     await tx.lockKey(...EVIDENCE_LOCK);
     const data = event.data as {
       caseId: string;

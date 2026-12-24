@@ -1033,6 +1033,44 @@ test("vendor-service is guarded: each caller its own entrypoint only (D-126 item
   }
 });
 
+test("admin-service is guarded: AdminPortalApi, which trusts the staff actor, is api-gateway's alone (owner, 2026-12-23)", () => {
+  const caller = (owner, entrypoint) =>
+    service(owner, bind("heydovo-admin-service-staging", entrypoint));
+  // api-gateway's own fixture lacks its pinned rate limits; only the binding is checked here.
+  withRepo(caller("api-gateway", "AdminPortalApi"), (problems) =>
+    assert.doesNotMatch(problems.join("\n"), /admin-service/),
+  );
+  for (const owner of ["agent-orchestrator", "wallet-payments-service", "vendor-service"]) {
+    withRepo(caller(owner, "AdminPortalApi"), fails(/may not bind admin-service/));
+  }
+  // No entrypoint at all, for anyone, the gateway included; nor one that is not listed.
+  withRepo(caller("agent-orchestrator"), fails(/admin-service/));
+  withRepo(caller("api-gateway"), fails(/admin-service/));
+  withRepo(caller("api-gateway", "default"), fails(/may not bind admin-service/));
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["admin-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    const [[path, text]] = Object.entries(caller("agent-orchestrator", "AdminPortalApi"));
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+    const problems = checkRepository(root).join("\n");
+    assert.match(problems, /admin-service must stay guarded/);
+    assert.match(problems, /may not bind admin-service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("user-service stays guarded, and its address entrypoint is auth-security's alone (D-095 item 1)", () => {
   const root = mkdtempSync(join(tmpdir(), "bindings-"));
   try {

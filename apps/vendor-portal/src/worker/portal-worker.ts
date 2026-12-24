@@ -93,7 +93,10 @@ export interface RateLimit {
 export const MAX_CODE_TRIES = 5;
 /** The background-call marker (M2): this call is not the person acting. */
 export const BACKGROUND_HEADER = "x-vp-background";
+/** On an answer: "1" when the person signed in is the store's owner (what their menu shows). */
+const OWNER_HEADER = "x-vp-owner";
 
+const BULK_ROUTE = "/api/catalogue-quotes-service/bulkUpload";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -105,6 +108,14 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   // Get started step 2 (D-191): the gateway takes the store from the session.
   "/api/vendor-service/getSetup",
   "/api/vendor-service/saveSetup",
+  // Home once open (D-208): the store's own pause, and the week's figures (owner and manager; the
+  // gateway refuses staff before either service is asked).
+  "/api/vendor-service/pauseLocation",
+  "/api/vendor-service/resumeLocation",
+  "/api/wallet-payments-service/getVendorEarnings",
+  // Earnings: the month's statement and the payouts (EARNINGS_ROUTES below).
+  "/api/wallet-payments-service/getVendorStatement",
+  "/api/wallet-payments-service/listVendorPayouts",
   // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
   // (the owner's, or an applicant's), and read back to be offered as a download only.
   "/api/vendor-service/uploadDocument",
@@ -117,16 +128,47 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/order-booking-service/decline",
   "/api/order-booking-service/markReady",
   "/api/order-booking-service/verifyPickupCode",
+  // Products, Menu and Services (D-209, D-210). Staff may only read the lists and switch stock: the
+  // gateway refuses them the rest.
+  "/api/catalogue-quotes-service/listVendorProducts",
+  "/api/catalogue-quotes-service/listVendorServices",
+  "/api/catalogue-quotes-service/getVendorProduct",
+  "/api/catalogue-quotes-service/getVendorService",
+  "/api/catalogue-quotes-service/upsertProduct",
+  "/api/catalogue-quotes-service/upsertService",
+  "/api/catalogue-quotes-service/setProductStock",
+  "/api/catalogue-quotes-service/uploadProductImage",
+  "/api/catalogue-quotes-service/getProductImages",
+  // "Add many at once": the checked list, a batch at a time (src/lib/import-publish.ts).
+  BULK_ROUTE,
 ]);
 /**
- * The two uploads: counted per client IP and read only after the session is checked, with the
+ * The Earnings page's own routes, refused while its flag is off. Statements and payouts are the
+ * owner's alone (D-220; the gateway and the wallet refuse too), so this Worker refuses everyone else
+ * before the gateway is asked, with a code nothing else answers: the page can tell it from any other
+ * 403. A changed token gets nowhere: the gateway checks its signature, and auth-security that its
+ * role is the one the store's team has.
+ */
+const EARNINGS_ROUTES: ReadonlySet<string> = new Set([
+  "/api/wallet-payments-service/getVendorStatement",
+  "/api/wallet-payments-service/listVendorPayouts",
+]);
+/**
+ * The uploads (a document, a product's photo): counted per client IP and read only after the session is checked, with the
  * gateway's own cap (a 10 MB file as base64, 13,333,336 characters, plus 64 KiB; D-194).
  */
 const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
   "/api/vendor-service/uploadDocument",
   "/api/vendor-service/uploadApplicationDocument",
+  "/api/catalogue-quotes-service/uploadProductImage",
 ]);
 const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
+/**
+ * A batch of items: its CSV is at most 150,000 bytes (src/lib/import-publish.ts), 200,000 as base64,
+ * and its JSON. Not counted per client IP: a long list is many batches a minute, and the count is
+ * the sign-in's too; the gateway limits it per subject.
+ */
+const BULK_MAX_BODY_BYTES = 256 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";
 
@@ -157,6 +199,7 @@ const STATUS: Readonly<
   Record<
     | AuthCode
     | "FORBIDDEN"
+    | "OWNER_ONLY"
     | "NOT_FOUND"
     | "VALIDATION_FAILED"
     | "TWO_FACTOR_REQUIRED"
@@ -175,6 +218,7 @@ const STATUS: Readonly<
   SESSION_INVALID: 401,
   UNAVAILABLE: 503,
   FORBIDDEN: 403,
+  OWNER_ONLY: 403,
   NOT_FOUND: 404,
   VALIDATION_FAILED: 400,
   TWO_FACTOR_REQUIRED: 403,
@@ -691,9 +735,11 @@ async function api(
   env: PortalEnv,
   cookies: Map<string, string>,
   path: string,
+  earningsOn: boolean,
 ): Promise<Response> {
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
+  if (!earningsOn && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
   if (path === "/api/vendor-service/apply" || UPLOAD_ROUTES.has(path)) {
     // The gateway sees no client IP through the binding, so apply's and the uploads' per-IP limit
     // is here (the same budget as /auth/*); the gateway still limits them per subject. Fails closed.
@@ -731,12 +777,19 @@ async function api(
     set.push(refreshCookie(refresh.token, deadline));
   }
 
+  const isOwner = tokenClaims(access)?.role === "owner";
+  if (EARNINGS_ROUTES.has(path) && !isOwner) return errorResponse("OWNER_ONLY", set);
+
   // Read only now, once session cookies are present and well formed (not verified here: the
   // gateway verifies them). An upload's body is up to 13.4 MB (D-194 review M1); a declared
   // length over the cap is refused unread.
   const body = await readText(
     request,
-    UPLOAD_ROUTES.has(path) ? UPLOAD_MAX_BODY_BYTES : MAX_BODY_BYTES,
+    UPLOAD_ROUTES.has(path)
+      ? UPLOAD_MAX_BODY_BYTES
+      : path === BULK_ROUTE
+        ? BULK_MAX_BODY_BYTES
+        : MAX_BODY_BYTES,
   );
   if (body === undefined) return errorResponse("VALIDATION_FAILED", set);
 
@@ -749,7 +802,10 @@ async function api(
   }
   // The gateway's answer with this Worker's cookies only. A 401 means the session is over
   // (revoked, signed out elsewhere): it ends here too.
-  return secureResponse(answer, answer.status === 401 ? ALL_CLEARED : set);
+  const res = secureResponse(answer, answer.status === 401 ? ALL_CLEARED : set);
+  res.headers.delete(OWNER_HEADER);
+  if (isOwner) res.headers.set(OWNER_HEADER, "1");
+  return res;
 }
 
 function langOf(segment: string | undefined): Lang | undefined {
@@ -795,7 +851,11 @@ function crossSiteArrival(request: Request, cookies: Map<string, string>): boole
 }
 
 /** A page request: the redirects; undefined lets Next.js answer. */
-function pageRedirect(request: Request, cookies: Map<string, string>): Response | undefined {
+function pageRedirect(
+  request: Request,
+  cookies: Map<string, string>,
+  earningsOn: boolean,
+): Response | undefined {
   const { pathname } = new URL(request.url);
   if (pathname === "/") {
     return redirect(`/${localeFromAcceptLanguage(request.headers.get("accept-language"))}`);
@@ -814,6 +874,7 @@ function pageRedirect(request: Request, cookies: Map<string, string>): Response 
   if (!signedIn) {
     return redirect(cookies.has(COOKIES.seen) ? `/${lang}/sign-in?r=idle` : `/${lang}/sign-in`);
   }
+  if (page === "earnings" && !earningsOn) return redirect(`/${lang}`);
   return undefined;
 }
 
@@ -862,10 +923,16 @@ function log(entry: Record<string, string>): void {
   console.error(JSON.stringify(entry));
 }
 
+/**
+ * `stamp`: what the build was made with (scripts/build-stamp.mjs). `earningsEnabled`: the Earnings
+ * page's flag; anything but true refuses the page and its routes, as the build leaves out its menu
+ * item.
+ */
 export function portalWorker<Env extends PortalEnv, Ctx>(
   inner: FetchWorker<Env, Ctx>,
-  stamp: { buildEnvironment: unknown },
+  stamp: { buildEnvironment: unknown; earningsEnabled: unknown },
 ): FetchWorker<Env, Ctx> {
+  const earningsOn = stamp.earningsEnabled === true;
   return {
     async fetch(request, env, ctx) {
       const check = checkBuildStamp(stamp.buildEnvironment, env.ENVIRONMENT);
@@ -884,7 +951,7 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         }
         if (!sameOrigin(request)) return secureResponse(errorResponse("FORBIDDEN"));
         let res: Response;
-        if (isApi) res = await api(request, env, cookies, pathname);
+        if (isApi) res = await api(request, env, cookies, pathname, earningsOn);
         else res = await authRoute(request, env, cookies, pathname);
         if (!res.ok) await logRefusal(res, pathname, isApi);
         // Only this Worker's own cookies (set above, never the gateway's) go to the browser.
@@ -895,7 +962,7 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         res.headers.set("Allow", "GET, HEAD");
         return secureResponse(new Response(res.body, { status: 405, headers: res.headers }));
       }
-      const moved = pageRedirect(request, cookies);
+      const moved = pageRedirect(request, cookies, earningsOn);
       if (moved !== undefined) return secureResponse(moved, moved.headers.getSetCookie());
       return secureResponse(await inner.fetch(request, env, ctx));
     },

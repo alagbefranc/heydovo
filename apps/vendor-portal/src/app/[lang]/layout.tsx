@@ -8,7 +8,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { isLang } from "../../lib/i18n";
-import { funnelDisplay, funnelSans } from "../fonts";
+import { funnelDisplay, funnelSans, handLabel } from "../fonts";
 
 /** Every page renders on request, so every response carries its own CSP nonce. */
 export const dynamic = "force-dynamic";
@@ -44,7 +44,7 @@ export default async function RootLayout({
   return (
     <html
       lang={locale}
-      className={`${funnelDisplay.variable} ${funnelSans.variable}`}
+      className={`${funnelDisplay.variable} ${funnelSans.variable} ${handLabel.variable}`}
       {...themeRootAttributes}
     >
       <head>

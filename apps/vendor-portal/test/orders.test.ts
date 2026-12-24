@@ -207,6 +207,9 @@ describe("pickupCodeOf: forgiving input, the contract's alphabet", () => {
 describe("money and time", () => {
   it("shows integer cents as CAD in each language", () => {
     expect(money(3048, "en")).toBe("$30.48");
+    // Nothing taken is "$0.00", never "-$0.00".
+    expect(money(-0, "en")).toBe("$0.00");
+    expect(money(-6423, "en")).toBe("-$64.23");
     expect(money(3048, "fr").replace(/\s/g, " ")).toBe("30,48 $");
   });
   it("counts whole minutes left to accept, never below zero", () => {

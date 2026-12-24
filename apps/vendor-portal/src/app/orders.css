@@ -10,9 +10,7 @@
   /* The page: warm grey to the edges, the cards white on it. */
   .vp-page.vp-orders {
     gap: 16px;
-    min-height: 100dvh;
     max-width: none;
-    background: var(--color-soft);
   }
 
   .vp-orders__head {
@@ -31,7 +29,7 @@
   .vp-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-radius: var(--radius-card);
+    border-radius: var(--vp-radius);
     background: var(--color-canvas);
   }
 
@@ -82,7 +80,7 @@
 
   .vp-orders__list,
   .vp-panel {
-    border-radius: var(--radius-card);
+    border-radius: var(--vp-radius);
     background: var(--color-canvas);
     overflow: hidden;
   }
@@ -103,23 +101,6 @@
       gap: 4px;
       padding-inline: 8px;
     }
-  }
-
-  .vp-orders__count {
-    display: inline-flex;
-    min-width: 20px;
-    height: 20px;
-    padding-inline: 6px;
-    box-sizing: border-box;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-pill);
-    background: var(--color-ink);
-    color: var(--color-on-dark);
-    font-size: 13px;
-    line-height: 16px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
   }
 
   /* The table: rows of 56 px, the chosen one tinted soft (Mangomint's highlight, in our grey). */
@@ -158,6 +139,11 @@
 
   .vp-row.is-selected td {
     background: var(--color-soft);
+  }
+
+  /* The way's grey badge, on the chosen row's grey. */
+  .vp-row.is-selected .vp-badge:not(.vp-badge--next) {
+    background: var(--color-canvas);
   }
 
   .vp-row.is-selected td:first-child {
@@ -227,6 +213,7 @@
   /* In the table the initials sit on white with a hairline ring, so a hovered or chosen row's grey
      tint never swallows the circle. */
   .vp-table .astryx-avatar-fallback {
+    border-radius: 50%;
     background: var(--color-canvas);
     box-shadow: inset 0 0 0 1px var(--color-hairline);
   }
@@ -338,23 +325,21 @@
   }
 
   /* Item rows (Shopify's order detail): the picture with the quantity on its corner, the name. */
-  .vp-lines {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+  /* The order's items on Astryx's List. */
+  .vp-line {
+    gap: 14px;
+    padding: 6px 0;
+    border-radius: 0;
   }
 
-  .vp-line {
-    display: flex;
-    align-items: center;
-    gap: 14px;
+  .vp-line > span:last-child > span {
+    font-size: 15px;
+    line-height: 20px;
   }
 
   .vp-line__pic {
     position: relative;
+    display: flex;
     flex-shrink: 0;
   }
 
@@ -366,26 +351,20 @@
     position: absolute;
     top: -6px;
     right: -6px;
-    display: inline-flex;
+    justify-content: center;
+    box-sizing: border-box;
     min-width: 20px;
     height: 20px;
-    padding-inline: 5px;
-    box-sizing: border-box;
-    align-items: center;
-    justify-content: center;
+    padding: 0 5px;
     border: 2px solid var(--color-canvas);
     border-radius: var(--radius-pill);
     background: var(--color-ink);
     color: var(--color-on-dark);
     font-size: 12px;
-    line-height: 14px;
     font-weight: 600;
+    line-height: 14px;
+    letter-spacing: normal;
     font-variant-numeric: tabular-nums;
-  }
-
-  .vp-line__name {
-    font-size: 15px;
-    line-height: 20px;
   }
 
   .vp-panel__total {
@@ -471,13 +450,6 @@
   @media (max-width: 479px) {
     .vp-dialog__actions {
       flex-direction: column-reverse;
-    }
-  }
-
-  /* On the phone the toast clears the bottom bar. */
-  @media (max-width: 767px) {
-    .vp-toast--over-bar {
-      bottom: calc(88px + env(safe-area-inset-bottom, 0px));
     }
   }
 }

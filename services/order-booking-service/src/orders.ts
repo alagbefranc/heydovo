@@ -1120,8 +1120,8 @@ async function bookingStatus(tx: Tx, input: In<"getStatus">) {
 
 /**
  * Cancels with the refund of §12 and records the wallet steps: a smaller hold or a refund, the
- * kept part charged with its splits, and a booked courier cancelled. Shared by `cancel`, the
- * vendor's decline and the timeouts.
+ * kept part charged with its splits, and a courier booked, or perhaps booked, cancelled. Shared by
+ * `cancel`, the vendor's decline and the timeouts.
  */
 export async function cancelOrder(
   tx: Tx,
@@ -1172,12 +1172,12 @@ export async function cancelOrder(
   }
   // The customer's money first: the courier's cancel comes last.
   steps.push(...giveBackExtra(order, options.reasonKind, options.reason));
+  const courier = { key: `${order.id}:cancel-delivery`, kind: "cancel_delivery" } as const;
   if (order.deliveryId !== undefined) {
-    steps.push({
-      key: `${order.id}:cancel-delivery`,
-      kind: "cancel_delivery",
-      deliveryId: order.deliveryId,
-    });
+    steps.push({ ...courier, deliveryId: order.deliveryId });
+  } else if (order.bookingQuoteId !== undefined) {
+    // Asked for and not known to be booked: found first, then cancelled (src/settle.ts, D-239).
+    steps.push({ ...courier, quoteId: order.bookingQuoteId });
   }
   await transition(tx, deps.now, order, options.to, options.by, options.reason);
   order.settlements.push(...steps);
@@ -1230,6 +1230,9 @@ export async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
+  // shortcut: staff's "no courier" cancel (D-241) is in the contract, not built: refused, never taken
+  // for the ordinary cancel below, which keeps the prepared items' price from the customer.
+  if (input.cause !== undefined) throw refuse("UNAVAILABLE");
   // A booking's id: its own rules (§12 trades; src/bookings.ts).
   const isBooking = await deps.store.tx(
     SYSTEM,

@@ -110,9 +110,10 @@ describe("searchProducts: filter, hybrid match, rank", () => {
 
   it("a store whose profile cannot be read is left out, not shown without a name", async () => {
     const t = setup();
-    const a = t.addVendor({ distanceM: 100, profileFails: true });
+    const a = t.addVendor({ distanceM: 100 });
     const b = t.addVendor({ distanceM: 200 });
     await listProduct(t, a, { name: "Ogbono" });
+    a.profileFails = true;
     const keep = await listProduct(t, b, { name: "Ogbono" });
     expect((await search(t, "ogbono")).items.map((i) => i.productId)).toEqual([keep]);
   });

@@ -12,10 +12,12 @@ import { userServiceEventFixtures } from "./events/user-service";
 import { vendorServiceEventFixtures } from "./events/vendor-service";
 import { walletPaymentsEventFixtures } from "./events/wallet-payments-service";
 import { adminServiceRpcFixtures } from "./rpc/admin-service";
+import { analyticsServiceRpcFixtures } from "./rpc/analytics-service";
 import { authSecurityRpcFixtures } from "./rpc/auth-security-service";
 import { catalogueQuotesRpcFixtures } from "./rpc/catalogue-quotes-service";
 import { deliveryServiceRpcFixtures } from "./rpc/delivery-service";
 import { mcpConnectorRpcFixtures } from "./rpc/mcp-connector-service";
+import { orderBookingMcpFixtures, userServiceMcpFixtures } from "./rpc/mcp-doors";
 import { messagingGatewayRpcFixtures } from "./rpc/messaging-gateway";
 import { notificationRpcFixtures } from "./rpc/notification-service";
 import { orderBookingRpcFixtures } from "./rpc/order-booking-service";
@@ -55,6 +57,7 @@ interface MethodExamples {
 /** Valid and invalid examples of every method's input and output, by service and method name. */
 export const RPC_FIXTURES: Record<string, Record<string, MethodExamples>> = {
   "admin-service": adminServiceRpcFixtures,
+  "analytics-service": analyticsServiceRpcFixtures,
   "auth-security-service": authSecurityRpcFixtures,
   "catalogue-quotes-service": catalogueQuotesRpcFixtures,
   "delivery-service": deliveryServiceRpcFixtures,
@@ -66,4 +69,10 @@ export const RPC_FIXTURES: Record<string, Record<string, MethodExamples>> = {
   "user-service": userServiceRpcFixtures,
   "vendor-service": vendorServiceRpcFixtures,
   "wallet-payments-service": walletPaymentsRpcFixtures,
+};
+
+/** Examples of the methods as only Meta Muse's connector calls them (MCP_DOORS). */
+export const MCP_DOOR_FIXTURES: Record<string, Record<string, MethodExamples>> = {
+  "order-booking-service": orderBookingMcpFixtures,
+  "user-service": userServiceMcpFixtures,
 };

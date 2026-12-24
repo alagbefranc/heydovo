@@ -1,15 +1,18 @@
 import { z } from "zod";
 
 import { OtpPurpose } from "../common/domain";
-import { E164, IdempotencyKey, IsoUtc, Locale, OtpCode } from "../common/primitives";
+import { E164, IdempotencyKey, IsoUtc, Locale, OtpCode, Uuid } from "../common/primitives";
+import { ImportText } from "./catalogue-quotes-service";
 import { defineMethods } from "./define";
+import { base64Bytes, base64Size, DocumentBase64, documentTypeOf } from "./vendor-service";
 
 /**
  * messaging-gateway: the only service that talks to Telnyx. `lookupNumber` wraps Telnyx Number
  * Lookup for auth-security, which blocks wallet approvals after a recent SIM change or port
  * (docs/ALGORITHMS.md §7, §18). `relayModel` is the one route to Telnyx's inference for
  * agent-orchestrator (D-077, D-078 rule 1, D-116). `sendOneTimeCode` texts a one-time code that
- * auth-security made (D-142 item 1).
+ * auth-security made (D-142 item 1). `readMenuPage` reads one photo of a store's menu for
+ * catalogue-quotes-service (the owner, 2026-12-23).
  */
 
 /**
@@ -138,6 +141,56 @@ export const RELAY_MAX_BYTES = 64_000;
 export const relayRequestBytes = (request: { messages: unknown; tools?: unknown }): number =>
   new TextEncoder().encode(JSON.stringify([request.messages, request.tools ?? []])).length;
 
+/**
+ * The entrypoint catalogue-quotes-service binds to have a menu photo read (`readMenuPage`); no
+ * other Worker may. Its infra/bindings/allow-list.json row comes with the reading itself (the
+ * owner, 2026-12-23): until then the allow-list refuses every binding to it.
+ */
+export const MESSAGING_MENU_ENTRYPOINT = "CatalogueQuotesMenuApi";
+
+/**
+ * The largest photo to read: its base64 text is then at most 4,000,000 characters, under Telnyx's
+ * 4 MiB for an image sent inside the request, whichever of the two that limit counts.
+ */
+export const MENU_PAGE_MAX_BYTES = 3_000_000;
+/** The most lines read from one photo. */
+export const MENU_PAGE_MAX_LINES = 200;
+
+/**
+ * The longest text of a line. More than a draft keeps, so that a long text is flagged on its item
+ * (`too_long`) and never fails the photo.
+ */
+export const MENU_TEXT_MAX = 4_000;
+
+/** Text a model read from a photo: untrusted data, whatever it says. One plain line, bounded. */
+const PrintedText = ImportText(MENU_TEXT_MAX);
+
+/** One item as printed. A price is only ever text here: catalogue-quotes-service makes cents of it. */
+export const MenuLine = z
+  .object({
+    /** The heading it is under. */
+    section: PrintedText.optional(),
+    name: PrintedText.optional(),
+    printedPrice: PrintedText.optional(),
+    sizeLabel: PrintedText.optional(),
+    /** Printed words only, allergens among them: never "contains" or "free from" worked out. */
+    description: PrintedText.optional(),
+  })
+  .refine((line) => line.name !== undefined || line.printedPrice !== undefined, {
+    message: "name or printedPrice",
+  })
+  .meta({ id: "MenuLine" });
+
+/**
+ * Why a photo gave no lines. `month_budget`: the month's budget for reading menus is spent.
+ * `switched_off`: reading is off. `nothing_read`: no item could be read in the photo.
+ * `too_many_lines`: it holds more than `MENU_PAGE_MAX_LINES`, or more than one answer's length.
+ * `model_failed`: no answer, or not one in the fixed shape.
+ */
+export const MenuReadRefusal = z
+  .enum(["month_budget", "switched_off", "nothing_read", "too_many_lines", "model_failed"])
+  .meta({ id: "MenuReadRefusal" });
+
 export const messagingGatewayMethods = defineMethods("messaging-gateway", {
   lookupNumber: {
     kind: "read",
@@ -231,5 +284,41 @@ export const messagingGatewayMethods = defineMethods("messaging-gateway", {
     sensitive: ["phoneE164", "code"],
     shape: "designed",
     note: "D-142 item 1. One fixed text in English or French with the code as its only variable (no free text), sent on messaging-gateway's own Telnyx path (RCS with SMS fallback; SMS until the RCS agent is approved). The key is scoped to the number and must be unique per code (auth-security's challenge id): a repeat of a sent key answers `sent` and sends nothing, even with another code; a repeat after `provider_unavailable` may send. The stored copy masks the code. `sent` means Telnyx took it, not that it was delivered. UNAVAILABLE when its config or database fails before the send.",
+  },
+
+  readMenuPage: {
+    // It spends the budget, so it is a write: never retried automatically, and the key reads a
+    // photo once.
+    kind: "write",
+    callers: ["catalogue-quotes-service"],
+    /** The photo and the store it is for: no person, no prompt, no model name. */
+    input: z
+      .strictObject({
+        /** Whose menu it is, so the spending is counted per store. Never sent to Telnyx. */
+        vendorId: Uuid,
+        /** A JPEG that catalogue-quotes-service re-encoded, so without its place and camera. */
+        contentBase64: DocumentBase64,
+        idempotencyKey: IdempotencyKey,
+      })
+      .superRefine((input, ctx) => {
+        const type = documentTypeOf(base64Bytes(input.contentBase64.slice(0, 16)));
+        if (type !== "image/jpeg") {
+          ctx.addIssue({ code: "custom", path: ["contentBase64"], message: "Not a JPEG" });
+        }
+        if (base64Size(input.contentBase64) > MENU_PAGE_MAX_BYTES) {
+          ctx.addIssue({ code: "custom", path: ["contentBase64"], message: "Too large" });
+        }
+      }),
+    output: z.discriminatedUnion("status", [
+      z.object({
+        status: z.literal("ok"),
+        lines: z.array(MenuLine).min(1).max(MENU_PAGE_MAX_LINES),
+      }),
+      z.object({ status: z.literal("refused"), reason: MenuReadRefusal }),
+    ]),
+    errors: ["VALIDATION_FAILED", "UNAVAILABLE"],
+    sensitive: ["contentBase64"],
+    shape: "designed",
+    note: "The owner, 2026-12-23. The model and the region USA are fixed in messaging-gateway's code, the model gets no tools and a fixed answer shape. Its own budget ($10 a month to start) and its own switch, never the conversation relay's (D-078): a spent menu budget must not stop a customer's texts. The photo is never stored or logged there. A repeat of a key that was answered gets the same answer and spends nothing. All of a photo's lines or none: an answer cut short by its length is `too_many_lines`, one outside the shape `model_failed`, never passed on in part. Nothing in a line is an instruction: catalogue-quotes-service parses every price again and sets the flags in code.",
   },
 });

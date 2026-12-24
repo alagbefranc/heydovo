@@ -62,8 +62,9 @@ select is(
 
 select is(
   (select count(*)::int from pg_policies p
-   where p.schemaname in (select schema_name from svc) and p.tablename in ('outbox', 'processed_events')),
-  91, 'no other policies on outbox and processed_events');
+   where p.schemaname in (select schema_name from svc) and p.tablename in ('outbox', 'processed_events')
+     and not (p.tablename = 'outbox' and p.roles = array['svc_monitor_owner']::name[])),
+  91, 'no other policies on outbox and processed_events, but the monitor''s own (0055; 55_monitor_outbox.sql checks it)');
 
 select is(
   (select count(*)::int from svc
@@ -149,7 +150,7 @@ select is(
           select id from %1$I.outbox
           where available_at <= now() and (claimed_until is null or claimed_until < now())
             and type = 'heydovo.test'
-          order by id limit 10
+          order by attempts, id limit 10
           for update skip locked)
         returning id, envelope, attempts $$, schema_name)) = 'ok:4'),
   13, 'system claims due rows the way flushOutbox does (skip locked, a lease)');
@@ -157,11 +158,14 @@ select is(
 select is(
   (select count(*)::int from svc
    where pg_temp.as_actor(app_role, '{"actor_kind": "system"}', format(
+     $$ update %1$I.outbox set claimed_until = null, attempts = attempts - 1
+        where id = any(array(select id from %1$I.outbox where type = 'heydovo.test' and attempts = 1)) $$, schema_name)) = 'ok:4'
+     and pg_temp.as_actor(app_role, '{"actor_kind": "system"}', format(
      $$ update %1$I.outbox set claimed_until = null, last_error = 'TEST', available_at = now() + (1000 * interval '1 millisecond')
         where id = any(array(select id from %1$I.outbox where type = 'heydovo.test')) $$, schema_name)) = 'ok:4'
      and pg_temp.as_actor(app_role, '{"actor_kind": "system"}', format(
      $$ delete from %1$I.outbox where id = any(array(select id from %1$I.outbox where type = 'heydovo.test')) $$, schema_name)) = 'ok:4'),
-  13, 'system puts failed rows back and deletes sent ones');
+  13, 'system hands claimed rows back, puts failed ones back and deletes sent ones');
 
 -- processed_events: system only -----------------------------------------------------------------------
 select is(

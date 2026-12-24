@@ -5,16 +5,29 @@ import { bulkUpload } from "./bulk";
 import {
   getProducts,
   getService,
+  getVendorProduct,
+  getVendorService,
   listVendorProducts,
   listVendorServices,
+  setProductStock,
   upsertProduct,
   upsertService,
 } from "./catalogue";
 import type { Deps } from "./deps";
 import { handleEvent } from "./events";
 import { getRankingWeights, searchProducts, searchServices } from "./finder";
+import {
+  addImportRows,
+  discardImport,
+  getImport,
+  listImports,
+  publishImport,
+  saveImportItem,
+  startImport,
+} from "./imports";
 import { runDaily, runMinute } from "./jobs";
 import { AppError } from "./lib/errors";
+import { getProductImages, uploadProductImage } from "./photos";
 import { acceptQuote, createQuoteRequest, submitQuote } from "./quotes";
 import { refuse } from "./refuse";
 
@@ -25,12 +38,18 @@ import { refuse } from "./refuse";
  *   packages/contracts (an output that breaks it is a bug: logged at error, INTERNAL_ERROR);
  * - refuses only with the method's own codes, or those any method may answer, with one generic
  *   message; anything unexpected (a database or vendor-service failure, a bug) is UNAVAILABLE;
- * - logs only the method, the code and an error's type and SQLSTATE: never the input (a search, a
- *   quote's description, a location) or an error's message.
+ * - logs only the method, the code and an error's type, SQLSTATE or number (Cloudflare Images'):
+ *   never the input (a search, a quote's description, a location, a photo) or an error's message.
  */
 
 type Method = keyof typeof catalogueQuotesMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
+
+/**
+ * shortcut: reading a photo of a menu (D-221) is not built (CLAUDE.md). Its input is still checked
+ * (`call`), then UNAVAILABLE, which is also its answer while reading is switched off.
+ */
+const notBuilt: Work = () => Promise.reject(refuse("UNAVAILABLE"));
 
 const METHODS: Record<Method, Work> = {
   searchProducts,
@@ -42,10 +61,23 @@ const METHODS: Record<Method, Work> = {
   upsertService,
   listVendorProducts,
   listVendorServices,
+  getVendorProduct,
+  getVendorService,
+  setProductStock,
+  uploadProductImage,
+  getProductImages,
   createQuoteRequest,
   submitQuote,
   acceptQuote,
   getRankingWeights,
+  startImport,
+  addImportRows,
+  addImportPage: notBuilt,
+  getImport,
+  listImports,
+  saveImportItem,
+  publishImport,
+  discardImport,
 };
 
 const ANY_METHOD: readonly string[] = [
@@ -55,9 +87,11 @@ const ANY_METHOD: readonly string[] = [
   "UNAVAILABLE",
 ];
 
-const sqlState = (error: unknown): string | undefined => {
+/** A SQLSTATE, or Cloudflare Images' error number (9422: this month's transformations are used up). */
+const causeCode = (error: unknown): string | number | undefined => {
   if (error === null || typeof error !== "object") return undefined;
   const code = (error as Record<string, unknown>)["code"];
+  if (typeof code === "number" && Number.isInteger(code)) return code;
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
 };
 
@@ -94,7 +128,7 @@ export function createHandlers(deps: Deps) {
       log.error("failed", {
         method,
         errorType: error instanceof Error ? error.name : typeof error,
-        sqlState: sqlState(error),
+        causeCode: causeCode(error),
       });
       throw refuse("UNAVAILABLE");
     }

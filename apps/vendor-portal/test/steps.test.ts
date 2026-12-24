@@ -1,11 +1,15 @@
+import { Settings } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
-import { portalOf, setupSteps } from "../src/lib/setup";
+import { type BusinessForm, portalOf, setupSteps } from "../src/lib/setup";
 import {
+  STANDARD_COMMISSION_BPS,
   type WhereDraft,
   asClosing,
+  claimDevice,
   defaultWhere,
   dropDraft,
+  earnsCents,
   hoursErrors,
   itemErrors,
   keptWhere,
@@ -13,6 +17,8 @@ import {
   minutesLabel,
   parsePrice,
   priceLabel,
+  rateLabel,
+  saveBusiness,
   saveDraft,
   savedSteps,
   setupBody,
@@ -29,7 +35,11 @@ const STORE: StoreSummary = {
   city: undefined,
   paused: false,
   hasHours: false,
+  since: undefined,
+  places: 1,
+  place: undefined,
   categories: ["restaurant"],
+  isOwner: true,
 };
 
 /** A Storage stand-in: the browser's own is not in Node. */
@@ -53,20 +63,123 @@ function memory(): Storage {
   };
 }
 
-describe("wizardProgress: the segmented line counts every screen of Get started", () => {
-  it("counts step 1's two screens, step 2's two, then one each (a store: 6)", () => {
-    expect(wizardProgress("grocer", "business", 0)).toEqual({ n: 1, total: 6 });
-    expect(wizardProgress("grocer", "business", 1)).toEqual({ n: 2, total: 6 });
-    expect(wizardProgress("grocer", "where", 0)).toEqual({ n: 3, total: 6 });
-    expect(wizardProgress("grocer", "where", 1)).toEqual({ n: 4, total: 6 });
-    expect(wizardProgress("grocer", "catalogue", 0)).toEqual({ n: 5, total: 6 });
-    expect(wizardProgress("grocer", "payouts", 0)).toEqual({ n: 6, total: 6 });
+describe("wizardProgress: every screen counted, the line drawn in three parts (D-207)", () => {
+  it("counts step 1's three screens, step 2's two, then one each (a store: 7)", () => {
+    const at = (step: "business" | "where" | "catalogue" | "payouts", screen: number) =>
+      wizardProgress("grocer", step, screen);
+    expect(at("business", 0)).toMatchObject({ n: 1, total: 7 });
+    expect(at("business", 2)).toMatchObject({ n: 3, total: 7 });
+    expect(at("where", 0)).toMatchObject({ n: 4, total: 7 });
+    expect(at("where", 1)).toMatchObject({ n: 5, total: 7 });
+    expect(at("catalogue", 0)).toMatchObject({ n: 6, total: 7 });
+    expect(at("payouts", 0)).toMatchObject({ n: 7, total: 7 });
   });
 
   it("adds the licence card's screen for every service vendor (D-196)", () => {
-    expect(wizardProgress("wellness", "where", 0)).toEqual({ n: 4, total: 7 });
-    expect(wizardProgress("home", "where", 0)).toEqual({ n: 4, total: 7 });
-    expect(wizardProgress(undefined, "business", 0)).toEqual({ n: 1, total: 6 });
+    expect(wizardProgress("wellness", "where", 0)).toMatchObject({ n: 5, total: 8 });
+    expect(wizardProgress("home", "where", 0)).toMatchObject({ n: 5, total: 8 });
+    expect(wizardProgress(undefined, "business", 0)).toMatchObject({ n: 1, total: 7 });
+  });
+
+  it("fills one part of the line per part of the setup", () => {
+    expect(wizardProgress("grocer", "business", 0).filled).toBeCloseTo(1 / 3);
+    expect(wizardProgress("grocer", "business", 2).filled).toBe(1);
+    // A service's licence belongs to the first part.
+    expect(wizardProgress("home", "business", 2).filled).toBe(0.75);
+    expect(wizardProgress("home", "licence", 0).filled).toBe(1);
+    expect(wizardProgress("home", "where", 0).filled).toBeCloseTo(1 + 1 / 3);
+    expect(wizardProgress("grocer", "catalogue", 0).filled).toBe(2);
+    expect(wizardProgress("grocer", "payouts", 0).filled).toBe(3);
+  });
+});
+
+describe("what a vendor earns on a price: the standard commission, rounded as the ledger does", () => {
+  it("uses the platform's default rates", () => {
+    const { goods, trades } = Settings.parse({}).commissionBps;
+    expect(STANDARD_COMMISSION_BPS).toEqual({ product: goods, service: trades });
+  });
+
+  it("takes 5% from a product and 8% from a service, half a cent rounded up", () => {
+    expect(earnsCents(1250, "product")).toBe(1187);
+    expect(earnsCents(1000, "product")).toBe(950);
+    expect(earnsCents(6000, "service")).toBe(5520);
+    expect(earnsCents(1, "service")).toBe(1);
+  });
+
+  it("says the rate as the language writes it", () => {
+    expect(rateLabel("en", "product")).toBe("5%");
+    expect(rateLabel("fr", "service")).toBe("8\u00a0%");
+  });
+});
+
+describe("step 1's answers kept on this device by Save and exit", () => {
+  const form: BusinessForm = {
+    group: "grocer",
+    displayName: "Lavoie Market",
+    legalName: "",
+    businessNumber: "123456789",
+    line1: "1 Main St",
+    line2: "",
+    city: "Winnipeg",
+    province: "MB",
+    postalCode: "",
+  };
+
+  it("comes back as typed, without the business number", () => {
+    const storage = memory();
+    saveBusiness(storage, form);
+    expect(storage.getItem("vp-draft-business")).not.toContain("123456789");
+    expect(loadDraft(storage, "business")).toEqual({ ...form, businessNumber: "" });
+    dropDraft(storage, "business");
+    expect(loadDraft(storage, "business")).toBeUndefined();
+  });
+
+  it("keeps nothing for a form nobody touched", () => {
+    const storage = memory();
+    saveBusiness(storage, {
+      ...form,
+      group: undefined,
+      displayName: "",
+      line1: "",
+      city: " ",
+      province: undefined,
+    });
+    expect(storage.length).toBe(0);
+  });
+
+  it("forgets the earlier copy when every answer is cleared", () => {
+    const storage = memory();
+    saveBusiness(storage, form);
+    saveBusiness(storage, {
+      ...form,
+      group: undefined,
+      displayName: "",
+      legalName: "",
+      line1: "",
+      line2: "",
+      city: "",
+      postalCode: "",
+      province: undefined,
+    });
+    expect(loadDraft(storage, "business")).toBeUndefined();
+  });
+
+  it("reads a copy it cannot trust as none", () => {
+    const storage = memory();
+    for (const bad of [
+      { ...form, group: "bank" },
+      { ...form, province: "TX" },
+      { ...form, city: 3 },
+    ]) {
+      storage.setItem("vp-draft-business", JSON.stringify(bad));
+      expect(loadDraft(storage, "business")).toBeUndefined();
+    }
+  });
+
+  it("is not a step done or kept on Get started", () => {
+    const storage = memory();
+    saveBusiness(storage, form);
+    expect(savedSteps(storage)).toEqual(new Set());
   });
 });
 
@@ -210,6 +323,19 @@ describe("drafts: kept on this device until the step's route opens (D-189)", () 
     expect(savedSteps(storage)).toEqual(new Set());
   });
 
+  it("reads back a step left by Save and exit, but never counts it as a finished one", () => {
+    const storage = memory();
+    const where = defaultWhere(portalOf("grocer"));
+    saveDraft(storage, "where", { ...where, partial: true });
+    expect(keptWhere(storage, portalOf("grocer"))).toEqual({ ...where, partial: true });
+    expect(savedSteps(storage)).toEqual(new Set());
+    // The same form sent and refused is a finished step, kept until it lands.
+    saveDraft(storage, "where", where);
+    expect(savedSteps(storage)).toEqual(new Set(["where"]));
+    storage.setItem("vp-draft-where", JSON.stringify({ ...where, partial: "yes" }));
+    expect(loadDraft(storage, "where")).toBeUndefined();
+  });
+
   it("drops step 2's draft once the store has it, and keeps step 3's (D-191)", () => {
     const storage = memory();
     saveDraft(storage, "where", defaultWhere(portalOf("grocer")));
@@ -219,10 +345,58 @@ describe("drafts: kept on this device until the step's route opens (D-189)", () 
   });
 });
 
+describe("whose answers this device holds (D-207): never the last person's", () => {
+  const KEYS = ["vp-draft-business", "vp-draft-where", "vp-draft-catalogue", "vp-group"];
+  const full = (): ReturnType<typeof memory> => {
+    const storage = memory();
+    for (const key of KEYS) storage.setItem(key, "kept");
+    return storage;
+  };
+  const left = (storage: ReturnType<typeof memory>): string[] =>
+    KEYS.filter((key) => storage.getItem(key) !== null);
+
+  it("keeps them for the same person signing in again, however the email is typed", async () => {
+    const storage = full();
+    await claimDevice(storage, "ama@example.test");
+    for (const key of KEYS) storage.setItem(key, "kept");
+    await claimDevice(storage, " Ama@Example.test ");
+    expect(left(storage)).toEqual(KEYS);
+  });
+
+  it("forgets every one of them when someone else signs in", async () => {
+    const storage = memory();
+    await claimDevice(storage, "ama@example.test");
+    for (const key of KEYS) storage.setItem(key, "kept");
+    await claimDevice(storage, "kofi@example.test");
+    expect(left(storage)).toEqual([]);
+  });
+
+  it("with no person known, forgets step 1's names and address and keeps the rest", async () => {
+    const storage = full();
+    await claimDevice(storage, "ama@example.test");
+    expect(left(storage)).toEqual(KEYS.slice(1));
+  });
+
+  it("never keeps the email itself", async () => {
+    const storage = memory();
+    await claimDevice(storage, "ama@example.test");
+    expect(storage.getItem("vp-who")).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it("never stops a sign-in: a refusing storage is let go", async () => {
+    const refuse = (): never => {
+      throw new Error("refused");
+    };
+    await expect(
+      claimDevice({ getItem: refuse, setItem: refuse, removeItem: refuse }, "ama@example.test"),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe("setupSteps with drafts: a saved step is not the next one, and is not done", () => {
   it("moves the one next step past the steps kept on this device", () => {
     const steps = setupSteps(
-      { kind: "application", status: "applied", payoutAccountReady: false },
+      { kind: "application", status: "applied", payoutAccountReady: false, submittedAt: undefined },
       "restaurant",
       new Set(["where"] as const),
     );
@@ -243,10 +417,15 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["catalogue"]);
   });
 
-  it("opens every wizard of steps 2 to 4", () => {
-    const steps = setupSteps({ kind: "none" });
+  it("opens every wizard of steps 2 to 4 once the application exists (D-206)", () => {
+    const steps = setupSteps({
+      kind: "application",
+      status: "applied",
+      payoutAccountReady: false,
+      submittedAt: undefined,
+    });
     expect(Object.fromEntries(steps.map((s) => [s.id, s.href]))).toEqual({
-      business: "/setup/business",
+      business: "/setup",
       where: "/setup/where",
       catalogue: "/setup/catalogue",
       payouts: "/setup/payouts",

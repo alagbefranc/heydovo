@@ -208,13 +208,19 @@ export function fakeAuth() {
 }
 
 export function harness(
-  options: { livemode?: boolean; payoutEmail?: (vendorId: string) => Promise<string> } = {},
+  options: {
+    livemode?: boolean;
+    payoutEmail?: (vendorId: string) => Promise<string>;
+    /** vendor-service's answer for the store's zone: America/Toronto unless a test says. */
+    vendorTimezone?: () => Promise<string>;
+  } = {},
 ) {
   const db = memoryStore();
   const stripe = fakeStripe();
   const auth = fakeAuth();
   let now = NOW;
   const lines: string[] = [];
+  const zonesAsked: string[] = [];
   const deps: Deps = {
     store: db.store,
     stripe: stripe.stripe,
@@ -229,11 +235,17 @@ export function harness(
     urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
     payLinkMode: "checkout",
     livemode: options.livemode ?? false,
+    vendorTimezone: (vendorId) => {
+      zonesAsked.push(vendorId);
+      return options.vendorTimezone?.() ?? Promise.resolve("America/Toronto");
+    },
     ...(options.payoutEmail === undefined ? {} : { payoutEmail: options.payoutEmail }),
   };
   const h = createHandlers(deps);
   return {
     db,
+    /** The vendors whose zone was asked of vendor-service, in order. */
+    zonesAsked,
     stripe,
     auth,
     deps,
@@ -247,6 +259,19 @@ export function harness(
 }
 
 export type Harness = ReturnType<typeof harness>;
+
+/**
+ * The period the vendor portal's Home asks for (`weekPeriod` in apps/vendor-portal/src/lib/home.ts):
+ * from the Monday of that zone's date to UTC's date.
+ */
+export function homeWeek(timezone: string, now: number): { from: string; to: string } {
+  const today = Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(now));
+  const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return {
+    from: date(today - ((new Date(today).getUTCDay() + 6) % 7) * 86_400_000),
+    to: date(now),
+  };
+}
 
 export const USER = "0193a000-0000-7000-8000-000000000101";
 export const OTHER_USER = "0193a000-0000-7000-8000-000000000102";

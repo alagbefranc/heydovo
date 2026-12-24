@@ -10,11 +10,12 @@ name: Deploy staging
 # Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it).
 # Then the services the conversation calls, callees before callers: vendor-service,
 # catalogue-quotes-service, delivery-service, wallet-payments-service, order-booking-service and
-# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check), and
-# notification-service (step 17). None of their
-# secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
+# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check),
+# notification-service (step 17), reviews-disputes-service (step 15) and admin-service (step 19); the
+# last two have no secrets. None of the others' secrets are set by CI: they are set once with
+# Wrangler after the first deploy (D-107;
 # docs/PENDING.md "First staging deploy", "First staging deploy (step 8)" and "Second staging deploy").
-# One exception, set by its own workflow, not here: vendor-service's SUPABASE_SECRET_KEY (D-206).
+# One exception, set by its own workflow, not here: vendor-service's SUPABASE_SECRET_KEY (D-254).
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
@@ -54,6 +55,8 @@ on:
       - "services/order-booking-service/**"
       - "services/agent-orchestrator/**"
       - "services/notification-service/**"
+      - "services/reviews-disputes-service/**"
+      - "services/admin-service/**"
       - "services/api-gateway/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
@@ -235,13 +238,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
-      # messaging-gateway (step 8): binds no other Worker, so it needs only the binding check. Its
-      # route serves Telnyx's webhook. No /health check here: the Worker refuses to serve until its
-      # secrets are set after the first deploy (docs/PENDING.md). ops-monitor's HEALTH_URLS lists it:
-      # a later merge that adds a required secret makes it answer 503 (a DOWN email) until it is set.
+      # messaging-gateway (step 8): binds user-service (MessagingErasureApi, D-235), so it deploys
+      # only once user-service has. Its route serves Telnyx's webhook. No /health check here: the
+      # Worker refuses to serve until its secrets are set after the first deploy (docs/PENDING.md).
+      # ops-monitor's HEALTH_URLS lists it: a later merge that adds a required secret makes it
+      # answer 503 (a DOWN email) until it is set.
       - name: Deploy messaging-gateway
         id: messaging-gateway
-        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.user-service.outcome == 'success' }}
         working-directory: services/messaging-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -273,10 +277,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
-      # Binds auth-security's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
+      # Binds auth-security's and vendor-service's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
       - name: Deploy wallet-payments-service
         id: wallet-payments-service
-        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.vendor-service.outcome == 'success' }}
         working-directory: services/wallet-payments-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -309,13 +313,33 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
+      # reviews-disputes-service (step 15): binds r2-backup's EvidenceCopiesApi (D-061); no route and
+      # no secret to set.
+      - name: Deploy reviews-disputes-service
+        id: reviews-disputes-service
+        if: ${{ !cancelled() && steps.r2-backup.outcome == 'success' }}
+        working-directory: services/reviews-disputes-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
+      # admin-service (step 19, D-215): binds no other Worker (its database, the settings KV and its
+      # queues only); no route and no secret to set. api-gateway does not bind it on staging yet.
+      - name: Deploy admin-service
+        id: admin-service
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        working-directory: services/admin-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # api-gateway (D-108, D-142 item 1): after every Worker it binds that is on staging, before the
       # secure pages, which bind it. No route (D-143 item 2), so no /health over HTTP; it answers 503
-      # until the owner sets TURNSTILE_SECRET_KEY (D-143 item 3). Routes whose Worker is not on
-      # staging, and admin routes, answer UNAVAILABLE (D-143 item 1).
+      # until the owner sets TURNSTILE_SECRET_KEY (D-143 item 3). Routes whose Worker it does not bind
+      # on staging, and admin routes, answer UNAVAILABLE (D-143 item 1). One of those Workers failing
+      # to deploy skips this step, the secure pages and the vendor portal: their last versions stay up.
+      # services/api-gateway/test/staging.test.ts keeps this list equal to its staging bindings.
       - name: Deploy api-gateway
         id: api-gateway
-        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' && steps.notification-service.outcome == 'success' && steps.reviews-disputes-service.outcome == 'success' }}
         working-directory: services/api-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -409,8 +433,9 @@ jobs:
       # The vendor portal (apps/vendor-portal, vendors-staging.heydovo.com, D-054, D-200), after the
       # gateway it binds (API_GATEWAY), as the secure pages. Built for staging with the staging
       # Turnstile widget's site key (a public value; the widget must list this host too) and the
-      # Orders page on (D-198 item 11), and stamped as the secure pages are. Its Worker vars (the
-      # staging Supabase project's URL and publishable key) are in its wrangler.jsonc.
+      # Orders page (D-198 item 11), the catalogue (D-210), "Add many at once" (D-224) and Earnings
+      # (D-228) on, and stamped as the secure pages are. Its Worker vars (the staging Supabase project's URL and
+      # publishable key) are in its wrangler.jsonc.
       - name: Build the vendor portal for staging
         id: vendor-portal-build
         if: ${{ !cancelled() && steps.api-gateway.outcome == 'success' }}
@@ -418,6 +443,9 @@ jobs:
           ENVIRONMENT: staging
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn
           NEXT_PUBLIC_VP_ORDERS_ENABLED: "true"
+          NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true"
+          NEXT_PUBLIC_VP_IMPORT_ENABLED: "true"
+          NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true"
           NEXT_TELEMETRY_DISABLED: "1"
         run: pnpm --filter @heydovo/vendor-portal build:worker
       - name: Check the vendor portal build is for staging

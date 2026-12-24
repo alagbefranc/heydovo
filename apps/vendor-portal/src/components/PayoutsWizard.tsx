@@ -5,11 +5,11 @@ import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useRef } from "react";
 
 import { type Lang, MESSAGES } from "../lib/i18n";
-import { heroPhoto } from "../lib/photos";
+import { groupPhoto } from "../lib/photos";
 import { wizardProgress } from "../lib/steps";
 import { SoonNote } from "./GetStarted";
 import { useGroup } from "./useGroup";
-import { WizardFrame } from "./WizardFrame";
+import { LoadFailed, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started, step 4 "Getting paid" (D-180, D-189; the design's wizard 4 and GlossGenius 9970 step
@@ -21,8 +21,9 @@ import { WizardFrame } from "./WizardFrame";
  */
 export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
-  const { ready, group } = useGroup(lang);
+  const { ready, failed, group } = useGroup(lang);
   const title = useRef<HTMLHeadingElement>(null);
+  if (failed) return <LoadFailed lang={lang} />;
   if (!ready) return <div className="vp-wiz" />;
   return (
     <WizardFrame
@@ -30,9 +31,8 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
       title={t.payoutsTitle}
       titleRef={title}
       progress={wizardProgress(group, "payouts", 0)}
-      hero={heroPhoto(group)}
+      photo={groupPhoto(group)}
       back={{ href: `/${lang}` }}
-      skip={false}
       primary={
         <Button className="vp-btn" label={t.payoutsButton} variant="primary" size="lg" isDisabled />
       }
@@ -41,7 +41,7 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
       <Text as="p" className="vp-wiz__lede">
         {t.payoutsBody} {t.payoutsNeed}
       </Text>
-      <SoonNote object="payout-envelope" title={t.payoutsSoonTitle} body={t.payoutsSoonBody} />
+      <SoonNote object="jar" title={t.payoutsSoonTitle} body={t.payoutsSoonBody} />
     </WizardFrame>
   );
 }

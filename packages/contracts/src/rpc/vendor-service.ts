@@ -22,6 +22,7 @@ import {
   OtpCode,
   Point,
   text,
+  Timezone,
   Uuid,
 } from "../common/primitives";
 import { defineMethods, viaApplicantSession, viaVendorSession } from "./define";
@@ -109,7 +110,7 @@ export const base64Size = (text: string): number =>
  * Standard base64 with padding, at most a 10 MB file. One character class and a length check, never
  * a repeated group: V8 runs out of stack matching a group over a 13 MB string.
  */
-const DocumentBase64 = z
+export const DocumentBase64 = z
   .string()
   .min(4)
   .max(DOCUMENT_MAX_BASE64)
@@ -177,12 +178,6 @@ const Closure = z.strictObject({ startsAt: IsoUtc, endsAt: IsoUtc, reason: text(
 
 /** A service area: up to 20 polygons, each a closed ring of points (no holes). */
 const ServiceArea = z.array(z.array(Point).min(4).max(500)).min(1).max(20);
-
-/** IANA timezone name, for example "America/Toronto". */
-const Timezone = z
-  .string()
-  .regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/)
-  .max(64);
 
 const VendorLocation = z.object({
   locationId: Uuid,
@@ -290,6 +285,17 @@ const pauseInput = z.strictObject({
   actor: VendorActor,
   idempotencyKey: IdempotencyKey,
 });
+
+/**
+ * vendor-service's entrypoint for Meta Muse (docs/ALGORITHMS.md §24): where a store hands an order
+ * over, for a delivery quote, and a trade's open slots. Reads only. Bound by mcp-connector-service
+ * alone.
+ */
+export const VENDOR_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: ["getPickupLocation", "getAvailability"],
+} as const;
 
 export const vendorServiceMethods = defineMethods("vendor-service", {
   apply: {
@@ -536,8 +542,14 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getAvailability: {
     kind: "read",
-    // agent-orchestrator: a trade's open slots for create_booking_draft (D-128 item 2).
-    callers: ["catalogue-quotes-service", "order-booking-service", "agent-orchestrator"],
+    // agent-orchestrator: a trade's open slots for create_booking_draft (D-128 item 2);
+    // mcp-connector-service: the same for Meta Muse (VENDOR_MCP_ENTRYPOINT).
+    callers: [
+      "catalogue-quotes-service",
+      "order-booking-service",
+      "agent-orchestrator",
+      "mcp-connector-service",
+    ],
     input: z.strictObject({ vendorId: Uuid, range: TimeRange }),
     /** Free slots only. */
     output: z.object({
@@ -608,7 +620,8 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getPickupLocation: {
     kind: "read",
-    callers: ["order-booking-service", "agent-orchestrator"],
+    // mcp-connector-service: the pickup end of its delivery quote (VENDOR_MCP_ENTRYPOINT).
+    callers: ["order-booking-service", "agent-orchestrator", "mcp-connector-service"],
     input: z.strictObject({ locationId: Uuid }),
     /**
      * Where a courier or a customer picks up: the location's address (with its point when it has
@@ -639,6 +652,18 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     shape: "designed",
     version: 1,
     note: "Added by D-128 item 5. NOT_FOUND: no such vendor, or its owner has no verified email. FORBIDDEN: the vendor is rejected or closed.",
+  },
+
+  getVendorTimezone: {
+    kind: "read",
+    callers: ["wallet-payments-service"],
+    input: z.strictObject({ vendorId: Uuid }),
+    /** The timezone of the store's first location: the one its days and months are cut in. */
+    output: z.object({ timezone: Timezone }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    version: 1,
+    note: "The owner, 2026-12-23: a store's day and month end at midnight in its own timezone. A store with locations in more than one timezone has one: its first location's (the oldest), as the vendor portal's Home reads it. Answers for a store of any status: a paused or closed store still reads the money owed to it (D-047). NOT_FOUND: no such vendor, or it has no location.",
   },
 
   startStaffPhoneVerification: {

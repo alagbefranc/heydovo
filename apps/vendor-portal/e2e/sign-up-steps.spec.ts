@@ -120,7 +120,13 @@ test("sign-up (a) answers the same for any address, and sends nothing (no enumer
     await page.getByRole("button", { name: t.continueButton }).click();
     await expect(page.getByLabel(t.passwordLabel, { exact: true })).toBeFocused();
     const html = await page.locator("main").innerHTML();
-    return html.replaceAll(email, "EMAIL").replace(/(id|for|aria-[a-z]+)="[^"]*"/g, '$1=""');
+    return (
+      html
+        .replaceAll(email, "EMAIL")
+        // Astryx measures a small button's touch area a frame after it shows: layout, not words.
+        .replace(/ style="(?:--astryx-hit-inset-[a-z]+: [\d.]+px;? ?)+"/g, "")
+        .replace(/(id|for|aria-[a-z]+)="[^"]*"/g, '$1=""')
+    );
   };
   expect(await stepB("owner@corner-market.example")).toBe(await stepB("nobody-here@example.com"));
   expect(others).toEqual([]);

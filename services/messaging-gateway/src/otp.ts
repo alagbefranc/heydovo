@@ -25,6 +25,7 @@ import { phoneHash } from "./webhook";
  *   so the same key may try again; no answer is `unknown`, never sent again.
  * - **The code** is never stored, logged, queued or put in an event: the stored copy is masked
  *   (src/mask-outbound.ts hides any run of digits), logs hold the outcome and the purpose only.
+ * - **Our own numbers** are refused (`provider_refused`) before anything is stored or sent.
  * - **Receipts**: Telnyx's receipts update the row like any send, so `message.delivered` or
  *   `message.failed` may be published with this row's id, which no producer knows (consumers match
  *   their own message ids).
@@ -59,6 +60,8 @@ export interface OtpDeps {
   optOutKey: string;
   now: () => number;
   log: Logger;
+  /** Dovo's own numbers (src/config.ts `ownNumbers`): no code is texted to one. */
+  ownNumbers: readonly string[];
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -91,6 +94,7 @@ export async function sendOneTimeCode(
     return out;
   };
   const refused = (reason: Refusal): Output => ({ status: "refused", reason });
+  if (deps.ownNumbers.includes(to)) return done("own_number", refused("provider_refused"));
 
   const claimed = await deps.store.tx(async (tx) => {
     const id = await tx.claimSend(row, at, token);

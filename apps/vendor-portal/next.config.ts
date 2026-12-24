@@ -23,7 +23,11 @@ const workspaceRoot = fileURLToPath(new URL("../..", import.meta.url));
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  env: { HEYDOVO_BUILD_ENVIRONMENT: environment ?? "" },
+  env: {
+    HEYDOVO_BUILD_ENVIRONMENT: environment ?? "",
+    // Kept in the build's output too, where scripts/build-stamp.mjs reads it for the Worker.
+    NEXT_PUBLIC_VP_EARNINGS_ENABLED: process.env["NEXT_PUBLIC_VP_EARNINGS_ENABLED"] ?? "",
+  },
   transpilePackages: ["@heydovo/ui"],
   turbopack: { root: workspaceRoot },
   outputFileTracingRoot: workspaceRoot,

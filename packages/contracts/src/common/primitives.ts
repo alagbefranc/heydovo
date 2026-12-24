@@ -31,6 +31,12 @@ export const IsoUtc = z.iso.datetime().meta({ id: "IsoUtc" });
 /** A calendar date in the vendor's or user's local calendar, for example "2026-11-29". */
 export const IsoDate = z.iso.date().meta({ id: "IsoDate" });
 
+/** IANA timezone name, for example "America/Toronto". */
+export const Timezone = z
+  .string()
+  .regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/)
+  .max(64);
+
 /** Any well-formed UUID; the Worker template starts a fresh one when the incoming id is not. */
 export const CorrelationId = z.uuid().meta({ id: "CorrelationId" });
 
@@ -136,8 +142,10 @@ export const ButtonToken = z
 /**
  * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
  * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), the ticket that
- * registers a passkey (`setPin` on a `setup` link), or the pass of a PIN on the Vault page
- * (`verifyVaultPin`, D-156). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ * registers a passkey (`setPin` on a `setup` link), the pass of a PIN on the Vault page
+ * (`verifyVaultPin`, D-156), or the result of linking Meta Muse (`verifyPin` on a `muse_link`,
+ * docs/ALGORITHMS.md §24). Only its SHA-256 is kept; it lives 5 minutes (a linking result 60
+ * seconds) and is used once (D-093).
  */
 export const OneTimeSecret = z
   .string()

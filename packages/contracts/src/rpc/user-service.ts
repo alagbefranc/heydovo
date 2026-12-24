@@ -18,7 +18,7 @@ import {
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, viaLink } from "./define";
+import { atMcpDoor, defineMethods, viaLink } from "./define";
 
 /**
  * user-service: customer accounts, addresses, consent, onboarding progress and privacy requests
@@ -159,6 +159,17 @@ export const USER_ORDER_BOOKING_ENTRYPOINT = {
 } as const;
 
 /**
+ * The entrypoint messaging-gateway binds (D-119 item 2) and the only method on it: the number whose
+ * messages to erase after `user.closed`. No other Worker may bind it
+ * (infra/bindings/allow-list.json): it answers a closed account's phone number.
+ */
+export const USER_MESSAGING_ENTRYPOINT = {
+  name: "MessagingErasureApi",
+  boundBy: ["messaging-gateway"],
+  methods: ["getErasureTarget"],
+} as const;
+
+/**
  * Which of the person's addresses: the confirmed one, the pending one being confirmed, or the
  * previous confirmed one a change replaced, kept until auth-security drops it (D-099 item 1,
  * D-100 item 2).
@@ -195,13 +206,24 @@ export const userServiceMethods = defineMethods("user-service", {
       "agent-orchestrator",
       "auth-security-service",
       "notification-service",
-      "mcp-connector-service",
       "admin-service",
     ],
     input: z.strictObject({ userId: Uuid }),
     output: UserProfile,
     errors: ["NOT_FOUND"],
     shape: "designed",
+  },
+
+  getErasureTarget: {
+    kind: "read",
+    callers: ["messaging-gateway"],
+    input: z.strictObject({ userId: Uuid }),
+    /** Absent: the account had no number, or messaging-gateway has already answered for it. */
+    output: z.object({ phoneE164: E164.optional() }),
+    sensitiveOutput: ["phoneE164"],
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-119 items 1, 2 and 4 (added after v1). On the `MessagingErasureApi` entrypoint only messaging-gateway binds (USER_MESSAGING_ENTRYPOINT). The number a closed account's open delete request still holds, so messaging-gateway, which keeps messages by number, can erase its part on `user.closed`. user-service drops it once messaging-gateway's `privacy.erasure_completed` is recorded; it is never in an event. NOT_FOUND with no open delete request.",
   },
 
   getCourierContact: {
@@ -288,7 +310,7 @@ export const userServiceMethods = defineMethods("user-service", {
 
   listAddresses: {
     kind: "read",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z.strictObject({ userId: Uuid, page: PageRequest.prefault({}) }),
     output: page(SavedAddress),
     errors: ["NOT_FOUND"],
@@ -494,5 +516,71 @@ export const userServiceMethods = defineMethods("user-service", {
     sensitiveOutput: ["email"],
     shape: "designed",
     note: "On the `NotificationEmailApi` entrypoint only notification-service binds (USER_NOTIFICATION_ENTRYPOINT). Built at user-service's own step.",
+  },
+});
+
+/**
+ * user-service's entrypoint for Meta Muse (the owner's decisions of 2026-12-23; docs/ALGORITHMS.md
+ * §24): a customer's saved addresses and first name, each in the shape of `userServiceMcpMethods`
+ * below. Never the profile: it holds the phone number. Bound by mcp-connector-service alone.
+ */
+export const USER_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: ["listAddresses", "addAddress", "getDeliveryAddress", "updateProfile"],
+} as const;
+
+/** All that Muse may see of a saved address (the owner's decision of 2026-12-23): label, street, city. */
+const AddressSummary = z
+  .object({
+    addressId: Uuid,
+    label: text(40).optional(),
+    /**
+     * `line1` as the customer gave it, so it can hold a unit typed there. The separate unit line
+     * (`line2`), the postal code and the access notes are never sent.
+     */
+    street: text(120),
+    city: text(80),
+    isDefault: z.boolean(),
+  })
+  .meta({ id: "AddressSummary" });
+
+/**
+ * The methods as Meta Muse's connector calls them: the same methods and versions, narrowed to what
+ * Muse may see. A connector-only shape, outside `RPC`: the plain methods above are unchanged for
+ * their callers and do not list the connector.
+ */
+export const userServiceMcpMethods = defineMethods("user-service", {
+  listAddresses: {
+    ...atMcpDoor(userServiceMethods.listAddresses),
+    output: page(AddressSummary),
+  },
+
+  addAddress: {
+    ...atMcpDoor(userServiceMethods.addAddress),
+    // Muse may add an address, never change the default: no `makeDefault`, no setDefaultAddress.
+    input: userServiceMethods.addAddress.input.omit({ makeDefault: true }),
+    output: AddressSummary,
+    note: "Never changes a customer's default address. A first address is still the default, as for every caller, since there is none to change.",
+  },
+
+  getDeliveryAddress: {
+    ...atMcpDoor(userServiceMethods.getDeliveryAddress),
+    /** What the courier's quote needs: no unit and no access notes. */
+    output: Address.omit({ line2: true, notes: true }).extend({ point: Point }),
+    note: "The drop-off of the one saved address the customer chose, for `delivery.quote` alone. The connector's code passes it on and never puts it in an answer to Muse, which sees only the label, street and city. order-booking reads the address itself when it prices the draft.",
+  },
+
+  updateProfile: {
+    ...atMcpDoor(userServiceMethods.updateProfile),
+    /** The first name only, and only the first one: a delivery needs it (FIRST_NAME_REQUIRED, D-129). */
+    input: z.strictObject({
+      userId: Uuid,
+      firstName: text(60),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: [...userServiceMethods.updateProfile.errors, "CONFLICT"],
+    note: "Sets the first name only when the profile has none (a blank one counts as none, D-129), decided under the account's row lock. CONFLICT when there is one: nothing changes, and the name is not told. A retry with the same key answers the same.",
   },
 });

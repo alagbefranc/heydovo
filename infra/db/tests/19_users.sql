@@ -1,4 +1,5 @@
--- user-service, step 7 (0019): the users schema's tables. Shape, RLS (docs/RLS_POLICIES.md, "users"),
+-- user-service, step 7 (0019, and the erasure number of 0053): the users schema's tables. Shape,
+-- RLS (docs/RLS_POLICIES.md, "users"),
 -- who can reach the tables, the constraints the service relies on, and every statement of
 -- services/user-service/src/db.ts run verbatim as svc_user_app with the context withActor sets
 -- (test/db.test.ts keeps each text equal to the one in src/db.ts). Parameters are put in as
@@ -6,7 +7,7 @@
 -- test (ids below) and rolled back with it, and every assertion is filtered to those rows, so it
 -- can run on a database in use (--existing); the email purge's two deletes count the real rows instead.
 \ir helpers.psql
-select plan(124);
+select plan(133);
 
 \set user_a 00000000-0000-7000-8000-00000000c001
 \set user_b 00000000-0000-7000-8000-00000000c002
@@ -592,21 +593,21 @@ select is(pg_temp.u($sql$delete from users.security_emails
 
 -- privacy_requests, erasure_answers, legal_holds --------------------------------------------------
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'as_a',
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'as_a',
   array[:'request_1', :'user_a', 'delete', 'open', 'delete', (now() - interval '8 days')::text,
-        (now() + interval '22 days')::text]),
-  '1'::jsonb, 'REQUEST_INSERT_SQL: a user''s own delete request');
+        (now() + interval '22 days')::text, '+12045550141']),
+  '1'::jsonb, 'REQUEST_INSERT_SQL: a user''s own delete request, holding the number (D-119)');
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'as_a',
-  array[:'request_2', :'user_b', 'access', 'open', null, now()::text, (now() + interval '30 days')::text]),
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'as_a',
+  array[:'request_2', :'user_b', 'access', 'open', null, now()::text, (now() + interval '30 days')::text, null]),
   '"42501"'::jsonb, 'REQUEST_INSERT_SQL: never for another user');
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'sys',
-  array[:'request_2', :'user_b', 'access', 'open', null, now()::text, (now() + interval '31 days')::text]),
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+  array[:'request_2', :'user_b', 'access', 'open', null, now()::text, (now() + interval '31 days')::text, null]),
   '"23514"'::jsonb, 'REQUEST_INSERT_SQL: answered within 30 days');
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'sys',
-  array[:'request_2', :'user_a', 'delete', 'open', 'delete', now()::text, (now() + interval '30 days')::text]),
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+  array[:'request_2', :'user_a', 'delete', 'open', 'delete', now()::text, (now() + interval '30 days')::text, null]),
   '"23505"'::jsonb, 'REQUEST_INSERT_SQL: one open request per kind');
 select is(pg_temp.u($sql$select id, user_id, kind, status, mode, created_at, due_at, overdue_flagged_at, completed_at from users.privacy_requests
   where user_id = $1 order by created_at, id$sql$, :'as_a', array[:'user_a']) -> 0 ->> 'id',
@@ -624,9 +625,9 @@ select ok(pg_temp.u($sql$select id, user_id, kind, status, mode, created_at, due
             @> jsonb_build_array(jsonb_build_object('id', :'request_1')),
   'REQUESTS_OVERDUE_SQL: an open delete request older than 7 days');
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'sys',
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
   array[:'request_3', :'user_b', 'access', 'open', null, (now() - interval '31 days')::text,
-        (now() - interval '1 day')::text]),
+        (now() - interval '1 day')::text, null]),
   '1'::jsonb, 'REQUEST_INSERT_SQL: an access request');
 select ok(pg_temp.u($sql$select id, user_id, kind, status, mode, created_at, due_at, overdue_flagged_at, completed_at from users.privacy_requests r
   where r.status = 'open' and r.overdue_flagged_at is null
@@ -654,9 +655,67 @@ select ok(not (pg_temp.u($sql$select id, user_id, kind, status, mode, created_at
                  @> jsonb_build_array(jsonb_build_object('id', :'request_3'))),
   'REQUESTS_OVERDUE_SQL: not once flagged');
 select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'as_b',
-  array[:'request_4', :'user_b', 'access', 'open', null, now()::text, (now() + interval '30 days')::text]),
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'as_b',
+  array[:'request_4', :'user_b', 'access', 'open', null, now()::text, (now() + interval '30 days')::text, null]),
   '1'::jsonb, 'REQUEST_INSERT_SQL: a new request of a kind whose stuck one is flagged overdue');
+
+-- The number a delete request holds for messaging-gateway (0053, D-119).
+select is(
+  array[pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'as_a', array[:'user_a']),
+        pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'sys', array[:'user_a'])],
+  array['[{"phone_e164": "+12045550141"}]', '[{"phone_e164": "+12045550141"}]']::jsonb[],
+  'ERASURE_TARGET_SQL: the number the open delete request holds');
+select is(
+  array[pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'as_b', array[:'user_a']),
+        pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'support', array[:'user_a']),
+        pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'finance', array[:'user_a']),
+        pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'nobody', array[:'user_a'])],
+  array['[]', '[]', '[]', '[]']::jsonb[],
+  'ERASURE_TARGET_SQL: never to another customer, staff or no actor');
+select is(pg_temp.as_actor('svc_user_app', :'sys', format(
+  'insert into users.users (id, status, closed_at, close_mode) values (%L, ''closed'', now(), ''delete'')', :'user_c')),
+  'ok:1', 'a second account, closed, that had the same number before');
+select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+  array[:'request_2', :'user_c', 'delete', 'open', 'delete', now()::text, (now() + interval '30 days')::text,
+        '+12045550141']),
+  '1'::jsonb, 'REQUEST_INSERT_SQL: another closed account that had the same number holds it too');
+select is(
+  array[pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+          array[:'request_4', :'user_c', 'access', 'open', null, now()::text, (now() + interval '30 days')::text,
+                '+12045550141']),
+        pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, status,
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+          array[:'request_4', :'user_b', 'delete', 'open', 'delete', now()::text, (now() + interval '30 days')::text,
+                '2045550141'])],
+  array['"23514"', '"23514"']::jsonb[],
+  'privacy_requests_phone: a number only on a delete request, and only E.164');
+select is(pg_temp.u($sql$update users.privacy_requests set status = $2,
+  completed_at = $3 where id = $1$sql$, :'sys',
+  array[:'request_1', 'completed', now()::text]),
+  '"23514"'::jsonb, 'privacy_requests_phone: no request completes with its number still held');
+select is(
+  array[pg_temp.u($sql$update users.privacy_requests set phone_e164 = null
+  where id = $1 and phone_e164 is not null$sql$, :'as_a', array[:'request_1']),
+        pg_temp.u($sql$update users.privacy_requests set phone_e164 = null
+  where id = $1 and phone_e164 is not null$sql$, :'sys', array[:'request_1']),
+        pg_temp.u($sql$update users.privacy_requests set phone_e164 = null
+  where id = $1 and phone_e164 is not null$sql$, :'sys', array[:'request_1'])],
+  array['0', '1', '0']::jsonb[], 'ERASURE_PHONE_DROP_SQL: system only, once');
+select is(
+  array[pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'sys', array[:'user_a']),
+        pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'sys', array[:'user_c'])],
+  array['[{"phone_e164": null}]', '[{"phone_e164": "+12045550141"}]']::jsonb[],
+  'ERASURE_TARGET_SQL: none once dropped; the other account''s stays');
 
 select is(pg_temp.u($sql$update users.users set phone_e164 = $2, pending_bsuid = $3,
   first_name = $4, language = $5, status = $6, onboarding_step = $7, onboarding_data = $8::jsonb,
@@ -717,6 +776,9 @@ select is(pg_temp.u($sql$update users.privacy_requests set status = $2,
 select ok((select overdue_flagged_at is not null and status = 'completed'
              from users.privacy_requests where id = :'request_1'),
   'REQUEST_SAVE_SQL: a completion keeps the overdue flag (each writes its own column)');
+select is(pg_temp.u($sql$select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'$sql$, :'sys', array[:'user_a']),
+  '[]'::jsonb, 'ERASURE_TARGET_SQL: nothing once the request is completed');
 select is(
   array[pg_temp.as_actor('svc_user_app', :'sys', format('delete from users.privacy_requests where id = %L', :'request_1')),
         pg_temp.as_actor('svc_user_app', :'sys', format('delete from users.legal_holds where id = %L', :'hold_1')),

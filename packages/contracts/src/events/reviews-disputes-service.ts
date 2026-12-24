@@ -23,6 +23,8 @@ const disputeConsumers = [
   "admin-service",
   "notification-service",
 ] as const;
+/** analytics-service counts disputes opened and settled (the owner, 2026-12-23, additive). */
+const countedDisputeConsumers = [...disputeConsumers, "analytics-service"] as const;
 
 const review = z.object({
   reviewId: Uuid,
@@ -55,7 +57,7 @@ export const reviewsDisputesEvents = defineEvents({
   },
   "dispute.opened": {
     producers,
-    consumers: disputeConsumers,
+    consumers: countedDisputeConsumers,
     data: dispute.extend({ userId: Uuid, reason: DisputeReason, slaDueAt: IsoUtc }),
     shape: "mixed",
   },
@@ -67,12 +69,15 @@ export const reviewsDisputesEvents = defineEvents({
   },
   "dispute.resolved": {
     producers,
-    consumers: disputeConsumers,
+    consumers: countedDisputeConsumers,
     data: dispute.extend({
       outcome: DisputeOutcome,
       refundCents: Cents,
       liable: DisputeLiableParty,
-      /** Passed by order-booking to wallet.refund (§20). Present when refundCents > 0. */
+      /**
+       * Passed by order-booking to wallet.refund (§20). Present when refundCents > 0.
+       * analytics-service drops them on arrival: never stored, never logged.
+       */
       approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
     }),
     sensitive: ["approvalIds"],

@@ -171,6 +171,29 @@ describe.skipIf(setup.skip !== undefined)(
       }
     });
 
+    it("WalletApi.getVendorTimezone: the first location's zone, a paused or closed store's too; NOT_FOUND", async () => {
+      for (const [vendorId, timezone] of [
+        [ids.storeVendorId, "America/Winnipeg"],
+        [ids.pausedVendorId, "America/Winnipeg"],
+        // Closed, with locations in two zones: the older one's.
+        [ids.closedVendorId, "America/Halifax"],
+      ]) {
+        expect(await call("WalletApi", "getVendorTimezone", { vendorId })).toEqual({ timezone });
+      }
+      // No such store; a store with no location.
+      for (const vendorId of [uuidv7(), ids.rejectedVendorId]) {
+        await expect(call("WalletApi", "getVendorTimezone", { vendorId })).rejects.toMatchObject({
+          code: "NOT_FOUND",
+        });
+      }
+      // The portal and the agent have no such method: the zone is the wallet's to ask for.
+      for (const entrypoint of ["VendorPortalApi", "AgentApi"]) {
+        await expect(
+          call(entrypoint, "getVendorTimezone", { vendorId: ids.storeVendorId }),
+        ).rejects.toThrow(/does not implement/);
+      }
+    });
+
     it("each entrypoint carries only its own new methods", () => {
       return Promise.all([
         expect(

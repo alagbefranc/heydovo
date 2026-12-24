@@ -46,6 +46,8 @@ export interface State {
   candidates: Candidate[];
   candidateQueries: CandidateQuery[];
   actors: Actor[];
+  /** Who each vendor was inserted as. */
+  insertedAs: Map<string, Actor>;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -77,15 +79,18 @@ export function createMemoryStore() {
     candidates: [],
     candidateQueries: [],
     actors: [],
+    insertedAs: new Map(),
   };
 
-  function txOver(s: State): Tx {
+  function txOver(s: State, actor: Actor): Tx {
+    let acting = actor;
     const docsOf = (vendorId: string) =>
       [...s.documents.values()].filter((d) => d.vendorId === vendorId).sort(byCreated);
     return {
       vendor: (id) => Promise.resolve(clone(s.vendors.get(id))),
       insertVendor: (row) => {
         s.vendors.set(row.id, clone(row));
+        s.insertedAs.set(row.id, clone(acting));
         return Promise.resolve();
       },
       saveVendor: (row) => {
@@ -119,8 +124,15 @@ export function createMemoryStore() {
       },
       requiredDocuments: (kind) =>
         Promise.resolve(clone(s.required.filter((r) => r.vendorKind === kind))),
+      // Oldest first, then by id, as LOCATIONS_SQL.
       locations: (vendorId) =>
-        Promise.resolve(clone([...s.locations.values()].filter((l) => l.vendorId === vendorId))),
+        Promise.resolve(
+          clone(
+            [...s.locations.values()]
+              .filter((l) => l.vendorId === vendorId)
+              .sort((a, b) => +a.createdAt - +b.createdAt || (a.id < b.id ? -1 : 1)),
+          ),
+        ),
       location: (id) => Promise.resolve(clone(s.locations.get(id))),
       insertLocation: (row) => {
         s.locations.set(row.id, clone(row));
@@ -401,6 +413,10 @@ export function createMemoryStore() {
         return Promise.resolve();
       },
       lockKey: () => Promise.resolve(),
+      actAs: (person) => {
+        acting = person;
+        return Promise.resolve();
+      },
       keyed: (method, key) => Promise.resolve(clone(s.keyed.get(`${method}\n${key}`))),
       putKeyed: (method, key, vendorId, row) => {
         const id = `${method}\n${key}`;
@@ -424,7 +440,7 @@ export function createMemoryStore() {
     async tx(actor, work) {
       const copy = clone(state);
       copy.actors.push(clone(actor));
-      const result = await work(txOver(copy));
+      const result = await work(txOver(copy, actor));
       state = copy;
       return result;
     },

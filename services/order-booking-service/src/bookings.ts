@@ -21,7 +21,8 @@ import {
 } from "./orders";
 import type { AwaitingPayment } from "./orders";
 import { refuse } from "./refuse";
-import { refusedForGood } from "./settle";
+import { answered, untaken } from "./retry";
+import { holdBack, refusedForGood, withSteps } from "./settle";
 import type { BookingRow, Settlement, StatusEventRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
 
@@ -541,94 +542,133 @@ export async function bookingPaid(
 }
 
 /**
- * A paid booking onto its slot (PR #133 review F1, D-171 F2; PR #136 review F1, F9), under its lock:
- * the slot held again under a new key. Still the booking's: BOOKED and `booking.confirmed`
- * (vendor-service then books the slot). Lost for good (another booking holds or booked it, or the
- * trade is gone): never BOOKED; CANCELLED (`slot_unavailable`), the whole payment back and
- * `booking.cancelled` tells the customer. vendor-service down, or VALIDATION_FAILED (a started slot,
- * or an input it refuses: not a lost slot by itself): left paid-but-unchecked, logged, and the sweep
- * tries again each minute. Once the slot has started, never asked again: cancelled with the whole
- * payment back the same way and ops told (`paid_slot_started`), since a slot that started while the
- * customer paid can no longer be held (vendor-service refuses it). Run after the payment's commit,
- * and by the sweep.
+ * A paid booking onto its slot (PR #133 review F1, D-171 F2; PR #136 review F1, F9): the slot held
+ * again under a new key. Still the booking's: BOOKED and `booking.confirmed` (vendor-service then
+ * books the slot). Lost for good (another booking holds or booked it, or the trade is gone): never
+ * BOOKED; CANCELLED (`slot_unavailable`), the whole payment back and `booking.cancelled` tells the
+ * customer. vendor-service down, or VALIDATION_FAILED (a started slot, or an input it refuses: not a
+ * lost slot by itself): left paid-but-unchecked, logged, and the sweep tries again each minute. Once
+ * the slot has started, never asked again: cancelled with the whole payment back the same way and
+ * ops told (`paid_slot_started`), since a slot that started while the customer paid can no longer be
+ * held (vendor-service refuses it). Run after the payment's commit, and by the sweep.
+ *
+ * vendor-service is asked with no transaction open (D-239), so a slow one holds neither a database
+ * connection nor the booking's lock. One booking still gets one slot: the marker saved with the
+ * payment is the claim, vendor-service holds the slot in the booking's name however often it is
+ * asked (two callers at once, or again after a crash), and the first answer recorded under the lock
+ * closes the marker, so the other finds nothing left to do.
  */
 export async function confirmPaid(
   deps: Deps,
   bookingId: string,
   correlationId: string,
 ): Promise<void> {
+  const paid = await deps.store.tx(SYSTEM, (tx) => tx.booking(bookingId));
+  if (paid === undefined || unchecked(paid) === undefined) return;
+  const slot = await checkSlot(deps, paid, correlationId);
+  const [settled, status] = await withBooking(deps, bookingId, async (tx, booking) => {
+    const owed = await recordSlot(tx, deps, booking, slot, correlationId);
+    return [owed, booking.status] as const;
+  });
+  // Cancelled while vendor-service was asked: its slot was freed before this hold, so once more;
+  // and when no answer came, since the hold may have been made (one it has not is no harm).
+  const asked = slot.is === "held" || (slot.is === "unknown" && slot.code !== NOT_ASKED);
+  if (asked && ENDED_FROM_AWAITING.includes(status)) {
+    const slotId = slot.is === "held" ? slot.slotId : paid.slotId;
+    await releaseBookingSlot(deps, { ...paid, slotId }, correlationId);
+  }
+  if (settled) await settleBooking(deps, bookingId, correlationId);
+}
+
+/** What vendor-service says of a paid booking's slot; `unknown` is asked again by the sweep. */
+type SlotCheck =
+  { is: "held"; slotId: string } | { is: "lost" | "started" } | { is: "unknown"; code: string };
+
+const NOT_ASKED = "not_asked";
+
+async function checkSlot(
+  deps: Deps,
+  booking: BookingRow,
+  correlationId: string,
+): Promise<SlotCheck> {
+  // Ended or moved on: no slot is held for it, and `recordSlot` goes by its state alone.
+  if (booking.status !== "AWAITING_PAYMENT") return { is: "unknown", code: NOT_ASKED };
+  if (deps.now() >= booking.slotStart.getTime()) return { is: "started" };
+  try {
+    const { slotId } = await holdSlot(deps, booking, correlationId);
+    return { is: "held", slotId };
+  } catch (error) {
+    const code = remoteCode(error) ?? "unknown";
+    return SLOT_LOST.includes(code) ? { is: "lost" } : { is: "unknown", code };
+  }
+}
+
+/** Records the check's answer under the booking's lock; true when the payment is to be given back. */
+async function recordSlot(
+  tx: Tx,
+  deps: Deps,
+  booking: BookingRow,
+  slot: SlotCheck,
+  correlationId: string,
+): Promise<boolean> {
   const log = deps.logger(correlationId);
-  const settled = await withBooking(deps, bookingId, async (tx, booking) => {
-    const marker = unchecked(booking);
-    if (marker === undefined) return false;
-    if (booking.status !== "AWAITING_PAYMENT") {
-      // Ended straight from AWAITING_PAYMENT meanwhile: nothing to confirm. Every exit today gave
-      // the payment back under the booking's one refund key; one that did not (a later path) still
-      // gives it back here, before the marker closes (follow-up N4). The same key, so never twice.
-      if (ENDED_FROM_AWAITING.includes(booking.status)) {
-        marker.done = true;
-        refundAll(booking, "auto_cancelled", "the booking ended before it was confirmed");
-        return true;
-      }
-      // Any other state with its payment unchecked is a defect: the money may rightly be kept
-      // (CANCELLED_LATE, NO_SHOW, COMPLETED) or the booking went ahead (BOOKED). Nothing refunded;
-      // the marker left open for staff, and ops told (review F2).
-      log.error("paid marker open", { code: "paid_marker_open_unexpected", bookingId });
-      return false;
-    }
-    let lost: boolean;
-    if (deps.now() >= booking.slotStart.getTime()) {
-      log.error("paid booking not confirmed", { code: "paid_slot_started", bookingId });
-      lost = true;
-    } else {
-      const answer = await holdSlot(deps, booking, correlationId).then(
-        (held) => {
-          booking.slotId = held.slotId;
-          return "held" as const;
-        },
-        (error: unknown) => {
-          const code = remoteCode(error);
-          if (code !== undefined && SLOT_LOST.includes(code)) return "lost" as const;
-          log.warn("slot check pending", { bookingId, code: code ?? "unknown" });
-          unconfirmedAlert(deps, marker, bookingId, correlationId);
-          return "retry" as const;
-        },
-      );
-      if (answer === "retry") return false;
-      lost = answer === "lost";
-    }
-    marker.done = true;
-    if (lost) {
-      const reason = "the time is no longer free";
-      refundAll(booking, "auto_cancelled", reason);
-      await moveBooking(tx, deps.now, booking, "CANCELLED", "system", "slot_unavailable");
-      await cancelled(
-        tx,
-        deps,
-        booking,
-        { by: "system", reason, refundCents: booking.totals.totalCents, late: false },
-        correlationId,
-      );
+  const bookingId = booking.id;
+  const marker = unchecked(booking);
+  if (marker === undefined) return false;
+  if (booking.status !== "AWAITING_PAYMENT") {
+    // Ended straight from AWAITING_PAYMENT meanwhile: nothing to confirm. Every exit today gave
+    // the payment back under the booking's one refund key; one that did not (a later path) still
+    // gives it back here, before the marker closes (follow-up N4). The same key, so never twice.
+    if (ENDED_FROM_AWAITING.includes(booking.status)) {
+      marker.done = true;
+      refundAll(booking, "auto_cancelled", "the booking ended before it was confirmed");
       return true;
     }
-    await moveBooking(tx, deps.now, booking, "BOOKED", "system");
-    await emit(tx, deps.now, orderBookingEvents["booking.confirmed"], {
-      data: {
-        bookingId: booking.id,
-        ref: booking.ref,
-        userId: booking.userId,
-        vendorId: booking.vendorId,
-        slotStart: booking.slotStart.toISOString(),
-        slotEnd: booking.slotEnd.toISOString(),
-        emergency: booking.emergency,
-      },
-      actor: { kind: "system" },
-      correlationId,
-      key: `${booking.id}:confirmed`,
-    });
+    // Any other state with its payment unchecked is a defect: the money may rightly be kept
+    // (CANCELLED_LATE, NO_SHOW, COMPLETED) or the booking went ahead (BOOKED). Nothing refunded;
+    // the marker left open for staff, and ops told (review F2).
+    log.error("paid marker open", { code: "paid_marker_open_unexpected", bookingId });
     return false;
+  }
+  if (slot.is === "unknown") {
+    log.warn("slot check pending", { bookingId, code: slot.code });
+    unconfirmedAlert(deps, marker, bookingId, correlationId);
+    return false;
+  }
+  marker.done = true;
+  if (slot.is !== "held") {
+    if (slot.is === "started") {
+      log.error("paid booking not confirmed", { code: "paid_slot_started", bookingId });
+    }
+    const reason = "the time is no longer free";
+    refundAll(booking, "auto_cancelled", reason);
+    await moveBooking(tx, deps.now, booking, "CANCELLED", "system", "slot_unavailable");
+    await cancelled(
+      tx,
+      deps,
+      booking,
+      { by: "system", reason, refundCents: booking.totals.totalCents, late: false },
+      correlationId,
+    );
+    return true;
+  }
+  booking.slotId = slot.slotId;
+  await moveBooking(tx, deps.now, booking, "BOOKED", "system");
+  await emit(tx, deps.now, orderBookingEvents["booking.confirmed"], {
+    data: {
+      bookingId: booking.id,
+      ref: booking.ref,
+      userId: booking.userId,
+      vendorId: booking.vendorId,
+      slotStart: booking.slotStart.toISOString(),
+      slotEnd: booking.slotEnd.toISOString(),
+      emergency: booking.emergency,
+    },
+    actor: { kind: "system" },
+    correlationId,
+    key: `${booking.id}:confirmed`,
   });
-  if (settled) await settleBooking(deps, bookingId, correlationId);
+  return false;
 }
 
 /** How long a paid booking may wait for its slot check before ops are told at error (N3). */
@@ -784,8 +824,8 @@ export async function cancelBooking(
 
 /**
  * Takes the booking's wallet steps not taken yet (a refund, or a no-show's capture), as `settle` does an
- * order's: after commit, each under its own key; a failure that may pass is left for the sweep; a
- * refusal for good is marked done and `refused` and ops are told.
+ * order's: after commit, each under its own key; a failure that may pass is left for the sweep
+ * (src/retry.ts); a refusal for good is never asked again and staff are told (src/alerts.ts).
  */
 export async function settleBooking(
   deps: Deps,
@@ -800,9 +840,10 @@ export async function settleBooking(
   // refuses the difference's too, without asking the wallet.
   let calloutRefused = booking.settlements.some((s) => s.key === calloutKey && s.refused === true);
   for (const step of booking.settlements) {
-    if (step.done === true || step.kind === "slot_check") continue;
+    if (!untaken(step)) continue;
     if (step.kind !== "refund" && step.kind !== "capture" && step.kind !== "consume") {
       log.error("settlement refused", { bookingId, step: step.kind, code: "not_for_bookings" });
+      await holdBack(deps, "booking", bookingId, step.key, correlationId);
       return;
     }
     const call = { correlationId, retry: "same-key-once" as const };
@@ -828,12 +869,21 @@ export async function settleBooking(
         const holdId = step.part === "final_extra" ? step.holdId : (step.holdId ?? booking.holdId);
         if (holdId === undefined) {
           log.info("capture waits for its hold", { bookingId });
+          await holdBack(deps, "booking", bookingId, step.key, correlationId);
           return;
         }
-        await deps.clients.wallet.capture(
-          { holdId, splits: step.splits, idempotencyKey: step.key },
-          call,
-        );
+        const charge = () =>
+          deps.clients.wallet.capture(
+            { holdId, splits: step.splits, idempotencyKey: step.key },
+            call,
+          );
+        // A refusal is believed only when it is given twice (D-239): the other caller (the sweep, or
+        // what someone does on the booking) may have taken this charge a moment ago, and the wallet
+        // then says CONFLICT once and, asked again under the same key, answers with that charge.
+        await charge().catch((error: unknown) => {
+          if (refusedForGood(error) === undefined) throw error;
+          return charge();
+        });
       } else {
         await deps.clients.wallet.refund(
           {
@@ -851,6 +901,7 @@ export async function settleBooking(
       const code = refusedForGood(error);
       if (code === undefined) {
         log.warn("settlement pending", { bookingId, step: step.kind });
+        await holdBack(deps, "booking", bookingId, step.key, correlationId);
         return;
       }
       log.error("settlement refused", { bookingId, step: step.kind, code });
@@ -861,12 +912,10 @@ export async function settleBooking(
       refused = true;
     }
     if (refused && step.key === calloutKey) calloutRefused = true;
-    await withBooking(deps, booking.id, (_tx, fresh) => {
-      const mine = fresh.settlements.find((s) => s.key === step.key);
+    await withSteps(deps, "booking", booking.id, (steps) => {
+      const mine = steps.find((s) => s.key === step.key);
       // Taken meanwhile by the other caller under the same key (review M1b): its success stands.
-      if (mine === undefined || mine.done === true) return;
-      mine.done = true;
-      if (refused) mine.refused = true;
+      return mine !== undefined && answered(mine, refused, deps.now());
     });
   }
   await completeIfCharged(deps, bookingId, correlationId);

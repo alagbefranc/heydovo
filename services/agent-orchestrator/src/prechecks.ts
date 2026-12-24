@@ -1,5 +1,6 @@
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { hasQuestionOrNegation, normalize, templateFor } from "@heydovo/sdk";
+import { fromTemplate } from "./messages";
 import type { RedactionKind } from "./types";
 
 /**
@@ -29,9 +30,57 @@ const HAZARDS: readonly [Hazard, RegExp][] = [
   ],
 ];
 
+const hazardIn = (normal: string): Hazard | undefined =>
+  HAZARDS.find(([, pattern]) => pattern.test(normal))?.[0];
+
+/**
+ * The sentences of our own safety text that name a hazard ("If you smell gas, leave now."). A robot
+ * that quotes what it got would set the text off again, for ever: they are taken out first.
+ */
+const OWN_SENTENCES = (["en", "fr"] as const).flatMap((locale) =>
+  HAZARDS.flatMap(([hazard]) =>
+    fromTemplate("emergency.safety_first", locale, { hazard })
+      .text.split(/(?<=[.!?])\s+/)
+      .map(normalize)
+      .filter((sentence) => hazardIn(sentence) !== undefined),
+  ),
+);
+
 export function emergencyHazard(text: string): Hazard | undefined {
-  const normal = normalize(text);
-  return HAZARDS.find(([, pattern]) => pattern.test(normal))?.[0];
+  return hazardIn(OWN_SENTENCES.reduce((t, own) => t.replaceAll(own, " / "), normalize(text)));
+}
+
+/**
+ * Any word of danger, for a message nobody will read (past the limit on answers, src/limits.ts):
+ * wide on purpose, since its false alarm costs one text where the reply would have been silence.
+ * Never used on a message the model reads: "a fire pit" and "my car burns oil" are ordinary ones.
+ */
+const DANGER_WORDS: readonly [Hazard, RegExp][] = [
+  [
+    "carbon_monoxide",
+    /\b(monoxide|monoxyde|co (alarms?|detectors?)|(detecteur|avertisseur|alarme)s? (de )?co)\b/,
+  ],
+  ["gas", /\b(gas|gaz|propane)\b/],
+  ["electrical", /\b(sparks?|sparking|sparked|etincelles?|electrocut(ed|ion|e|es))\b/],
+  [
+    "fire",
+    /\b(fires?|flames?|flammes?|smoke|smoking|smoky|burn(s|t|ed|ing)?|feux?|incendies?|fumee|fume|brule(r|nt)?)\b/,
+  ],
+];
+
+/** Every sentence of our own safety texts, longest first: most hold one of the words above. */
+const OWN_TEXT = (["en", "fr"] as const)
+  .flatMap((locale) =>
+    HAZARDS.flatMap(([hazard]) =>
+      fromTemplate("emergency.safety_first", locale, { hazard }).text.split(/(?<=[.!?])\s+/),
+    ),
+  )
+  .map(normalize)
+  .sort((a, b) => b.length - a.length);
+
+export function mentionedHazard(text: string): Hazard | undefined {
+  const rest = OWN_TEXT.reduce((t, own) => t.replaceAll(own, " / "), normalize(text));
+  return DANGER_WORDS.find(([, pattern]) => pattern.test(rest))?.[0];
 }
 
 export interface TemplateReply {

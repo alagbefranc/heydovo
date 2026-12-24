@@ -47,14 +47,22 @@ import { phoneHash } from "./webhook";
  * the number's turn, reserved atomically (D-109: verified 40 turns / 200,000 tokens a UTC day,
  * D-148, unverified 10 / 40,000, D-145), refused once its tokens used + this call's prompt estimate reach the
  * limit; a global refusal burns no turn → the model: the asked model, one retry, then GLM-5.3 once
- * if Kimi-K3 was asked (D-078 rule 8) → `model_failed`. A 4xx other than 429 is not charged and not
- * tried again. Each other try is recorded after it, tokens for the number and spend for the day,
- * and the next try's `max_tokens` is recomputed from it: with Telnyx's usage, reported; a 5xx, a
+ * if Kimi-K3 was asked (D-078 rule 8) → `model_failed`.
+ *
+ * Each try is counted before it is made (`hold`): its prompt estimate + min(its `max_tokens`,
+ * 3,000), as an estimate. When that cannot be written the call is not made and the answer is
+ * UNAVAILABLE: a limit that cannot see its spending stops. After the try it is corrected
+ * (`settle`), and the next try's `max_tokens` is recomputed from what it was charged; when only
+ * that fails the reply is still returned and the estimate stays counted. A held estimate counts
+ * toward the ceilings while the call runs, never toward the kill switch or the warnings.
+ *
+ * What a try is charged: a 4xx other than 429 nothing, and it is not tried again; with Telnyx's usage, reported; a 5xx, a
  * 429 or a lost connection (the model most likely never ran) its prompt estimate at the input
  * price, estimated; a timeout or a 200 without usage or not JSON (it may have run) its prompt
  * estimate + min(its `max_tokens`, 3,000: 30 s at an assumed 100 tokens a second [CONFIRM:
  * measured at the live check]) at the input and output prices, estimated. Then the month's
- * 50% and 80% warnings (reported + estimated), each logged once. Each try has 30 s, all 75 s.
+ * 50% and 80% warnings (reported + estimated), each logged once here and emailed to the owner by
+ * the runaway watch (src/watch.ts). Each try has 30 s, all 75 s.
  * Logs: outcome, model, try, token counts, reason, HTTP status. Never the number, a prompt or a
  * reply, or Telnyx's body (it can echo the prompt).
  */
@@ -84,7 +92,7 @@ const LIMITS = {
   unverified: { turns: 10, tokens: 40_000 }, // D-145 (was 15,000, D-109 item 2)
 } as const;
 /** Staging's $50 a month (D-060 item 7, D-078 rule 2), in micro-USD [stand-in, as LIMITS]. */
-const MONTHLY_BUDGET = 50_000_000;
+export const MONTHLY_BUDGET = 50_000_000;
 /** The first ceiling, 70% of the day's share (D-109 item 2), as a ratio of tenths. */
 const FIRST_CEILING_TENTHS = 7;
 const ALERT_PERCENTS = [50, 80] as const;
@@ -122,16 +130,18 @@ export interface RelayStore {
   ): Promise<number | undefined>;
   /** The day's spend, micro-USD: reported by Telnyx, and estimated for tries with no usage. */
   daySpend(day: string): Promise<{ reported: number; estimated: number }>;
+  /** Counts the most a try may cost, before it is made: tokens to the number, spend estimated. */
+  hold(hash: string, day: string, tokens: number, microUsd: number): Promise<void>;
   /**
-   * Adds a try's tokens to the number and its cost to the day (reported or estimated); the day's
-   * reported total and the month's total (both kinds) after.
+   * Corrects a held try to what it cost: the differences in the number's tokens and the day's
+   * reported and estimated spend; the day's reported total and the month's total (both kinds) after.
    */
-  record(
+  settle(
     hash: string,
     day: string,
     tokens: number,
-    microUsd: number,
-    reported: boolean,
+    reportedMicroUsd: number,
+    estimatedMicroUsd: number,
     monthStart: string,
     nextMonth: string,
   ): Promise<{ day: number; month: number }>;
@@ -158,7 +168,7 @@ const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /** The UTC day, the first day of its month and of the next, as YYYY-MM-DD, and the day's share. */
-function calendar(now: number) {
+export function calendar(now: number) {
   const d = new Date(now);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
@@ -348,6 +358,13 @@ export async function relayModel(deps: RelayDeps, input: Input): Promise<Output>
       limits.tokens - used - promptEstimate,
     );
     if (left <= 0 || maxTokens < 1) break;
+    // Counted before it is made: a call whose cost cannot be written is not made (this throws).
+    const heldCompletion = Math.min(maxTokens, TIMEOUT_TOKEN_CAP);
+    const held = {
+      tokens: promptEstimate + heldCompletion,
+      microUsd: cost(model, promptEstimate, heldCompletion),
+    };
+    await deps.store.hold(hash, cal.day, held.tokens, held.microUsd);
     const result = await callModel(
       deps,
       input,
@@ -356,34 +373,41 @@ export async function relayModel(deps: RelayDeps, input: Input): Promise<Output>
       maxTokens,
       Math.min(TIMEOUT_MS, left),
     );
-    if (result.kind !== "refused") {
-      used += result.prompt + result.completion;
-      try {
-        const totals = await deps.store.record(
-          hash,
-          cal.day,
-          result.prompt + result.completion,
-          cost(model, result.prompt, result.completion),
-          result.reported,
-          cal.monthStart,
-          cal.nextMonth,
-        );
-        await flipAt(totals.day);
-        for (const percent of ALERT_PERCENTS) {
-          if (
-            totals.month * 100 >= MONTHLY_BUDGET * percent &&
-            (await deps.store.setFlag(
-              `alert_${String(percent)}:${cal.month}`,
-              new Date(deps.now()),
-              "budget_alert",
-            ))
-          )
-            deps.log.warn("relay_budget_alert", { percent });
-        }
-      } catch (error) {
-        // The tokens were spent: the reply is still returned; the next call reads the database again.
-        deps.log.error("relay_record_failed", { errorType: (error as Error).name });
+    // Refused by Telnyx: nothing billed, the whole estimate goes back.
+    const billed =
+      result.kind === "refused"
+        ? { tokens: 0, microUsd: 0, reported: false }
+        : {
+            tokens: result.prompt + result.completion,
+            microUsd: cost(model, result.prompt, result.completion),
+            reported: result.reported,
+          };
+    used += billed.tokens;
+    try {
+      const totals = await deps.store.settle(
+        hash,
+        cal.day,
+        billed.tokens - held.tokens,
+        billed.reported ? billed.microUsd : 0,
+        (billed.reported ? 0 : billed.microUsd) - held.microUsd,
+        cal.monthStart,
+        cal.nextMonth,
+      );
+      await flipAt(totals.day);
+      for (const percent of ALERT_PERCENTS) {
+        if (
+          totals.month * 100 >= MONTHLY_BUDGET * percent &&
+          (await deps.store.setFlag(
+            `alert_${String(percent)}:${cal.month}`,
+            new Date(deps.now()),
+            "budget_alert",
+          ))
+        )
+          deps.log.warn("relay_budget_alert", { percent });
       }
+    } catch (error) {
+      // The tokens were spent: the reply is still returned, and the estimate stays counted.
+      deps.log.error("relay_record_failed", { errorType: (error as Error).name });
     }
     if (result.kind === "ok") {
       deps.log.info("relay", {
@@ -416,8 +440,8 @@ const fail = (code: "VALIDATION_FAILED" | "UNAVAILABLE", message: string) =>
 
 /**
  * The RPC call as packages/sdk sends it, `(input, meta)`, both checked against the contract
- * (VALIDATION_FAILED). Without a valid config, or when the database fails before the model is
- * called, UNAVAILABLE: no model call is made without the budgets.
+ * (VALIDATION_FAILED). Without a valid config, or when the database fails before a model call,
+ * UNAVAILABLE: no model call is made without the budgets.
  */
 export async function relayRpc(
   input: unknown,

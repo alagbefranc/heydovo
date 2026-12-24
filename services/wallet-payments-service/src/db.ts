@@ -186,16 +186,16 @@ export const CARD_DEFAULT_SET_SQL = `update wallet.saved_cards set is_default = 
 export const VAULT_ERASE_CARDS_SQL = "delete from wallet.saved_cards where user_id = $1";
 export const VAULT_ERASE_CUSTOMER_SQL = "delete from wallet.customers where user_id = $1";
 
-const REFUND_COLUMNS = `id, hold_id, user_id, ref_type, ref_id, item_id, reason_kind, amount_cents,
-  points_returned, created_at`;
+const REFUND_COLUMNS = `id, hold_id, user_id, ref_type, ref_id, item_id, part, reason_kind,
+  amount_cents, points_returned, created_at`;
 export const REFUNDS_FOR_SQL = `select ${REFUND_COLUMNS} from wallet.refunds
   where ref_type = $1 and ref_id = $2 order by created_at, id`;
 export const PHOTO_REFUNDS_SQL = `select count(*)::int as count,
   coalesce(sum(amount_cents), 0)::bigint as cents from wallet.refunds
   where user_id = $1 and reason_kind = 'item_issue' and created_at >= $2`;
 export const REFUND_INSERT_SQL = `insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`;
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`;
 
 export const POST_TX_SQL = `insert into wallet.ledger_transactions (id, kind, ref_type, ref_id,
   entry_key, created_at) values ($1, $2, $3, $4, $5, $6)
@@ -221,6 +221,9 @@ export const LEDGER_SQL = `select e.id::text as id, t.id as transaction_id, t.ki
 export const BALANCE_SQL = `select coalesce(sum(e.amount_cents), 0)::bigint as balance
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)`;
+export const VENDOR_REFUNDS_SQL = `select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3`;
 export const VENDORS_WITH_PAYABLE_SQL = `select distinct substr(account, 16) as vendor_id
   from wallet.ledger_entries where account like 'vendor\\_payable:%' and account > $1
   order by 1 limit $2`;
@@ -272,7 +275,7 @@ export const CONNECT_VENDOR_SQL =
 export const CONNECT_INSERT_SQL = `insert into wallet.connect_accounts (vendor_id, stripe_account_id)
   values ($1, $2) on conflict (vendor_id) do nothing`;
 const PAYOUT_COLUMNS = `id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at`;
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at`;
 export const PAYOUTS_SQL = `select ${PAYOUT_COLUMNS} from wallet.payouts
   where vendor_id = $1 and ($2::text[] is null or status = any($2))
     and ($3::date is null or period_to >= $3) and ($4::date is null or period_from <= $4)
@@ -281,9 +284,9 @@ export const PAYOUTS_SQL = `select ${PAYOUT_COLUMNS} from wallet.payouts
 export const PAYOUT_FOR_SQL = `select ${PAYOUT_COLUMNS} from wallet.payouts
   where vendor_id = $1 and period_from = $2 and period_to = $3`;
 export const PAYOUT_INSERT_SQL = `insert into wallet.payouts (id, vendor_id, period_from, period_to,
-  amount_cents, status, created_at) values ($1, $2, $3, $4, $5, $6, $7)`;
+  amount_cents, status, created_at, claimed_at) values ($1, $2, $3, $4, $5, $6, $7, $8)`;
 export const PAYOUT_SAVE_SQL = `update wallet.payouts set status = $2, stripe_transfer_id = $3,
-  sent_at = $4, amount_cents = $5 where id = $1`;
+  sent_at = $4, amount_cents = $5, claimed_at = $6 where id = $1`;
 export const VENDOR_SALES_SQL = `select ${HOLD_COLUMNS} from wallet.holds
   where vendor_id = $1 and status = 'captured' and captured_at >= $2 and captured_at <= $3
   order by captured_at, id`;
@@ -430,6 +433,7 @@ const RefundRecord = z
     ref_type: RefTypeCol,
     ref_id: z.string(),
     item_id: optional(z.string()),
+    part: optional(PartCol),
     reason_kind: z.string(),
     amount_cents: Int,
     points_returned: Int,
@@ -442,6 +446,7 @@ const RefundRecord = z
     refType: r.ref_type,
     refId: r.ref_id,
     itemId: r.item_id,
+    part: r.part,
     reasonKind: r.reason_kind,
     amountCents: r.amount_cents,
     pointsReturned: r.points_returned,
@@ -529,6 +534,7 @@ const PayoutRecord = z
     status: z.enum(["pending", "sent", "failed"]),
     created_at: z.date(),
     sent_at: optional(z.date()),
+    claimed_at: optional(z.date()),
   })
   .transform((r): PayoutRow => ({
     id: r.id,
@@ -540,6 +546,7 @@ const PayoutRecord = z
     status: r.status,
     createdAt: r.created_at,
     sentAt: r.sent_at,
+    claimedAt: r.claimed_at,
   }));
 
 const iso = (d: Date | undefined) => (d === undefined ? null : d.toISOString());
@@ -698,6 +705,7 @@ export function postgresTx(db: Queryable): Tx {
         r.amountCents,
         r.pointsReturned,
         r.createdAt.toISOString(),
+        r.part ?? null,
       ]);
     },
 
@@ -731,6 +739,14 @@ export function postgresTx(db: Queryable): Tx {
       ]),
     balance: async (account, at) =>
       (await field(z.object({ balance: Int }), BALANCE_SQL, [account, iso(at)])).balance,
+    vendorRefundCents: async (vendorId, from, to) =>
+      (
+        await field(z.object({ refunds: Int }), VENDOR_REFUNDS_SQL, [
+          `vendor_payable:${vendorId}`,
+          from.toISOString(),
+          to.toISOString(),
+        ])
+      ).refunds,
     vendorsWithPayable: async (after, limit) =>
       (
         await many(z.object({ vendor_id: z.string() }), VENDORS_WITH_PAYABLE_SQL, [
@@ -840,6 +856,7 @@ export function postgresTx(db: Queryable): Tx {
         p.amountCents,
         p.status,
         p.createdAt.toISOString(),
+        iso(p.claimedAt),
       ]);
     },
     async savePayout(p) {
@@ -849,6 +866,7 @@ export function postgresTx(db: Queryable): Tx {
         p.transferId ?? null,
         iso(p.sentAt),
         p.amountCents,
+        iso(p.claimedAt),
       ]);
     },
     vendorSales: (vendorId, from, to) =>

@@ -2,6 +2,7 @@ import { RpcError } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
+import { noReplies } from "../src/limits";
 import type { RelayRequest } from "../src/services";
 import { servicesFrom } from "../src/services";
 import { handleFor } from "../src/state";
@@ -336,6 +337,7 @@ describe("the consent fast path: a chat yes that meets a taken time", () => {
           correlationId: uuidv7(),
           keyBase: "ao-unit",
           bookings: true,
+          replies: noReplies(),
         },
       );
 

@@ -13,6 +13,7 @@ import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
 import { createFake, fakeError } from "@heydovo/sdk/testing";
 import type { z } from "zod";
 
+import { kvAlerter } from "../src/alerts";
 import { CLIENT_METHODS } from "../src/deps";
 import type { Deps } from "../src/deps";
 import { createHandlers } from "../src/handlers";
@@ -82,6 +83,9 @@ export const staff = (
   via,
 });
 
+/** The methods `control.fails` can make fail. */
+type Failing = "refund" | "release" | "capture" | "compensateVendor" | "quote" | "book" | "cancel";
+
 /** Everything the handlers need, in memory, with typed fakes of the services they call. */
 export function setup() {
   let clock = START;
@@ -142,7 +146,18 @@ export function setup() {
     holdRefusal: undefined as string | undefined,
     /** vendor-service refuses `releaseSlot` with this code (NOT_FOUND, UNAVAILABLE). */
     releaseRefusal: undefined as string | undefined,
+    /** The wallet or delivery-service answers this method with this code, every time. */
+    fails: {} as Partial<Record<Failing, string>>,
+    /** ops-monitor's KV refuses every write. */
+    kvFails: false,
   };
+  /** As the wallet or delivery-service would: `control.fails`' code for the method, if any. */
+  const answer = (method: Failing) => {
+    const code = control.fails[method];
+    if (code !== undefined) throw fakeError(code as never);
+  };
+  /** The records written for staff in ops-monitor's KV (src/alerts.ts). */
+  const alerts: { key: string; record: Record<string, unknown>; ttl: number | undefined }[] = [];
   let quoteN = 0;
   const nextFee = () => must(control.quotes[Math.min(quoteN++, control.quotes.length - 1)]);
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -150,11 +165,15 @@ export function setup() {
   const wallet = createFake(walletPaymentsMethods, {
     hold: (input) => ({ holdId: uuidv7(now()) + (input.part === "delivery_extra" ? "" : "") }),
     capture: (input) => {
+      answer("capture");
       control.onCapture?.();
       if (control.captureRefusal !== undefined) throw fakeError(control.captureRefusal as never);
       return { holdId: input.holdId, capturedCents: 1 };
     },
-    release: (input) => ({ holdId: input.holdId, releasedCents: input.amountCents ?? 0 }),
+    release: (input) => {
+      answer("release");
+      return { holdId: input.holdId, releasedCents: input.amountCents ?? 0 };
+    },
     createPaymentLink: () => {
       control.onLink?.();
       if (control.linkRefusal !== undefined) throw fakeError(control.linkRefusal as never);
@@ -163,15 +182,18 @@ export function setup() {
         expiresAt: iso(now() + control.linkMinutes * MINUTE),
       };
     },
-    refund: (input) => ({
-      refundId: uuidv7(now()),
-      refundedCents: input.amountCents,
-      destination: "card" as const,
-    }),
-    compensateVendor: (input) => ({
-      compensationId: uuidv7(now()),
-      amountCents: input.amountCents,
-    }),
+    refund: (input) => {
+      answer("refund");
+      return {
+        refundId: uuidv7(now()),
+        refundedCents: input.amountCents,
+        destination: "card" as const,
+      };
+    },
+    compensateVendor: (input) => {
+      answer("compensateVendor");
+      return { compensationId: uuidv7(now()), amountCents: input.amountCents };
+    },
   });
   const auth = createFake(authSecurityMethods, {
     createSecureLink: () => {
@@ -210,19 +232,23 @@ export function setup() {
     }),
   });
   const delivery = createFake(deliveryServiceMethods, {
-    quote: () => ({
-      best: {
-        quoteId: uuidv7(now()),
-        provider: "uber_direct" as const,
-        feeCents: nextFee(),
-        etaAt: iso(now() + 40 * MINUTE),
-        expiresAt: iso(now() + 15 * MINUTE),
-      },
-      alternatives: [],
-    }),
+    quote: () => {
+      answer("quote");
+      return {
+        best: {
+          quoteId: uuidv7(now()),
+          provider: "uber_direct" as const,
+          feeCents: nextFee(),
+          etaAt: iso(now() + 40 * MINUTE),
+          expiresAt: iso(now() + 15 * MINUTE),
+        },
+        alternatives: [],
+      };
+    },
     // As delivery-service: without the courier's details nothing is booked (D-128 item 1).
     book: (input) => {
       if (input.courier === undefined) throw fakeError("UNAVAILABLE");
+      answer("book");
       return {
         deliveryId: uuidv7(now()),
         provider: "uber_direct" as const,
@@ -231,7 +257,10 @@ export function setup() {
         trackingUrl: `https://track.example.test/${input.orderId}`,
       };
     },
-    cancel: () => ({ ok: true as const }),
+    cancel: () => {
+      answer("cancel");
+      return { ok: true as const };
+    },
   });
   const vendors = createFake(vendorServiceMethods, {
     getVendor: () => ({
@@ -295,11 +324,25 @@ export function setup() {
       sleep: () => Promise.resolve(),
     });
 
+  const logger: Deps["logger"] = (correlationId) =>
+    createLogger({ service: "order-booking-service", correlationId, sink: (l) => lines.push(l) });
+  const kv = {
+    put: (name: string, value: string, options?: { expirationTtl?: number }) => {
+      if (control.kvFails) return Promise.reject(new Error("KV is down"));
+      alerts.push({
+        key: name,
+        record: JSON.parse(value) as Record<string, unknown>,
+        ttl: options?.expirationTtl,
+      });
+      return Promise.resolve();
+    },
+  } as unknown as KVNamespace;
+
   const deps: Deps = {
     store: memory.store,
     now,
-    logger: (correlationId) =>
-      createLogger({ service: "order-booking-service", correlationId, sink: (l) => lines.push(l) }),
+    logger,
+    alert: kvAlerter(kv, now, logger),
     clients: {
       wallet: client(wallet as never, walletPaymentsMethods as never, CLIENT_METHODS.wallet),
       auth: client(auth as never, authSecurityMethods as never, CLIENT_METHODS.auth),
@@ -338,6 +381,7 @@ export function setup() {
     deps,
     memory,
     lines,
+    alerts,
     control,
     fakes: { wallet, auth, catalogue, delivery, vendors, users },
     advance: (ms: number) => {
@@ -503,4 +547,33 @@ export async function refusal(
     return error as { code: string; details?: unknown };
   }
   throw new Error("expected a refusal");
+}
+
+export interface Booked {
+  deliveryId: string;
+}
+type BookCall = (input: unknown, meta: unknown) => Promise<Booked>;
+
+/**
+ * `book` as delivery-service keeps it: one courier and one answer for a key, however often it is
+ * asked. `between` runs once that courier is booked and before its answer goes back; what it throws
+ * is what the caller gets instead. `keys`: every key asked for; `kept`: the couriers booked.
+ */
+export function keepingAnswers(
+  t: T,
+  between: (booked: Booked, asked: number) => unknown = () => 0,
+) {
+  const stub = t.fakes.delivery.stub as unknown as Record<string, BookCall>;
+  const real = must(stub["book"]);
+  const kept = new Map<string, Booked>();
+  const keys: string[] = [];
+  stub["book"] = async (input, m) => {
+    const { idempotencyKey } = input as { idempotencyKey: string };
+    keys.push(idempotencyKey);
+    const booked = kept.get(idempotencyKey) ?? (await real(input, m));
+    kept.set(idempotencyKey, booked);
+    await between(booked, keys.length);
+    return booked;
+  };
+  return { keys, courier: () => must([...kept.values()][0]).deliveryId, kept };
 }

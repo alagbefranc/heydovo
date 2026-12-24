@@ -10,19 +10,21 @@ import type { TestProject } from "vitest/node";
 /**
  * The real stack for test/integration (no fakes, D-126):
  * - a throwaway Supabase Postgres in Docker (the image scripts/db-test.sh pins) with every
- *   migration applied by scripts/db-migrate.sh and passwords on `svc_wallet_app` and
- *   `svc_auth_app`, so both Workers connect as their own roles under RLS; and a test-only
+ *   migration applied by scripts/db-migrate.sh and passwords on `svc_wallet_app`, `svc_auth_app`
+ *   and `svc_vendor_app`, so each Worker connects as its own role under RLS; and a test-only
  *   superuser (`it_seed`) the tests use to seed what no wallet method creates (a PIN approval,
- *   staff approvals, a Connect account) and to read what they assert;
+ *   staff approvals, a Connect account, a store and its locations) and to read what they assert;
  * - auth-security-service's real Worker (WalletApi: redeemApproval, redeemStaffApprovals), bundled
  *   by a Wrangler dry run into an output folder (D-126 item 2: nothing uploaded, no Cloudflare
- *   credentials), behind the wallet's real AUTH_SECURITY binding; and the wallet's own bundle;
+ *   credentials), behind the wallet's real AUTH_SECURITY binding; vendor-service's (WalletApi:
+ *   getVendorTimezone) behind its VENDOR_SERVICE binding; and the wallet's own bundle;
  * - Stripe's TEST mode, with the key from this process's environment only: TEST_STRIPE_SECRET_KEY
  *   (CI, from the GitHub secret), or TEST_STRIPE_KEY_FILE naming a file of `NAME=value` lines with
  *   STRIPE_SECRET_KEY (a local run). Before anything starts the key must be a test key (`sk_test_`),
  *   Stripe must answer `livemode: false` for it, and the account must be the owner's test account;
  *   otherwise the run stops (a mismatch is never skipped). No key value is ever printed.
- * Without Docker or a key the tests are skipped with the reason; in CI they fail instead.
+ * Without Docker everything is skipped with the reason, and without a key the Stripe suite alone;
+ * in CI either one fails instead.
  */
 
 declare module "vitest" {
@@ -37,12 +39,16 @@ export type Integration =
       skip?: undefined;
       walletDb: string;
       authDb: string;
+      vendorDb: string;
       seedDb: string;
       authScript: string;
       /** The WebAssembly modules Wrangler wrote beside auth-security's bundle. */
       authWasm: string[];
+      vendorScript: string;
       walletScript: string;
-      stripeKey: string;
+      /** Undefined without one: only the Stripe suite is skipped, with `stripeSkip`. */
+      stripeKey: string | undefined;
+      stripeSkip: string | undefined;
     };
 
 /** The owner's Stripe test account (2026-12-04): the only account these tests may touch. */
@@ -117,20 +123,22 @@ export async function stripeGate(key: string): Promise<void> {
 }
 
 export default async function setup(project: TestProject): Promise<() => void> {
-  const stripe = stripeKeyFrom(process.env);
+  const found = stripeKeyFrom(process.env);
+  const [stripeKey, stripeSkip] =
+    typeof found === "string" ? [undefined, found] : [found.key, undefined];
   const skip =
     spawnSync("docker", ["info"], { stdio: "ignore", env: childEnvironment() }).status !== 0
       ? "Docker is not available on this machine"
-      : typeof stripe === "string"
-        ? stripe
-        : undefined;
-  if (skip !== undefined || typeof stripe === "string") {
-    // In CI a missing dependency is a broken runner, never a green run with nothing tested.
-    if (process.env["CI"] !== undefined) throw new Error(`integration tests cannot run: ${skip}`);
-    project.provide("integration", { skip: skip ?? "no Stripe test key" });
+      : undefined;
+  // In CI a missing dependency is a broken runner, never a green run with nothing tested.
+  const missing = skip ?? stripeSkip;
+  if (missing !== undefined && process.env["CI"] !== undefined)
+    throw new Error(`integration tests cannot run: ${missing}`);
+  if (skip !== undefined) {
+    project.provide("integration", { skip });
     return () => undefined;
   }
-  await stripeGate(stripe.key);
+  if (stripeKey !== undefined) await stripeGate(stripeKey);
 
   const container = `heydovo-wallet-it-${hex(4)}`;
   const work = mkdtempSync(join(tmpdir(), "wallet-it-"));
@@ -199,11 +207,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
     });
     const walletPassword = hex(16);
     const authPassword = hex(16);
+    const vendorPassword = hex(16);
     const seedPassword = hex(16);
     execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
       input: `alter role svc_wallet_app password '${walletPassword}';
         alter role svc_auth_app password '${authPassword}';
+        alter role svc_vendor_app password '${vendorPassword}';
         create role it_seed login superuser password '${seedPassword}';`,
       stdio: "pipe",
       timeout: LIMIT_MS,
@@ -225,19 +235,23 @@ export default async function setup(project: TestProject): Promise<() => void> {
       "auth-security-service",
       join(root, "services/auth-security-service"),
     );
+    const vendorScript = bundle("vendor-service", join(root, "services/vendor-service"));
     const walletScript = bundle("wallet-payments-service", service);
 
     const at = `@127.0.0.1:${port}/postgres`;
     project.provide("integration", {
       walletDb: `postgres://svc_wallet_app:${walletPassword}${at}`,
       authDb: `postgres://svc_auth_app:${authPassword}${at}`,
+      vendorDb: `postgres://svc_vendor_app:${vendorPassword}${at}`,
       seedDb: `postgres://it_seed:${seedPassword}${at}`,
       authScript,
       authWasm: readdirSync(dirname(authScript))
         .filter((f) => f.endsWith(".wasm"))
         .map((f) => join(dirname(authScript), f)),
+      vendorScript,
       walletScript,
-      stripeKey: stripe.key,
+      stripeKey,
+      stripeSkip,
     });
   } catch (error) {
     cleanup();

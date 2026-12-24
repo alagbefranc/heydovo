@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseCsv } from "../src/bulk";
 import { uuidv7 } from "../src/lib/ids";
-import { key, listProduct, meta, setup } from "./helpers";
+import { key, listProduct, meta, must, setup } from "./helpers";
 
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
@@ -115,11 +115,13 @@ describe("bulkUpload (all or nothing, row-level errors)", () => {
     const t = setup();
     const v = t.addVendor();
     const productId = await listProduct(t, v, {
-      imageKeys: ["vendor/x/1.jpg"],
       brand: "Ola",
       description: "Fine white garri",
       stockQty: 40,
       active: false,
+    });
+    t.memory.seed((s) => {
+      must(s.products[0]).imageKeys = ["vendor/x/1.jpg"];
     });
     const csv = [
       "productId,name,category,priceCents,taxCategory,inStock",
@@ -186,6 +188,7 @@ describe("bulkUpload (all or nothing, row-level errors)", () => {
     const t = setup();
     const v = t.addVendor();
     const other = { ...v, locationId: uuidv7() };
+    v.otherLocationIds = [other.locationId];
     const theirs = await listProduct(t, other);
     const csv = [header, `Moved,groceries,100,basic_grocery,true,,${theirs}`].join("\n");
     await expect(

@@ -10,6 +10,8 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, errorText } from "../lib/i18n";
+import { dropImport } from "../lib/import-draft";
+import { claimDevice } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
 
 /**
@@ -56,6 +58,16 @@ export function SignInForm({
   const solve = useRef<(() => Promise<string>) | undefined>(undefined);
   const passwordId = useId();
   const errorId = useId();
+
+  // Every way a session ends leads here: a list still being added is not for whoever signs in next
+  // on this tab.
+  useEffect(() => {
+    try {
+      dropImport(window.sessionStorage);
+    } catch {
+      // Storage refused: nothing was kept there either.
+    }
+  }, []);
 
   useEffect(() => {
     if (widget.current !== null && solve.current === undefined) {
@@ -126,6 +138,7 @@ export function SignInForm({
     }
     const answer = await post("/auth/sign-in", { email, password: pass, turnstileToken });
     if (answer.ok) {
+      await claimDevice(window.localStorage, email);
       // A sign-up left before its authenticator was set up resumes there (D-203).
       const enrol = (answer.body as { next?: unknown } | null)?.next === "enrol";
       window.location.assign(`/${lang}/${enrol ? "sign-up/authenticator" : "sign-in/2fa"}`);
@@ -150,7 +163,7 @@ export function SignInForm({
 
   if (step === "locked") {
     return (
-      <section className="vp-form" aria-labelledby="vp-title">
+      <section className="vp-form" data-step={step} aria-labelledby="vp-title">
         <Heading level={1} id="vp-title" className="vp-title">
           {t.lockedTitle}
         </Heading>
@@ -176,6 +189,7 @@ export function SignInForm({
   return (
     <form
       className="vp-form"
+      data-step={step}
       noValidate
       onSubmit={(e: SyntheticEvent) => {
         e.preventDefault();

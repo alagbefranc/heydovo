@@ -130,13 +130,15 @@
         "LOG_LEVEL": "info",
         "ALLOWED_ORIGINS": "secure_pages=https://staging.heydovo.com,vendor_portal=https://vendors-staging.heydovo.com,admin_portal=https://admin-staging.heydovo.com",
       },
-      // As the top level, to the -staging Workers, minus those whose target is not on staging
-      // yet (test/env.test.ts NOT_ON_STAGING; their routes answer UNAVAILABLE, D-143 item 1): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
-      // MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has none), REVIEWS_DISPUTES_VENDOR_PORTAL
-      // (reviews-disputes-service is not deployed to staging) and NOTIFICATION_VENDOR_PORTAL
-      // (notification-service is not on staging yet; D-181). ORDER_BOOKING_SECURE_PAGES is bound: the
-      // pay and track pages read getStatus through it (D-152). ORDER_BOOKING_VENDOR_PORTAL is bound
-      // since order-booking exports VendorPortalApi (D-199).
+      // As the top level, to the -staging Workers, minus those whose routes cannot be used there yet
+      // (test/env.test.ts NOT_ON_STAGING; they answer UNAVAILABLE, D-143 item 1): ADMIN_ADMIN_PORTAL
+      // (admin-service deploys there, D-215, but the admin portal's Access application does not exist
+      // yet) and MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has no Worker). Every Worker bound
+      // here is one the gateway's step in deploy-staging.yml waits for (test/staging.test.ts).
+      // ORDER_BOOKING_SECURE_PAGES: the pay and track pages read getStatus through it (D-152).
+      // ORDER_BOOKING_VENDOR_PORTAL: since order-booking exports VendorPortalApi (D-199).
+      // NOTIFICATION_VENDOR_PORTAL and REVIEWS_DISPUTES_VENDOR_PORTAL: since both services deploy to
+      // staging (D-181 item 2, D-238).
       "services": [
         {
           "binding": "AUTH_SECURITY_ADMIN_PORTAL",
@@ -156,6 +158,16 @@
         {
           "binding": "CATALOGUE_QUOTES_VENDOR_PORTAL",
           "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+        {
+          "binding": "NOTIFICATION_VENDOR_PORTAL",
+          "service": "heydovo-notification-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+        {
+          "binding": "REVIEWS_DISPUTES_VENDOR_PORTAL",
+          "service": "heydovo-reviews-disputes-service-staging",
           "entrypoint": "VendorPortalApi",
         },
         {

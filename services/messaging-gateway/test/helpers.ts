@@ -18,6 +18,8 @@ import { FAKE_SIGNING_SEED_HEX } from "./fake-keys";
 /** Fake numbers in the reserved 555-01xx range. */
 export const NUMBER = "+12045550123";
 export const OUR_NUMBER = "+12045550100";
+/** The Blooio line's own number, made up too. */
+export const LINE_NUMBER = "+12045550190";
 /** The messaging profile the fake config names (test/fake-keys.ts). */
 export const PROFILE_ID = "00000000-0000-4000-8000-0000000000aa";
 export const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
@@ -26,6 +28,16 @@ const hexBytes = (hex: string) =>
   Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 
 const PKCS8_ED25519 = "302e020100300506032b657004220420";
+
+/**
+ * A store or log lines as text to look for a secret in, without random ids: a UUID can hold any four
+ * digits by chance (`…-a686-4111709366ec` failed CI once), and so can a hash. Only those two exact
+ * shapes are taken out, and a hash only with a letter in it, so digits anywhere else stay.
+ */
+export const withoutIds = (value: unknown): string =>
+  JSON.stringify(value)
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g, "<id>")
+    .replace(/\b(?=[0-9]*[a-f])[0-9a-f]{64}\b/g, "<hash>");
 
 /** The private half of test/fake-keys.ts's public key (or another seed: a forger's key). */
 export function signingKey(seedHex = FAKE_SIGNING_SEED_HEX): Promise<CryptoKey> {
@@ -268,6 +280,34 @@ export function memoryStore(): MemoryStore {
           const row = byId(id);
           if (row !== undefined) row.providerMessageId ??= providerMessageId;
           return Promise.resolve();
+        },
+        countDay(phone, since, updates) {
+          return Promise.resolve(
+            outbound.filter(
+              (r) =>
+                r.toE164 === phone &&
+                r.createdAt > since &&
+                r.priority !== "high" &&
+                r.idempotencyKey.startsWith("ao-ev-") === updates &&
+                r.status !== "refused" &&
+                r.error !== "rate_limited",
+            ).length,
+          );
+        },
+        sendCounts(since) {
+          const per = new Map<string, number>();
+          let stopped = 0;
+          for (const r of outbound) {
+            if (r.createdAt <= since || r.status === "refused") continue;
+            if (r.error === "rate_limited") stopped += 1;
+            else per.set(r.toE164, (per.get(r.toE164) ?? 0) + 1);
+          }
+          const counts = [...per.values()];
+          return Promise.resolve({
+            total: counts.reduce((sum, count) => sum + count, 0),
+            most: Math.max(0, ...counts),
+            stopped,
+          });
         },
         releaseSend(id, token) {
           const row = byId(id);

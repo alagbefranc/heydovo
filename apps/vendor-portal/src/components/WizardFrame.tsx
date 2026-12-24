@@ -2,34 +2,86 @@
 
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Icon } from "@astryxdesign/core/Icon";
-import { IconButton } from "@astryxdesign/core/IconButton";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { Toast } from "@astryxdesign/core/Toast";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, type Ref, type SyntheticEvent, useEffect, useRef, useState } from "react";
 
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
-import type { ObjectName, Photo } from "../lib/photos";
-import { PhotoSlot, StudioObject } from "./PhotoSlot";
+import { type PeoplePhoto, groupPhoto } from "../lib/photos";
+import type { Group } from "../lib/setup";
+import { PART_COUNT } from "../lib/steps";
+import { People, StudioObject } from "./PhotoSlot";
 import { Progress } from "./Progress";
+import { SignOutButton } from "./SignOut";
 
 /**
- * GlossGenius 9970's full-screen wizard around 9925's portrait (D-180), shared by every Get started
- * step: the white card on grey with the wordmark and a close X, a small step label, one question,
- * its fields, then the footer as the card's last block, never sticky (the segmented line; Back
- * left, "Skip this step" and the primary right). The portrait of the chosen answer sits right on
- * wide screens and is never fetched on the phone.
+ * The bar over every setup screen (D-207): the wordmark, "Sign out" (D-206: no signed-in screen is
+ * without it) and the way out. "Save and exit" where the step keeps what was typed (`save`), plain
+ * "Exit" where there is nothing typed to keep.
+ */
+export function SetupBar({
+  lang,
+  save,
+}: {
+  lang: Lang;
+  save?: (() => void) | undefined;
+}): ReactNode {
+  const t = MESSAGES[lang];
+  const home = `/${lang}`;
+  return (
+    <header className="vp-wiz__bar">
+      <a className="vp-home" href={home}>
+        <Wordmark />
+      </a>
+      <span className="vp-wiz__exit">
+        <SignOutButton lang={lang} />
+        {save === undefined ? (
+          <Button className="vp-exit" label={t.close} variant="secondary" href={home} />
+        ) : (
+          <Button
+            className="vp-exit"
+            label={t.saveExit}
+            variant="secondary"
+            type="button"
+            onClick={() => {
+              try {
+                save();
+              } catch {
+                // Storage refused (private mode, full): leaving still has to work.
+              }
+              window.location.assign(home);
+            }}
+          >
+            {/* French is twice as long: the phone shows its short form, the name stays whole. */}
+            <span className="vp-exit__long">{t.saveExit}</span>
+            <span className="vp-exit__short">{t.saveExitShort}</span>
+          </Button>
+        )}
+      </span>
+    </header>
+  );
+}
+
+/**
+ * One question of the setup, full screen on white (D-207, the structure of Airbnb's "become a
+ * host"): the bar, the question and its fields, then the foot as the last block, never sticky (the
+ * three-part line; Back as text left, the primary right). With a `photo` the question sits left and
+ * the people of the chosen answer right on a wide screen; the phone never fetches them. Without
+ * one ("What do you do?") the question has the whole width.
  */
 export function WizardFrame({
   lang,
   title,
   titleRef,
   progress,
-  hero,
+  photo,
+  save,
   refusal,
+  refusalDetail,
+  refusalRef,
   back,
-  skip = true,
   primary,
   onSubmit,
   children,
@@ -37,19 +89,23 @@ export function WizardFrame({
   lang: Lang;
   title: string;
   titleRef: Ref<HTMLHeadingElement>;
-  progress: { n: number; total: number };
-  hero: Photo;
+  progress: { n: number; total: number; filled: number };
+  photo?: PeoplePhoto | undefined;
+  /** Keeps what was typed on this device; the bar then says "Save and exit". */
+  save?: (() => void) | undefined;
   refusal?: string | undefined;
-  /** Back: a link (the first screen goes home) or the previous screen. */
+  /** A second line under the refusal (step 1's outage: support's address and the reference). */
+  refusalDetail?: string | undefined;
+  /** The reference support finds that try by, kept whole on its own line. */
+  refusalRef?: string | undefined;
+  /** Back: a link (a step's first screen) or the previous screen. */
   back: { href: string } | { onClick: () => void; isDisabled?: boolean };
-  skip?: boolean;
-  /** The footer's primary action (Next in lime, a submit button). */
+  /** The foot's primary action (Next in lime, a submit button). */
   primary: ReactNode;
   onSubmit: () => void;
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
-  const home = `/${lang}`;
   return (
     <div className="vp-wiz">
       <form
@@ -60,81 +116,73 @@ export function WizardFrame({
           onSubmit();
         }}
       >
-        <header className="vp-wiz__bar">
-          <a className="vp-home" href={home}>
-            <Wordmark />
-          </a>
-          <IconButton
-            label={t.close}
-            variant="ghost"
-            icon={<Icon icon="close" aria-hidden />}
-            href={home}
-          />
-        </header>
-        <main className="vp-wiz__main" id="main">
+        <SetupBar lang={lang} save={save} />
+        <main
+          className={photo === undefined ? "vp-wiz__main" : "vp-wiz__main vp-wiz__main--photo"}
+          id="main"
+        >
           <div className="vp-wiz__col">
-            <div className="vp-wiz__head">
-              <Text as="p" color="secondary" className="vp-wiz__label">
-                {t.wizLabel}
-              </Text>
-              <Heading
-                level={1}
-                id="vp-title"
-                ref={titleRef}
-                tabIndex={-1}
-                className="vp-wiz__title"
-              >
-                {title}
-              </Heading>
-            </div>
+            <Heading level={1} id="vp-title" ref={titleRef} tabIndex={-1} className="vp-wiz__title">
+              {title}
+            </Heading>
             {refusal === undefined ? null : (
-              <Banner className="vp-notice" status="error" title={refusal} />
+              <Banner
+                className="vp-notice"
+                status="error"
+                title={refusal}
+                {...(refusalDetail === undefined
+                  ? {}
+                  : {
+                      description:
+                        refusalRef === undefined ? (
+                          refusalDetail
+                        ) : (
+                          <>
+                            {refusalDetail} <span className="vp-ref">{refusalRef}</span>
+                          </>
+                        ),
+                    })}
+              />
             )}
             {children}
           </div>
+          {photo === undefined ? null : (
+            <People lang={lang} photo={photo} className="vp-wiz__people" lazy />
+          )}
         </main>
         <footer className="vp-wiz__foot">
           <Progress
-            done={progress.n}
-            total={progress.total}
+            done={progress.filled}
+            total={PART_COUNT}
             label={fill(t.wizProgress, { n: String(progress.n), total: String(progress.total) })}
+            valueText={fill(t.wizProgress, {
+              n: String(progress.n),
+              total: String(progress.total),
+            })}
           />
           <div className="vp-wiz__actions">
             {"href" in back ? (
               <Button
-                className="vp-btn vp-btn--secondary"
+                className="vp-btn vp-back"
                 label={t.back}
-                variant="secondary"
+                variant="ghost"
                 size="lg"
                 href={back.href}
               />
             ) : (
               <Button
-                className="vp-btn vp-btn--secondary"
+                className="vp-btn vp-back"
                 label={t.back}
-                variant="secondary"
+                variant="ghost"
                 size="lg"
                 isDisabled={back.isDisabled ?? false}
                 onClick={back.onClick}
               />
             )}
-            <span className="vp-wiz__end">
-              {skip ? (
-                <Button className="vp-btn" label={t.skip} variant="ghost" size="lg" href={home} />
-              ) : null}
-              {primary}
-            </span>
+            {primary}
           </div>
         </footer>
       </form>
-      <PhotoSlot
-        src={hero.src}
-        alt={t[hero.alt]}
-        className="vp-wiz__photo"
-        lazy
-        width={960}
-        height={1280}
-      />
     </div>
   );
 }
@@ -154,19 +202,19 @@ export function NextButton({ lang, busy = false }: { lang: Lang; busy?: boolean 
 }
 
 /**
- * The success screen (GlossGenius 9970 step 14): the object, the headline, one line, then the next
+ * The success screen: the people of the vendor's own trade, the headline, one line, then the next
  * step in lime (when there is one) and the way back home, with the past-tense toast.
  */
 export function DoneScreen({
   lang,
-  object,
+  group,
   title,
   body,
   toast,
   next,
 }: {
   lang: Lang;
-  object: ObjectName;
+  group: Group | undefined;
   title: string;
   body: string;
   toast: string;
@@ -180,8 +228,14 @@ export function DoneScreen({
   }, []);
   return (
     <div className="vp-wiz vp-done">
+      <SignOutButton lang={lang} className="vp-done__out" />
       <main className="vp-done__main" id="main">
-        <StudioObject name={object} />
+        <People
+          lang={lang}
+          photo={groupPhoto(group)}
+          label={t.tag_done}
+          className="vp-done__people"
+        />
         <Heading level={1} id="vp-title" ref={heading} tabIndex={-1} className="vp-done__title">
           {title}
         </Heading>
@@ -221,5 +275,38 @@ export function DoneScreen({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A set-up step that could not find out where this sign-in stands (D-206): never the step's form
+ * on a guess. What home says when it cannot reach the store, with the way to try again and out.
+ */
+export function LoadFailed({ lang }: { lang: Lang }): ReactNode {
+  const t = MESSAGES[lang];
+  return (
+    <main className="vp-wiz vp-done" id="main">
+      <EmptyState
+        className="vp-state"
+        headingLevel={1}
+        icon={<StudioObject name="clock" />}
+        title={t.loadFailedTitle}
+        description={t.loadFailedBody}
+        actions={
+          <>
+            <Button
+              className="vp-btn vp-btn--secondary"
+              label={t.tryAgain}
+              variant="secondary"
+              size="lg"
+              onClick={() => {
+                window.location.reload();
+              }}
+            />
+            <SignOutButton lang={lang} />
+          </>
+        }
+      />
+    </main>
   );
 }

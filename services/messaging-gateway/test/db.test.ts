@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as db from "../src/db";
 import { postgresRelayStore, postgresStore } from "../src/db";
 import type { Connection } from "../src/db";
+import { createLogger } from "../src/lib/logger";
 import pgtap from "../../../infra/db/tests/21_messaging_inbound.sql?raw";
 import pgtap22 from "../../../infra/db/tests/22_messaging_sending.sql?raw";
 import pgtap23 from "../../../infra/db/tests/23_messaging_relay.sql?raw";
@@ -49,7 +50,7 @@ const ROW = {
 
 describe("the data module", () => {
   it("pgTAP 21 to 24 run every statement verbatim as svc_messaging_app", () => {
-    expect(STATEMENTS.length).toBe(36);
+    expect(STATEMENTS.length).toBe(40);
     for (const [name, sql] of STATEMENTS) {
       const quoted = `$sql$${sql}$sql$`;
       expect(
@@ -122,7 +123,7 @@ describe("the data module", () => {
       [db.RELAY_KILL_SWITCH_SQL]: [{ key: "kill_switch" }],
       [db.RELAY_RESERVE_SQL]: [{ turns: 3, tokens: 120 }],
       [db.RELAY_DAY_SPEND_SQL]: [{ micro_usd: "4000", estimated_usd: "700" }],
-      [db.RELAY_SPEND_ADD_SQL]: [{ micro_usd: "5000" }],
+      [db.RELAY_SETTLE_SQL]: [{ micro_usd: "5000" }],
       [db.RELAY_MONTH_SQL]: [{ micro_usd: "9000" }],
       [db.RELAY_FLAG_SQL]: [],
     });
@@ -131,29 +132,34 @@ describe("the data module", () => {
     expect(await store.killSwitchOn()).toBe(true);
     expect(await store.reserveTurn(hash, "2026-12-03", "relay-key-0001", 40, 60_000)).toBe(120);
     expect(await store.daySpend("2026-12-03")).toEqual({ reported: 4000, estimated: 700 });
+    await store.hold(hash, "2026-12-03", 3012, 1000);
     expect(
-      await store.record(hash, "2026-12-03", 12, 1000, false, "2026-12-01", "2027-01-01"),
-    ).toEqual({
-      day: 5000,
-      month: 9000,
-    });
+      await store.settle(hash, "2026-12-03", -2900, 70, -1000, "2026-12-01", "2027-01-01"),
+    ).toEqual({ day: 5000, month: 9000 });
     expect(await store.setFlag("kill_switch", new Date(0), "global_ceiling")).toBe(false);
     const texts = r.queries.map((q) => q.text);
-    expect(texts.filter((t) => t === "begin transaction read write")).toHaveLength(5);
-    expect(r.ended()).toBe(5);
-    // An estimated try's cost goes to estimated_usd.
+    expect(texts.filter((t) => t === "begin transaction read write")).toHaveLength(6);
+    expect(r.ended()).toBe(6);
+    // What a call may cost is held as an estimate, then corrected.
     expect(r.queries.find((q) => q.text === db.RELAY_SPEND_ADD_SQL)?.values).toEqual([
       "2026-12-03",
       0,
       1000,
     ]);
     const at = texts.indexOf(db.RELAY_TOKENS_SQL);
-    expect(texts.slice(at, at + 4)).toEqual([
+    expect(texts.slice(at, at + 3)).toEqual([
       db.RELAY_TOKENS_SQL,
       db.RELAY_SPEND_ADD_SQL,
+      "commit",
+    ]);
+    const settled = texts.indexOf(db.RELAY_SETTLE_SQL);
+    expect(texts.slice(settled - 1, settled + 3)).toEqual([
+      db.RELAY_TOKENS_SQL,
+      db.RELAY_SETTLE_SQL,
       db.RELAY_MONTH_SQL,
       "commit",
     ]);
+    expect(r.queries[settled]?.values).toEqual(["2026-12-03", 70, -1000]);
     expect(r.queries.find((q) => q.text === db.RELAY_RESERVE_SQL)?.values).toEqual([
       hash,
       "2026-12-03",
@@ -236,5 +242,39 @@ describe("the data module", () => {
     expect(values(db.RETAIN_OUTBOUND_SQL)).toEqual([before, 1000]);
     expect(values(db.RETAIN_CONTACTS_SQL)).toEqual([before, 1000]);
     expect(values(db.RETAIN_RELAY_USAGE_SQL)).toEqual(["2026-11-03", 1000]);
+  });
+});
+
+describe("the Hyperdrive client's error listener", () => {
+  const capture = () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "messaging-gateway",
+      correlationId: "c",
+      sink: (line) => lines.push(line),
+    });
+    return { lines, log };
+  };
+
+  it("warns with the SQLSTATE and the error's type only, never its message", () => {
+    const { lines, log } = capture();
+    const onError = db.clientErrorListener(log, () => false);
+    onError(Object.assign(new Error("password failed for svc_x at 10.0.0.1"), { code: "28P01" }));
+    onError(Object.assign(new Error("x"), { name: "Error at 10.0.0.1", code: "EPIPE" }));
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      level: "warn",
+      message: "db_client_error",
+      sqlState: "28P01",
+      errorType: "Error",
+    });
+    expect(JSON.parse(lines[1] ?? "{}")).toMatchObject({ errorType: "unknown" });
+    expect(JSON.parse(lines[1] ?? "{}")).not.toHaveProperty("sqlState");
+    expect(lines.join("\n")).not.toMatch(/password|10\.0\.0\.1/);
+  });
+
+  it("stays quiet once the client was ended (pg-cloudflare reports the closed socket)", () => {
+    const { lines, log } = capture();
+    db.clientErrorListener(log, () => true)(new TypeError("This socket has been closed."));
+    expect(lines).toEqual([]);
   });
 });

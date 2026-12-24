@@ -1,7 +1,16 @@
+import { existsSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { ALL_EVENTS, envelopeFor, EventType, ServiceName } from "../src";
+import {
+  ALL_EVENTS,
+  envelopeFor,
+  EventType,
+  privacyEvents,
+  ServiceName,
+  userServiceEvents,
+} from "../src";
 import { EVENT_FIXTURES, sample } from "./fixtures";
 
 const services = new Set<string>(ServiceName.options);
@@ -65,5 +74,30 @@ describe("the event registry", () => {
   it("has fixtures only for events that exist", () => {
     const known = new Set(ALL_EVENTS.map((def) => def.type));
     for (const type of Object.keys(EVENT_FIXTURES)) expect(known.has(type), type).toBe(true);
+  });
+});
+
+describe("erasure (docs/ALGORITHMS.md §22)", () => {
+  const consumers: readonly string[] = userServiceEvents["user.closed"].consumers;
+  const answers: readonly string[] = privacyEvents["privacy.erasure_completed"].producers;
+
+  it("every service user.closed is sent to may answer it, and user-service answers for itself", () => {
+    expect([...answers].sort()).toEqual([...consumers, "user-service"].sort());
+  });
+
+  it("the catalogue is told when an account closes and answers: it holds quote requests (D-212)", () => {
+    expect(consumers).toContain("catalogue-quotes-service");
+    expect(answers).toContain("catalogue-quotes-service");
+  });
+
+  it("the Muse connector is on the list only once it is a Worker that can answer (D-241)", () => {
+    // It holds nothing and answers nobody until it is built, so an erasure that waited for it would
+    // never complete. The day it has a Worker config it holds links and tokens: put it back on both
+    // lists (and in docs/ALGORITHMS.md §22) in that change.
+    const worker = new URL(
+      "../../../services/mcp-connector-service/wrangler.jsonc",
+      import.meta.url,
+    );
+    expect(consumers.includes("mcp-connector-service")).toBe(existsSync(worker));
   });
 });

@@ -5,8 +5,7 @@
   // (api-gateway). Internal: no route, never on workers.dev. The top level is local development
   // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
   // Bound: vendor-service's CatalogueApi (listCandidates, getVendor, getAvailability). Not bound yet
-  // (each its own change): delivery-service, the inbox queue's consumer and the outbox publisher,
-  // the product-images bucket and AI Gateway for embeddings (the model is [CONFIRM]).
+  // (each its own change): delivery-service, and AI Gateway for embeddings (the model is [CONFIRM]).
   "name": "heydovo-catalogue-quotes-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -16,6 +15,28 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  // Producers: the inbox of every service the contract sends our events to (src/publisher.ts,
+  // D-212). Consumer: our inbox (src/index.ts `queue`): vendor-service's events, which say which
+  // stores are approved and so which listings customers can find, and user-service's `user.closed`,
+  // which erases a closed account's quote requests; what the consumer gives up on goes to our
+  // dead-letter queue.
+  "queues": {
+    "producers": [
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-catalogue-quotes-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-catalogue-quotes-service-dlq",
+      },
+    ],
+  },
   // Every minute: the embedding jobs (§2). 04:23 UTC: quote expiry and retention (§22).
   "triggers": { "crons": ["* * * * *", "23 4 * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
@@ -40,11 +61,31 @@
       "entrypoint": "CatalogueApi",
     },
   ],
+  // Product photos (D-209): the private bucket, and Cloudflare Images to re-encode what a vendor sends.
+  "r2_buckets": [{ "binding": "PRODUCT_IMAGES", "bucket_name": "local-product-images" }],
+  "images": { "binding": "IMAGES" },
   "env": {
     "staging": {
       "name": "heydovo-catalogue-quotes-service-staging",
       "workers_dev": false,
       "preview_urls": false,
+      "queues": {
+        "producers": [
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-catalogue-quotes-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-catalogue-quotes-service-dlq",
+          },
+        ],
+      },
       "triggers": { "crons": ["* * * * *", "23 4 * * *"] },
       "vars": {
         "SERVICE_NAME": "catalogue-quotes-service",
@@ -60,6 +101,10 @@
           "entrypoint": "CatalogueApi",
         },
       ],
+      "r2_buckets": [
+        { "binding": "PRODUCT_IMAGES", "bucket_name": "heydovo-staging-product-images" },
+      ],
+      "images": { "binding": "IMAGES" },
     },
   },
 }

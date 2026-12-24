@@ -1,7 +1,12 @@
 import {
   ALL_METHODS,
   DOCUMENT_MAX_BASE64,
+  IMPORT_DESCRIPTION_MAX,
+  IMPORT_MAX_ROWS,
+  IMPORT_PRICE_TEXT_MAX,
+  IMPORT_TEXT_MAX,
   inputFields,
+  PRODUCT_IMAGE_MAX_BASE64,
   WEB_ENTRYPOINT,
   webInput,
   webPath,
@@ -69,16 +74,34 @@ export const PAGE_OUTPUT_REQUIRED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Request bodies are small JSON objects; the exceptions carry a file: a catalogue sheet, and a
- * vendor document (D-194: at most 10 MB, so 13,333,336 base64 characters). Workers accept a
+ * Request bodies are small JSON objects; the exceptions carry a file: a catalogue sheet, a product
+ * photo (D-209), a photo of a menu (D-221, D-238) and a vendor document (D-194), each of these three
+ * at most 10 MB, so 13,333,336 base64 characters; or a store's rows (D-238, below). Workers accept a
  * request body of 100 MB (Free and Pro plans), so the cap here, not the platform's, is the limit;
  * the body is read capped (src/gateway.ts) and passed on over the service binding, well inside an
  * RPC message's 32 MiB.
  */
 export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+/**
+ * The most text one imported row needs: section, name, brand, size and unit, a description and a
+ * price, each as long as a draft keeps it. The service cuts a longer cell, so the page sends fewer
+ * rows a call when cells are long; one row always fits, even with every cell as long as a
+ * spreadsheet's can be.
+ */
+const IMPORT_ROW_TEXT_MAX = 5 * IMPORT_TEXT_MAX + IMPORT_DESCRIPTION_MAX + IMPORT_PRICE_TEXT_MAX;
+/**
+ * The contract counts characters (UTF-16 units), the body bytes: one is at most 3 in UTF-8. JSON
+ * writes a control character in 6, so the page must cut its calls by the bytes it sends.
+ */
+const UTF8_BYTES_PER_CHARACTER = 3;
 const MAX_BODY_BYTES: Record<string, number> = {
   // `contentBase64` is at most 4,000,000 characters (packages/contracts).
   "catalogue-quotes-service.bulkUpload": 4_000_000 + DEFAULT_MAX_BODY_BYTES,
+  "catalogue-quotes-service.uploadProductImage": PRODUCT_IMAGE_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
+  "catalogue-quotes-service.addImportPage": PRODUCT_IMAGE_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
+  // The text of 100 full rows; the 64 KiB hold their field names and short fields.
+  "catalogue-quotes-service.addImportRows":
+    IMPORT_MAX_ROWS * IMPORT_ROW_TEXT_MAX * UTF8_BYTES_PER_CHARACTER + DEFAULT_MAX_BODY_BYTES,
   "vendor-service.uploadDocument": DOCUMENT_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
   "vendor-service.uploadApplicationDocument": DOCUMENT_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
 };

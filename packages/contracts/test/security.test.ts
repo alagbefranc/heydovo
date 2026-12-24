@@ -21,6 +21,7 @@ import {
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
   USER_AGENT_ENTRYPOINT,
+  USER_MESSAGING_ENTRYPOINT,
   USER_ORDER_BOOKING_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
@@ -291,6 +292,84 @@ describe("what a browser can reach", () => {
     expect(apply?.rateLimit).toBe("signup");
   });
 
+  it("the catalogue's vendor routes: staff change stock and nothing else (AUTH.md §7, D-209)", () => {
+    const rolesOf = (name: keyof (typeof RPC)["catalogue-quotes-service"]) => {
+      const proof = RPC["catalogue-quotes-service"][name].web?.proof;
+      return proof?.kind === "vendor_session" ? proof.roles : [];
+    };
+    const writes = Object.values(RPC["catalogue-quotes-service"])
+      .filter((def) => def.kind === "write" && def.web?.app === "vendor-portal")
+      .map((def) => def.name);
+    expect(
+      writes.filter((name) => rolesOf(name as Parameters<typeof rolesOf>[0]).includes("staff")),
+    ).toEqual(["setProductStock"]);
+    for (const name of [
+      "getVendorProduct",
+      "getVendorService",
+      "uploadProductImage",
+      // The menu import (the owner, 2026-12-23): its reads too, since a draft shows prices to set.
+      "startImport",
+      "addImportRows",
+      "addImportPage",
+      "getImport",
+      "listImports",
+      "saveImportItem",
+      "publishImport",
+      "discardImport",
+    ] as const) {
+      expect(rolesOf(name), name).toEqual(["owner", "manager"]);
+    }
+    expect(rolesOf("getProductImages")).toEqual(["owner", "manager", "staff"]);
+    // A file, so counted strictly, as the document uploads are (D-194).
+    expect(RPC["catalogue-quotes-service"].uploadProductImage.web?.rateLimit).toBe("strict");
+    expect(RPC["catalogue-quotes-service"].addImportPage.web?.rateLimit).toBe("strict");
+  });
+
+  it("the store's money: earnings for owner and manager, statements and payouts for the owner alone (AUTH.md §7)", () => {
+    const wallet = RPC["wallet-payments-service"];
+    const rolesOf = (name: keyof typeof wallet) => {
+      const proof = wallet[name].web?.proof;
+      return proof?.kind === "vendor_session" ? proof.roles : [];
+    };
+    expect(rolesOf("getVendorEarnings")).toEqual(["owner", "manager"]);
+    for (const name of [
+      "getVendorStatement",
+      "listVendorPayouts",
+      "createConnectOnboardingLink",
+    ] as const) {
+      expect(rolesOf(name), name).toEqual(["owner"]);
+    }
+  });
+
+  it("the store's days are cut in its own zone, which the wallet reads itself: never sent by a page", () => {
+    const wallet = RPC["wallet-payments-service"];
+    const period = { from: "2026-12-01", to: "2026-12-31" };
+    const actor = {
+      kind: "vendor",
+      id: "0193a000-0000-7000-8000-000000000001",
+      vendorId: "0193a000-0000-7000-8000-000000000002",
+      role: "owner",
+      locationIds: [],
+      vendorStatus: "approved",
+      via: "portal",
+    };
+    for (const [name, input] of [
+      ["getVendorEarnings", { actor, period }],
+      ["getVendorStatement", { actor, period, format: "json" }],
+      ["listVendorPayouts", { actor, period }],
+    ] as const) {
+      expect(wallet[name].input.safeParse(input).success, name).toBe(true);
+      expect(
+        wallet[name].input.safeParse({ ...input, timezone: "America/Vancouver" }).success,
+        name,
+      ).toBe(false);
+    }
+    // The zone comes from vendor-service, for the wallet alone and never over the web.
+    const zone = RPC["vendor-service"].getVendorTimezone;
+    expect(zone.callers).toEqual(["wallet-payments-service"]);
+    expect(zone.web).toBeUndefined();
+  });
+
   it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
     // The step-up codes are a short list (one per number, at most 50) with no pages.
     const lists = webFacing.filter(
@@ -300,6 +379,7 @@ describe("what a browser can reach", () => {
         def.id !== "auth-security-service.listStepUpCodes",
     );
     expect(lists.map((def) => def.id).sort()).toEqual([
+      "catalogue-quotes-service.listImports",
       "catalogue-quotes-service.listVendorProducts",
       "catalogue-quotes-service.listVendorServices",
       "order-booking-service.listVendorBookings",
@@ -417,10 +497,23 @@ describe("what a browser can reach", () => {
         "auth-security-service.verifyOtp <- secure-pages",
         "auth-security-service.verifyPin <- secure-pages",
         "auth-security-service.verifyVaultPin <- secure-pages",
+        "catalogue-quotes-service.addImportPage <- vendor-portal",
+        "catalogue-quotes-service.addImportRows <- vendor-portal",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
+        "catalogue-quotes-service.discardImport <- vendor-portal",
+        "catalogue-quotes-service.getImport <- vendor-portal",
+        "catalogue-quotes-service.getProductImages <- vendor-portal",
+        "catalogue-quotes-service.getVendorProduct <- vendor-portal",
+        "catalogue-quotes-service.getVendorService <- vendor-portal",
+        "catalogue-quotes-service.listImports <- vendor-portal",
         "catalogue-quotes-service.listVendorProducts <- vendor-portal",
         "catalogue-quotes-service.listVendorServices <- vendor-portal",
+        "catalogue-quotes-service.publishImport <- vendor-portal",
+        "catalogue-quotes-service.saveImportItem <- vendor-portal",
+        "catalogue-quotes-service.setProductStock <- vendor-portal",
+        "catalogue-quotes-service.startImport <- vendor-portal",
         "catalogue-quotes-service.submitQuote <- vendor-portal",
+        "catalogue-quotes-service.uploadProductImage <- vendor-portal",
         "catalogue-quotes-service.upsertProduct <- vendor-portal",
         "catalogue-quotes-service.upsertService <- vendor-portal",
         "mcp-connector-service.listClients <- secure-pages",
@@ -798,6 +891,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
     expect(allow.guarded["user-service"]).toEqual({
       [USER_AGENT_ENTRYPOINT.name]: [...USER_AGENT_ENTRYPOINT.boundBy],
+      [USER_MESSAGING_ENTRYPOINT.name]: [...USER_MESSAGING_ENTRYPOINT.boundBy],
       [USER_ORDER_BOOKING_ENTRYPOINT.name]: [...USER_ORDER_BOOKING_ENTRYPOINT.boundBy],
       [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
       [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
@@ -845,6 +939,19 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     ]);
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
+    // messaging-gateway's entrypoint (D-119 item 2): the number to erase alone, a read.
+    expect(USER_MESSAGING_ENTRYPOINT).toEqual({
+      name: "MessagingErasureApi",
+      boundBy: ["messaging-gateway"],
+      methods: ["getErasureTarget"],
+    });
+    const erasure = userServiceMethods.getErasureTarget;
+    expect(erasure.kind).toBe("read");
+    expect(erasure.callers).toEqual(["messaging-gateway"]);
+    expect(erasure.web).toBeUndefined();
+    expect(Object.keys(erasure.output.shape)).toEqual(["phoneE164"]);
+    expect(erasure.sensitiveOutput).toEqual(["phoneE164"]);
+    expect(erasure.errors).toEqual(["NOT_FOUND"]);
   });
 
   it("auth-security's AgentApi is what the binding allow-list enforces, and moves no money (D-128 item 2)", () => {

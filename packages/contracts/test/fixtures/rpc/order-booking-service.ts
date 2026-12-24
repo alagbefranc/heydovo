@@ -365,8 +365,25 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
           confirm: true,
           idempotencyKey: key,
         },
+        // Staff, when no courier can be had (D-241).
+        {
+          refId: sample.orderId,
+          by: "staff",
+          reason: "No courier tonight",
+          cause: "no_courier",
+          confirm: false,
+          idempotencyKey: key,
+        },
       ],
       invalid: [
+        {
+          refId: sample.orderId,
+          by: "user",
+          reason: "x",
+          cause: "no_courier",
+          confirm: true,
+          idempotencyKey: key,
+        },
         { refId: sample.orderId, by: "user", reason: "x", idempotencyKey: key },
         { refId: sample.orderId, by: "courier", reason: "x", confirm: true, idempotencyKey: key },
         { refId: sample.orderId, by: "user", reason: "x", confirm: true },

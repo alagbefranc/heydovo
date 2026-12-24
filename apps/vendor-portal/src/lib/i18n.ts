@@ -41,8 +41,8 @@ const en = {
   // Sign up (D-023, D-203): the email, a password, the emailed code, the authenticator app
   signUpLead: "New to Hey Dovo?",
   signUpLink: "Create your store account",
-  signUpTitle: "Create your store account",
-  signUpLede: "Start with the email you'll sign in with.",
+  signUpTitle: "Open your business on Hey Dovo",
+  signUpLede: "Your neighbours order and book by text. You run it from here.",
   haveAccountLead: "Already have an account?",
   haveAccountLink: "Sign in",
   newPasswordTitle: "Create a password",
@@ -122,19 +122,15 @@ const en = {
   welcomeBody:
     "Code accepted. You stay signed in on this browser until 12 hours pass without activity.",
   loading: "Loading your store…",
-  storeLabel: "Store",
   status_applied: "Application received",
   status_under_review: "Under review",
   status_approved: "Live",
   status_paused: "Paused by Hey Dovo",
   status_rejected: "Not approved",
   status_closed: "Closed",
-  locationPaused: "New orders paused",
-  queueTitle: "Orders",
   queueEmptyTitle: "Your orders will show here soon",
   queueEmptyBody:
     "Until then, keep running them by text: Dovo texts each new order to your phone, and you answer there.",
-  reviewBody: "We're checking your documents. This usually takes 1 to 2 business days.",
   pausedBody:
     "New orders are off while Hey Dovo looks into something. Write to {email} to talk to us.",
   rejectedBody: "Your application wasn't approved. Write to {email} if you have questions.",
@@ -147,23 +143,66 @@ const en = {
     "If you've applied, we'll write when your store is ready. If you think this is wrong, write to {email}.",
 
   // Shell (GlossGenius pattern, D-180): only the pages that exist are in the menu
-  navGetStarted: "Get started",
   navHome: "Home",
   navMore: "More",
   navMenu: "Menu",
   help: "Help",
   accountNew: "Your new business",
-  pillOpen: "Open",
   pillPaused: "Paused",
   pillNotOpen: "Not open yet",
 
-  // Home before approval: Get started (D-180)
+  pillClosed: "Closed now",
+  pillOpenUntil: "Open until {time}",
+  midnight: "midnight",
+
+  // Home before opening (D-208): the checklist, then where the review stands
   homeWelcome: "Welcome",
   homeWelcomeName: "Welcome, {name}",
-  getStartedTitle: "Let's get you set up",
-  getStartedLede: "You're {n} steps away from opening",
-  getStartedLedeOne: "You're 1 step away from opening",
-  getStartedLedeNone: "You're all set. We'll take it from here.",
+  step_progress: "Setup progress",
+  stepsLeft_0: "You're all set. We'll take it from here.",
+  stepsLeft_1: "One step left before you open",
+  stepsLeft_2: "Two steps left before you open",
+  stepsLeft_3: "Three steps left before you open",
+  stepsLeft_4: "Four steps left before you open",
+  stepsLeft_5: "Five steps left before you open",
+  tag_almost: "Almost there",
+  reviewTitle: "We're reviewing your business",
+  reviewTitle_none: "We review every business before it opens",
+  reviewTitle_rejected: "Your application wasn't approved",
+  time_sent: "Sent",
+  time_sent_none: "When you finish “Your business”",
+  time_review: "In review",
+  time_review_body: "Usually 1 to 2 business days",
+  time_approved: "Approved",
+  time_approved_body: "Then you can open",
+
+  // Home once open (D-208)
+  home_new_one: "1 new order to accept",
+  home_new: "{count} new orders to accept",
+  home_none: "No new orders right now",
+  home_paused: "New orders are paused",
+  seeNew: "See new orders",
+  today: "Today",
+  allOrders: "All orders",
+  todayEmpty: "No orders yet today",
+  week: "This week",
+  weekSales: "Sales before tax, from finished orders",
+  weekTax: "Tax collected",
+  weekFee: "Hey Dovo fee",
+  weekRefunds: "Refunds",
+  weekEarned: "You earn",
+  weekFailed: "We can't show this week's sales right now.",
+  pause: "Pause new orders",
+  pauseTitle: "Pause new orders?",
+  pauseBody:
+    "Customers can't order from you until you start again. Orders you already have stay as they are.",
+  pauseConfirm: "Pause",
+  pauseCancel: "Keep taking orders",
+  resume: "Take new orders again",
+  pausedToast: "New orders are paused",
+  resumedToast: "You're taking new orders again",
+  pauseRefused: "Only the store's owner or a manager can do this.",
+  pauseUnsure: "We couldn't confirm that. Try again.",
   progressDone: "{done} of {total} done",
   step_business: "Your business",
   step_business_body: "Your name, legal details and address, so we can review your business.",
@@ -178,36 +217,37 @@ const en = {
   cta_where: "Set your hours",
   cta_licence: "Add your licence",
   cta_payouts: "Set up payouts",
-  nextStep: "Next step",
-  alt_store_business:
-    "Illustration of two grocers setting out fresh vegetables in front of their shop",
-  alt_store_where: "Illustration of a grocer handing a customer a full paper bag",
-  alt_store_catalogue: "Illustration of a shopkeeper stocking shelves of jars and rice",
-  alt_store_paid: "Illustration of a grocer reading receipts at the counter",
-  alt_food_business:
-    "Illustration of a restaurant owner in an apron at the door of his dining room",
-  alt_food_where: "Illustration of a cook handing a takeout bag to a courier",
-  alt_food_catalogue: "Illustration of a table of pho, spring rolls and herbs",
-  alt_food_paid: "Illustration of a cook checking orders on a tablet",
-  alt_onsite_business: "Illustration of a tradesperson beside her work van in front of a house",
-  alt_onsite_where: "Illustration of a tradesperson ringing a customer's doorbell",
-  alt_onsite_catalogue: "Illustration of an electrician fitting a ceiling light",
-  alt_onsite_paid: "Illustration of a plumber talking with a customer beside the open sink cabinet",
-  alt_appointments_business: "Illustration of a calm salon with two chairs and mirrors",
-  alt_appointments_where:
-    "Illustration of a salon owner at the front desk with the appointment book",
-  alt_appointments_catalogue: "Illustration of a nail technician giving a manicure",
-  alt_appointments_paid:
-    "Illustration of a barber finishing a cut while the client smiles in the mirror",
-  alt_appointments_licence: "Illustration of a framed licence on the wall",
-  alt_hero_grocer: "Illustration of a grocer in his shop, shelves of produce behind him",
-  alt_hero_specialty: "Illustration of a shopkeeper behind a counter of hot sauces and spices",
-  alt_hero_food: "Illustration of a cook plating food in a restaurant kitchen",
-  alt_hero_home: "Illustration of a tradesperson with her tool bag in a client's kitchen",
-  alt_hero_vehicle: "Illustration of a mechanic wiping his hands beside an open car hood",
-  alt_hero_beauty: "Illustration of a nail technician at her table in a salon",
-  alt_hero_health: "Illustration of a practitioner taking notes with a client",
-  navCatalogue: "Catalogue",
+  // The people photos (D-207): what each shows, then its handwritten label
+  alt_people_grocer: "Two grocers laughing together over a crate of fresh vegetables",
+  alt_people_specialty:
+    "A man hugging jars of spices and a woman holding up a jar of chilli paste, both laughing",
+  alt_people_kitchen: "Two cooks laughing, holding out bowls of rice and grilled food",
+  alt_people_trades: "Two tradespeople laughing, one with a red toolbox and one with a pipe wrench",
+  alt_people_salon: "A hairdresser and her client laughing, the client touching her new haircut",
+  alt_people_wellness:
+    "A massage therapist with a towel and his client laughing, her hand on her loosened shoulder",
+  alt_people_mechanic: "Two mechanics in coveralls laughing, one with a rag and one with a wrench",
+  alt_people_selfie: "Co-workers squeezed together for a laughing selfie",
+  tag_grocer: "Fresh today",
+  tag_specialty: "Try this one",
+  tag_kitchen: "Order's up",
+  tag_trades: "On our way",
+  tag_salon: "Booked for 2:30",
+  tag_wellness: "Much better",
+  tag_mechanic: "All fixed",
+  tag_selfie: "We're open!",
+  tag_done: "Nice work!",
+
+  // The setup's opening page (D-207): three parts
+  startTitle: "Three short parts, then you can open",
+  startButton: "Get started",
+  part_1: "Your business",
+  part_1_body: "What you do, your name and where you are. We review it before you open.",
+  part_2: "What you sell",
+  part_2_body: "Your hours, and your first products or services.",
+  part_3: "Getting paid",
+  part_3_body: "Connect your bank through Stripe. This part opens soon.",
+
   offer_any: "What you offer",
   offer_any_body: "What customers can order or book with you.",
   offer_any_cta: "Add what you offer",
@@ -228,26 +268,20 @@ const en = {
     "Your liability insurance, and any licence or certificate you hold. We look at them when we review you.",
   bookingsSoonTitle: "Bookings open soon",
   bookingsSoonBody: "Set up your business now. We'll tell you when customers can book you.",
-  accountMenu: "Account",
   step_payouts: "Getting paid",
   step_payouts_body: "Where we send your money. We use Stripe.",
   start: "Start",
-  allSet: "All set",
   soon: "Coming soon",
-  appTitle: "Your application",
-  app_none: "Not sent yet",
-  app_none_body:
-    "Finish \u201cYour business\u201d to apply. We check every business before it opens.",
-  app_review: "Under review",
-  app_rejected: "Not approved",
 
   // Wizard step 1: your business (9970's full-screen pattern)
-  wizLabel: "Set up your business",
-  wizTitle: "Tell us about your business",
+  wizTitle: "What's your business called?",
   wizWhereTitle: "Where are you?",
   wizProgress: "Step {n} of {total}",
-  close: "Close setup",
+  close: "Exit",
+  saveExit: "Save and exit",
+  saveExitShort: "Save and exit",
   groupLabel: "What do you do?",
+  groupLede: "Pick the closest one. It sets up the right steps for you.",
   group_grocer: "Grocer",
   group_specialty: "Specialty store",
   group_restaurant: "Restaurant or cloud kitchen",
@@ -255,7 +289,7 @@ const en = {
   group_beauty: "Beauty and personal care",
   group_wellness: "Health and wellness",
   group_vehicle: "Vehicle services",
-  group_other: "Other",
+  group_other: "Something else",
   // Under the chips, for the chosen answer only (one short line, so step 1a fits a phone).
   hint_home: "Plumbing, electrical, roofing, cleaning and more.",
   hint_beauty: "Salons, barbers, nails, spas.",
@@ -273,7 +307,6 @@ const en = {
   provinceLabel: "Province or territory",
   postalCodeLabel: "Postal code",
   back: "Back",
-  skip: "Skip this step",
   next: "Next",
   errRequired: "Fill this in.",
   errGroup: "Choose what you do.",
@@ -284,6 +317,12 @@ const en = {
   errApplyConflict:
     "This sign-in already belongs to another store. Apply with a different email, or write to {email}.",
   errApplyUnavailable: "We couldn't send this right now. Nothing was lost: try again in a minute.",
+  // The same failure a second time (D-206): ours to fix, and how support finds this try.
+  errApplyOutage: "This is a problem on our side, not yours.",
+  errApplyOutageRef:
+    "Your answers are still here. Write to {email} and give us this reference so we can find it:",
+  errApplyOutageHelp: "Your answers are still here. Write to {email} and we'll sort it out.",
+  lockedCard: "After your business details",
   toastSaved: "Business details saved",
   doneTitle: "That's done",
   doneBody: "We're reviewing your business. You can open once you're approved.",
@@ -332,6 +371,8 @@ const en = {
   itemName_dish: "Dish name",
   itemName_service: "Service name",
   priceLabel: "Price",
+  earnRate: "Our standard commission is {rate} of the price before tax.",
+  earnLine: "You earn {amount} after our standard {rate} commission.",
   durationLabel: "Takes about",
   add: "Add",
   addedTitle: "Added",
@@ -346,6 +387,7 @@ const en = {
   where_on_store: "Saved to your store. Change anything, then press Next to update it.",
   where_not_saved:
     "We couldn't save this to your store. It's kept on this device, so press Next to try again.",
+  where_kept: "Kept on this device, not on your store yet. Press Next to save it.",
   saved_catalogue_body: "We'll add your list to your store as soon as this step opens.",
   savedToast: "Saved on this device",
   savedCard: "Saved on this device",
@@ -371,7 +413,6 @@ const en = {
   filePlaceholder: "Choose a file or drop it here",
   sendFile: "Send",
   sentTitle: "What you sent",
-  sentNone: "Nothing sent yet.",
   sentNow: "Sent: {kind}",
   kind_id: "Photo ID",
   kind_business_reg: "Business registration",
@@ -443,8 +484,8 @@ const fr: Messages = {
 
   signUpLead: `Nouveau sur Hey Dovo${NBSP}?`,
   signUpLink: "Créez le compte de votre commerce",
-  signUpTitle: "Créez le compte de votre commerce",
-  signUpLede: "Commencez par le courriel avec lequel vous vous connecterez.",
+  signUpTitle: "Ouvrez votre commerce sur Hey Dovo",
+  signUpLede: "Vos voisins commandent et réservent par texto. Vous gérez tout ici.",
   haveAccountLead: `Vous avez déjà un compte${NBSP}?`,
   haveAccountLink: "Se connecter",
   newPasswordTitle: "Créez un mot de passe",
@@ -518,18 +559,14 @@ const fr: Messages = {
   welcomeTitle: "Vous êtes connecté",
   welcomeBody: `Code accepté. Vous restez connecté sur ce navigateur jusqu'à 12${NBSP}heures sans activité.`,
   loading: "Chargement de votre commerce…",
-  storeLabel: "Commerce",
   status_applied: "Demande reçue",
   status_under_review: "En cours d'examen",
   status_approved: "En ligne",
   status_paused: "En pause par Hey Dovo",
   status_rejected: "Non approuvé",
   status_closed: "Fermé",
-  locationPaused: "Nouvelles commandes en pause",
-  queueTitle: "Commandes",
   queueEmptyTitle: "Vos commandes s'afficheront ici bientôt",
   queueEmptyBody: `D'ici là, continuez par texto${NBSP}: Dovo texte chaque nouvelle commande à votre téléphone, et vous répondez là.`,
-  reviewBody: "Nous vérifions vos documents. Cela prend généralement 1 à 2 jours ouvrables.",
   pausedBody:
     "Les nouvelles commandes sont arrêtées pendant que Hey Dovo vérifie quelque chose. Écrivez à {email} pour nous parler.",
   rejectedBody:
@@ -542,22 +579,64 @@ const fr: Messages = {
   noStoreBody:
     "Si vous avez fait une demande, nous vous écrirons quand votre commerce sera prêt. Si vous pensez qu'il s'agit d'une erreur, écrivez à {email}.",
 
-  navGetStarted: "Pour commencer",
   navHome: "Accueil",
   navMore: "Plus",
   navMenu: "Menu",
   help: "Aide",
   accountNew: "Votre nouvelle entreprise",
-  pillOpen: "Ouvert",
   pillPaused: "En pause",
   pillNotOpen: "Pas encore ouvert",
 
+  pillClosed: "Fermé en ce moment",
+  pillOpenUntil: "Ouvert jusqu'à {time}",
+  midnight: "minuit",
+
   homeWelcome: "Bienvenue",
   homeWelcomeName: "Bienvenue, {name}",
-  getStartedTitle: "Préparons votre commerce",
-  getStartedLede: "Plus que {n} étapes avant d'ouvrir",
-  getStartedLedeOne: "Plus qu'une étape avant d'ouvrir",
-  getStartedLedeNone: "Tout est prêt. Nous nous occupons du reste.",
+  step_progress: "Progression",
+  stepsLeft_0: "Tout est prêt. Nous nous occupons du reste.",
+  stepsLeft_1: "Plus qu'une étape avant d'ouvrir",
+  stepsLeft_2: "Plus que deux étapes avant d'ouvrir",
+  stepsLeft_3: "Plus que trois étapes avant d'ouvrir",
+  stepsLeft_4: "Plus que quatre étapes avant d'ouvrir",
+  stepsLeft_5: "Plus que cinq étapes avant d'ouvrir",
+  tag_almost: "Presque prêt",
+  reviewTitle: "Nous examinons votre entreprise",
+  reviewTitle_none: "Nous examinons chaque entreprise avant son ouverture",
+  reviewTitle_rejected: "Votre demande n'a pas été approuvée",
+  time_sent: "Envoyée",
+  time_sent_none: `Quand vous aurez terminé «${NBSP}Votre entreprise${NBSP}»`,
+  time_review: "En cours d'examen",
+  time_review_body: "Généralement 1 à 2 jours ouvrables",
+  time_approved: "Approuvée",
+  time_approved_body: "Vous pourrez alors ouvrir",
+
+  home_new_one: "1 nouvelle commande à accepter",
+  home_new: "{count} nouvelles commandes à accepter",
+  home_none: "Aucune nouvelle commande pour le moment",
+  home_paused: "Les nouvelles commandes sont en pause",
+  seeNew: "Voir les nouvelles commandes",
+  today: "Aujourd'hui",
+  allOrders: "Toutes les commandes",
+  todayEmpty: "Aucune commande aujourd'hui",
+  week: "Cette semaine",
+  weekSales: "Ventes avant taxes, des commandes terminées",
+  weekTax: "Taxes perçues",
+  weekFee: "Frais de Hey Dovo",
+  weekRefunds: "Remboursements",
+  weekEarned: "Vous gagnez",
+  weekFailed: "Nous ne pouvons pas afficher les ventes de la semaine pour le moment.",
+  pause: "Mettre les commandes en pause",
+  pauseTitle: `Mettre les nouvelles commandes en pause${NBSP}?`,
+  pauseBody:
+    "Les clients ne pourront plus commander chez vous jusqu'à ce que vous repreniez. Les commandes que vous avez déjà ne changent pas.",
+  pauseConfirm: "Mettre en pause",
+  pauseCancel: "Continuer à recevoir",
+  resume: "Reprendre les commandes",
+  pausedToast: "Les nouvelles commandes sont en pause",
+  resumedToast: "Vous recevez de nouveau des commandes",
+  pauseRefused: "Seul le propriétaire du commerce ou un gérant peut le faire.",
+  pauseUnsure: "Nous n'avons pas pu le confirmer. Réessayez.",
   progressDone: "{done} sur {total} terminées",
   step_business: "Votre entreprise",
   step_business_body:
@@ -571,40 +650,39 @@ const fr: Messages = {
   where_appointments_body: "Votre adresse et vos heures d'ouverture.",
   cta_where: "Fixer vos heures",
   cta_licence: "Ajouter votre permis",
-  cta_payouts: "Configurer les versements",
-  nextStep: "Prochaine étape",
-  alt_store_business:
-    "Illustration de deux épiciers qui installent des légumes frais devant leur boutique",
-  alt_store_where: "Illustration d'une épicière qui tend un sac de papier plein à une cliente",
-  alt_store_catalogue: "Illustration d'un commerçant qui garnit des étagères de bocaux et de riz",
-  alt_store_paid: "Illustration d'une épicière qui lit des reçus au comptoir",
-  alt_food_business: "Illustration d'un restaurateur en tablier à la porte de sa salle à manger",
-  alt_food_where: "Illustration d'une cuisinière qui tend un sac à emporter à un livreur",
-  alt_food_catalogue: "Illustration d'une table avec une soupe pho, des rouleaux et des herbes",
-  alt_food_paid: "Illustration d'une cuisinière qui vérifie les commandes sur une tablette",
-  alt_onsite_business: "Illustration d'une artisane à côté de sa camionnette devant une maison",
-  alt_onsite_where: "Illustration d'un artisan qui sonne à la porte d'un client",
-  alt_onsite_catalogue: "Illustration d'une électricienne qui installe un plafonnier",
-  alt_onsite_paid: "Illustration d'un plombier qui parle avec une cliente près de l'évier ouvert",
-  alt_appointments_business: "Illustration d'un salon calme avec deux fauteuils et des miroirs",
-  alt_appointments_where:
-    "Illustration d'une propriétaire de salon à l'accueil avec le carnet de rendez-vous",
-  alt_appointments_catalogue:
-    "Illustration d'une technicienne en pose d'ongles qui fait une manucure",
-  alt_appointments_paid:
-    "Illustration d'un barbier qui termine une coupe, le client sourit dans le miroir",
-  alt_appointments_licence: "Illustration d'un permis encadré au mur",
-  alt_hero_grocer:
-    "Illustration d'un épicier dans sa boutique, des étagères de produits derrière lui",
-  alt_hero_specialty:
-    "Illustration d'une commerçante derrière un comptoir de sauces piquantes et d'épices",
-  alt_hero_food:
-    "Illustration d'un cuisinier qui dresse une assiette dans la cuisine d'un restaurant",
-  alt_hero_home: "Illustration d'une artisane avec son sac à outils dans la cuisine d'un client",
-  alt_hero_vehicle: "Illustration d'un mécanicien qui s'essuie les mains près d'un capot ouvert",
-  alt_hero_beauty: "Illustration d'une technicienne en pose d'ongles à sa table dans un salon",
-  alt_hero_health: "Illustration d'une praticienne qui prend des notes avec une cliente",
-  navCatalogue: "Catalogue",
+  cta_payouts: "Activer les versements",
+  alt_people_grocer: "Deux épiciers qui rient ensemble autour d'une caisse de légumes frais",
+  alt_people_specialty:
+    "Un homme qui serre des pots d'épices et une femme qui montre un pot de pâte de piment, tous deux riant",
+  alt_people_kitchen: "Deux cuisiniers qui rient en tendant des bols de riz et de grillades",
+  alt_people_trades:
+    "Un homme avec un coffre à outils rouge et une femme avec une clé à tuyau, en vêtements de travail, qui rient",
+  alt_people_salon: "Une coiffeuse et sa cliente qui rient, la cliente touche sa nouvelle coupe",
+  alt_people_wellness:
+    "Un massothérapeute avec une serviette et sa cliente qui rient, la main de celle-ci sur son épaule détendue",
+  alt_people_mechanic:
+    "Une mécanicienne avec un chiffon et un mécanicien avec une clé, en combinaison, qui rient",
+  alt_people_selfie: "Des collègues serrés les uns contre les autres pour un égoportrait, en riant",
+  tag_grocer: "Frais du jour",
+  tag_specialty: "Goûtez ça",
+  tag_kitchen: "C'est prêt",
+  tag_trades: "On arrive",
+  tag_salon: `Réservé à 14${NBSP}h${NBSP}30`,
+  tag_wellness: "Ça va mieux",
+  tag_mechanic: "C'est réparé",
+  tag_selfie: `On est ouverts${NBSP}!`,
+  tag_done: `Bien joué${NBSP}!`,
+
+  startTitle: "Trois courtes parties, puis vous pourrez ouvrir",
+  startButton: "Commencer",
+  part_1: "Votre entreprise",
+  part_1_body:
+    "Ce que vous faites, votre nom et votre adresse. Nous l'examinons avant l'ouverture.",
+  part_2: "Ce que vous vendez",
+  part_2_body: "Vos heures, et vos premiers produits ou services.",
+  part_3: "Être payé",
+  part_3_body: "Reliez votre banque avec Stripe. Cette partie ouvre bientôt.",
+
   step_where: "Où et quand",
   where_store_body: "Cueillette, livraison et vos heures d'ouverture.",
   offer_any: "Ce que vous offrez",
@@ -626,26 +704,21 @@ const fr: Messages = {
   step_licence_body:
     "Votre assurance responsabilité, et tout permis ou certificat que vous détenez. Nous les regardons à l'examen.",
   bookingsSoonTitle: "Les réservations ouvrent bientôt",
-  accountMenu: "Compte",
   bookingsSoonBody:
     "Préparez votre entreprise dès maintenant. Nous vous dirons quand les clients pourront réserver.",
   step_payouts: "Être payé",
   step_payouts_body: "Où nous versons votre argent. Nous utilisons Stripe.",
   start: "Commencer",
-  allSet: "Terminé",
   soon: "Bientôt offert",
-  appTitle: "Votre demande",
-  app_none: "Pas encore envoyée",
-  app_none_body: `Terminez «${NBSP}Votre entreprise${NBSP}» pour faire votre demande. Nous vérifions chaque entreprise avant son ouverture.`,
-  app_review: "En cours d'examen",
-  app_rejected: "Non approuvée",
 
-  wizLabel: "Préparer votre entreprise",
-  wizTitle: "Parlez-nous de votre entreprise",
+  wizTitle: `Comment s'appelle votre entreprise${NBSP}?`,
   wizWhereTitle: "Où êtes-vous\u00a0?",
   wizProgress: "Étape {n} sur {total}",
-  close: "Fermer la configuration",
+  close: "Quitter",
+  saveExit: "Enregistrer et quitter",
+  saveExitShort: "Enregistrer",
   groupLabel: `Que faites-vous${NBSP}?`,
+  groupLede: "Choisissez ce qui s'en rapproche le plus. Les bonnes étapes suivront.",
   group_grocer: "Épicerie",
   group_specialty: "Commerce spécialisé",
   group_restaurant: "Restaurant ou cuisine virtuelle",
@@ -653,7 +726,7 @@ const fr: Messages = {
   group_beauty: "Beauté et soins personnels",
   group_wellness: "Santé et bien-être",
   group_vehicle: "Services automobiles",
-  group_other: "Autre",
+  group_other: "Autre chose",
   hint_home: "Plomberie, électricité, toiture, ménage et plus.",
   hint_beauty: "Salons, barbiers, ongles, spas.",
   hint_wellness: "Cliniques esthétiques, massothérapie.",
@@ -670,7 +743,6 @@ const fr: Messages = {
   provinceLabel: "Province ou territoire",
   postalCodeLabel: "Code postal",
   back: "Retour",
-  skip: "Passer cette étape",
   next: "Suivant",
   errRequired: "Remplissez ce champ.",
   errGroup: "Choisissez ce que vous faites.",
@@ -682,6 +754,10 @@ const fr: Messages = {
   errApplyConflict:
     "Cette connexion appartient déjà à un autre commerce. Faites votre demande avec un autre courriel, ou écrivez à {email}.",
   errApplyUnavailable: `Nous n'avons pas pu l'envoyer pour le moment. Rien n'est perdu${NBSP}: réessayez dans une minute.`,
+  errApplyOutage: "Le problème vient de notre côté, pas du vôtre.",
+  errApplyOutageRef: `Vos réponses sont toujours ici. Écrivez à {email} et donnez-nous cette référence pour que nous la retrouvions${NBSP}:`,
+  errApplyOutageHelp: "Vos réponses sont toujours ici. Écrivez à {email} et nous nous en occupons.",
+  lockedCard: "Après les renseignements de l'entreprise",
   toastSaved: "Renseignements de l'entreprise enregistrés",
   doneTitle: "C'est fait",
   doneBody: "Nous examinons votre entreprise. Vous pourrez ouvrir une fois approuvée.",
@@ -689,7 +765,7 @@ const fr: Messages = {
 
   // Pour commencer, étapes 2 à 4 (D-189)
   waysTitle_order: `Comment les clients reçoivent-ils leur commande${NBSP}?`,
-  waysTitle_work: `Où faites-vous le travail${NBSP}?`,
+  waysTitle_work: `Où travaillez-vous${NBSP}?`,
   way_pickup: "Cueillette",
   way_pickup_body: "Les clients la récupèrent à votre adresse.",
   way_delivery: "Livraison",
@@ -729,6 +805,8 @@ const fr: Messages = {
   itemName_dish: "Nom du plat",
   itemName_service: "Nom du service",
   priceLabel: "Prix",
+  earnRate: "Notre commission standard est de {rate} du prix avant taxes.",
+  earnLine: "Vous recevez {amount} après notre commission standard de {rate}.",
   durationLabel: "Durée environ",
   add: "Ajouter",
   addedTitle: "Ajoutés",
@@ -743,6 +821,8 @@ const fr: Messages = {
   where_on_store:
     "Enregistré dans votre commerce. Changez ce que vous voulez, puis appuyez sur Suivant pour le mettre à jour.",
   where_not_saved: `Nous n'avons pas pu enregistrer ceci dans votre commerce. C'est gardé sur cet appareil${NBSP}: appuyez sur Suivant pour réessayer.`,
+  where_kept:
+    "Gardé sur cet appareil, pas encore dans votre commerce. Appuyez sur Suivant pour l'enregistrer.",
   saved_catalogue_body: "Nous ajouterons votre liste à votre commerce dès que cette étape ouvrira.",
   savedToast: "Enregistré sur cet appareil",
   savedCard: "Enregistré sur cet appareil",
@@ -768,7 +848,6 @@ const fr: Messages = {
   filePlaceholder: "Choisissez un fichier ou déposez-le ici",
   sendFile: "Envoyer",
   sentTitle: "Ce que vous avez envoyé",
-  sentNone: "Rien d'envoyé pour l'instant.",
   sentNow: `Envoyé${NBSP}: {kind}`,
   kind_id: "Pièce d'identité",
   kind_business_reg: "Enregistrement d'entreprise",
@@ -892,4 +971,37 @@ const APPLY_ERRORS: Readonly<Record<string, keyof Messages>> = {
 export function applyErrorText(lang: Lang, code: string): string {
   const key = Object.hasOwn(APPLY_ERRORS, code) ? APPLY_ERRORS[code] : undefined;
   return fill(MESSAGES[lang][key ?? "errApplyUnavailable"], { email: SUPPORT_EMAIL });
+}
+
+/**
+ * A failure of apply that counts toward "our side": an answer from us the page cannot name. A call
+ * that never arrived (status 0) is as likely the person's own connection, so it never counts.
+ */
+export function isApplyOutage(answer: { status: number; code: string }): boolean {
+  return answer.status !== 0 && !Object.hasOwn(APPLY_ERRORS, answer.code);
+}
+
+/**
+ * What step 1 says when apply fails (D-206). `failures` is how many times in a row, this one
+ * included, it failed in a way the page cannot name. The first reads as a blip; from the second
+ * it says plainly the problem is ours and gives support's address with the id the Worker and the
+ * gateway logged this try under (`requestId`, given apart as `ref` so the page keeps it on one
+ * line; none when the answer never arrived).
+ */
+export function applyFailure(
+  lang: Lang,
+  code: string,
+  failures: number,
+  requestId: string | undefined,
+): { title: string; detail?: string; ref?: string } {
+  if (Object.hasOwn(APPLY_ERRORS, code) || failures < 2)
+    return { title: applyErrorText(lang, code) };
+  const t = MESSAGES[lang];
+  return requestId === undefined
+    ? { title: t.errApplyOutage, detail: fill(t.errApplyOutageHelp, { email: SUPPORT_EMAIL }) }
+    : {
+        title: t.errApplyOutage,
+        detail: fill(t.errApplyOutageRef, { email: SUPPORT_EMAIL }),
+        ref: requestId,
+      };
 }

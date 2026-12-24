@@ -1,20 +1,22 @@
 import type { MethodDef } from "./define";
 import { adminServiceMethods } from "./admin-service";
+import { analyticsServiceMethods } from "./analytics-service";
 import { authSecurityMethods } from "./auth-security-service";
 import { catalogueQuotesMethods } from "./catalogue-quotes-service";
 import { deliveryServiceMethods } from "./delivery-service";
 import { mcpConnectorMethods } from "./mcp-connector-service";
 import { messagingGatewayMethods } from "./messaging-gateway";
 import { notificationMethods } from "./notification-service";
-import { orderBookingMethods } from "./order-booking-service";
+import { orderBookingMcpMethods, orderBookingMethods } from "./order-booking-service";
 import { reviewsDisputesMethods } from "./reviews-disputes-service";
-import { userServiceMethods } from "./user-service";
+import { userServiceMcpMethods, userServiceMethods } from "./user-service";
 import { vendorServiceMethods } from "./vendor-service";
 import { walletPaymentsMethods } from "./wallet-payments-service";
 
 export * from "./define";
 export * from "./web-api";
 export * from "./admin-service";
+export * from "./analytics-service";
 export * from "./auth-security-service";
 export * from "./catalogue-quotes-service";
 export * from "./delivery-service";
@@ -32,6 +34,7 @@ export * from "./r2-backup";
 /** Every RPC method, by service. */
 export const RPC = {
   "admin-service": adminServiceMethods,
+  "analytics-service": analyticsServiceMethods,
   "auth-security-service": authSecurityMethods,
   "catalogue-quotes-service": catalogueQuotesMethods,
   "delivery-service": deliveryServiceMethods,
@@ -49,3 +52,12 @@ export const RPC = {
 export const ALL_METHODS: readonly MethodDef[] = Object.values(RPC).flatMap((methods) =>
   Object.values(methods as Record<string, MethodDef>),
 );
+
+/**
+ * Meta Muse's doors (docs/ALGORITHMS.md §24): the methods whose shape is narrower on the connector's
+ * `McpApi` entrypoint than for their other callers. The same methods as in `RPC`, not more of them.
+ */
+export const MCP_DOORS = {
+  "order-booking-service": orderBookingMcpMethods,
+  "user-service": userServiceMcpMethods,
+} as const;

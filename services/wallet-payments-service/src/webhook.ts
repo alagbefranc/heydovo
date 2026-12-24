@@ -16,6 +16,7 @@ import {
   SendBackLater,
   sendBackLinkPayment,
 } from "./links";
+import { refundOnce } from "./payments";
 import { StripeId, VAULT_SETUP_PURPOSE } from "./stripe";
 import type { Tx } from "./store";
 import type { LinkIntent } from "./stripe";
@@ -303,12 +304,16 @@ export async function handleStripeWebhook(
       };
       if ((await paymentFate(deps, paid)) === "send_back") {
         try {
-          await deps.stripe.createRefund({
-            paymentIntentId: paid.paymentIntentId,
-            amountCents: paid.amountCents,
-            idempotencyKey: `wallet:send-back:${paid.paymentIntentId}`,
-            refundId: event.id,
-          });
+          await refundOnce(
+            deps,
+            {
+              paymentIntentId: paid.paymentIntentId,
+              amountCents: paid.amountCents,
+              idempotencyKey: `wallet:send-back:${paid.paymentIntentId}`,
+              refundId: event.id,
+            },
+            correlationId,
+          );
         } catch {
           return { status: 500, outcome: "retry" };
         }

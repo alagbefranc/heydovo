@@ -75,13 +75,14 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 - One break-glass owner account with credentials stored offline; every use alerts all owners.
 
 ## 5. Meta Muse (MCP)
-OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page (every customer has one, D-079; docs/ALGORITHMS.md §24); the linked account is the same customer account. Tokens: short-lived access, rotating refresh, revocable from chat ("disconnect Muse") and admin. MCP tools never skip the PIN or payment link.
+OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page (every customer has one, D-079; docs/ALGORITHMS.md §24); the linked account is the same customer account. Tokens: short-lived access, rotating refresh, revocable from chat ("disconnect Muse") and admin. MCP tools never skip the PIN or payment link. Linking begins on the connector's sign-in page and finishes on ours: `startClientLink` opens the `muse_link` page in the same browser, the customer types the texted code and then the PIN, and the page posts a one-time result (60 seconds, one use, that browser only) to the connector, which exchanges it for the customer (`redeemClientLink`) and only then issues tokens. The PIN is never checked before the texted code, so someone who only knows a number cannot lock its PIN. For a number with no account the page behaves the same and its `userId` belongs to nobody, so linking never tells anyone whether a number has an account. The connector asks `getClientAccess` before every tool call and refuses the tool when it cannot be answered. (D-217)
 
 ## 6. Service-to-service
 - Internal Workers have no public route and `workers_dev` disabled; only api-gateway, webhook routes, secure-pages, portals and the MCP endpoint are public.
 - Each service exposes **separate named entrypoints per caller group** (Workers RPC `WorkerEntrypoint` classes), and only those callers get a binding to that entrypoint. Examples: wallet exports `OrderBookingApi` (hold, capture, release, refund, createPaymentLink) and `AdminApi` (ledger views, refunds with approvals, payouts) and `AgentReadApi` (getBalance, createTopUpLink, both going: D-089, D-156), and `AgentApi` (createVaultLink, agent-orchestrator alone: no link goes to Muse, which binds `AgentReadApi`; D-156 item 2). The agent never receives a binding that can move money.
 - messaging-gateway's model relay (the only path to Telnyx's inference) is bound only to agent-orchestrator; messaging-gateway is the only service holding the Telnyx key (D-078 rule 1).
 - End-user context travels as a verified `actor` object (`{kind, id, vendorId?, role?, via}`) created by api-gateway or agent-orchestrator after authentication. Services still re-check ownership (and RLS enforces it again; docs/RLS_POLICIES.md).
+- mcp-connector-service binds one entrypoint per service, `McpApi`, with only its tools' methods (packages/contracts `*_MCP_ENTRYPOINT`). On order-booking-service every method there requires the linked customer's id, taken from the connector's own token and never from a tool's argument; another customer's order is NOT_FOUND. Until a service has built its part, its `McpApi` does not exist or answers UNAVAILABLE. The connector never binds another entrypoint of these services: delivery-service's default one can book and cancel couriers.
 
 ## 7. Access matrix
 ✓ = allowed · own = only their own · — = never
@@ -97,7 +98,8 @@ OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page
 | Vendor profile, hours, areas | — | ✓ | ✓ | view | view | — | ✓ | ✓ |
 | Catalogue, services, prices | view | ✓ | ✓ | stock only | view | — | ✓ | ✓ |
 | Order inbox: accept, ready, pickup code | — | ✓ | ✓ | ✓ | view | — | act | act |
-| Earnings, statements, payout account | — | ✓ | view | — | — | view | — | view |
+| Earnings (sales, fee and refunds; D-220) | — | ✓ | view, this week only | — | — | view | — | view |
+| Statements, payouts, payout account (D-220) | — | ✓ | — | — | — | view | — | view |
 | Team management | — | ✓ | — | — | — | — | — | ✓ |
 | Conversations + human takeover | own | — | — | — | ✓ | — | ✓ | ✓ |
 | Request refund | own (via chat) | — | — | — | ✓ | ✓ | — | ✓ |
@@ -105,6 +107,9 @@ OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page
 | Vendor approvals, document review | — | — | — | — | — | — | ✓ | ✓ |
 | Settings, fees, flags | — | — | — | — | — | — | — | ✓ |
 | Audit log | — | own activity | — | — | — | view | view | ✓ |
+| Reports (totals over a period, with no id, name or contact; at most 366 days, 24 months back; D-221) | — | — | — | — | — | view | view | view |
+| Menu import: start, check, publish, discard (D-221) | — | ✓ | ✓ | — | — | — | — | — |
+| Say an age-restricted word is a mistake on a product or an imported item, kept with who said so (D-221) | — | ✓ | ✓ | — | — | — | — | — |
 | Staff roles | — | — | — | — | — | — | — | ✓ |
 
 ## 8. Implementation checklist

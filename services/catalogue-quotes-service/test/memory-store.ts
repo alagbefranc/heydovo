@@ -5,8 +5,11 @@ import { tokenize } from "../src/search";
 import type {
   Actor,
   Entity,
+  ImportItemRow,
+  ImportRow,
   KeyedRow,
   ListFilter,
+  MistakenRow,
   ProductRow,
   QuoteRow,
   ServiceRow,
@@ -17,22 +20,39 @@ import type {
 /**
  * An in-memory Store for the logic tests: the same plain reads and writes as src/db.ts, whose SQL
  * (full-text in English and French, pgvector, RLS) runs against Postgres in
- * infra/db/tests/27_catalogue.sql. Here "full text" is a word match counted per listing (a
- * stemmed or French match is pgTAP's to prove), and visibility follows the RLS policies: active
- * listings of approved vendors for everyone, all of an approved vendor's own, everything for the
- * system; quotes only for their user, their approved vendor or the system. A transaction that
- * throws leaves nothing behind, as a rollback would.
+ * infra/db/tests/27_catalogue.sql (closed accounts: 50_catalogue_closed_users.sql; the menu import:
+ * 54_catalogue_imports.sql). Here "full text" is a word match counted per listing (a stemmed or
+ * French match is pgTAP's to prove), and visibility follows the RLS policies: active listings of
+ * approved vendors for everyone, all of an approved vendor's own, everything for the system; quotes
+ * only for their user, their approved vendor or the system; that an account is closed only for its
+ * own user or the system; imports and what a store said of a word only for the approved store's
+ * owner and managers, and an expired import for the system. A transaction that throws leaves nothing
+ * behind, as a rollback would.
  */
 export interface MemoryState {
   products: ProductRow[];
   services: ServiceRow[];
   quotes: QuoteRow[];
+  imports: ImportRow[];
+  importItems: ImportItemRow[];
+  mistaken: MistakenRow[];
   vendors: Map<string, { kind: string; status: string; at: number }>;
+  closedUsers: Map<string, number>;
   synonyms: Map<string, string[]>;
   weights: Map<string, { version: number; weights: unknown; emergencyWeights?: unknown }>;
   embeddings: Map<string, { model: string; vector: number[] }>;
-  jobs: { id: string; entity: Entity; entityId: string; requestedAt: number; nextAt: number }[];
-  keyed: Map<string, KeyedRow & { userId?: string | undefined; at: number }>;
+  jobs: {
+    id: string;
+    entity: Entity;
+    entityId: string;
+    requestedAt: number;
+    nextAt: number;
+    attempts: number;
+  }[];
+  keyed: Map<
+    string,
+    KeyedRow & { userId?: string | undefined; vendorId?: string | undefined; at: number }
+  >;
   events: Envelope[];
   seen: Map<string, number>;
 }
@@ -60,6 +80,13 @@ const quoteVisible = (actor: Actor, q: QuoteRow) =>
   actor.kind === "system" ||
   (actor.kind === "user" && actor.userId !== undefined && actor.userId === q.userId) ||
   (actor.kind === "vendor" && actor.vendorId === q.vendorId && actor.status === "approved");
+
+/** An import, its items and the record of mistaken words: the approved store's owner and managers. */
+const runsStore = (actor: Actor, vendorId: string) =>
+  actor.kind === "vendor" &&
+  actor.vendorId === vendorId &&
+  actor.status === "approved" &&
+  actor.role !== "staff";
 
 const words = (...parts: (string | undefined)[]) =>
   tokenize(
@@ -117,7 +144,11 @@ export function createMemoryStore(now: () => number) {
     products: [],
     services: [],
     quotes: [],
+    imports: [],
+    importItems: [],
+    mistaken: [],
     vendors: new Map(),
+    closedUsers: new Map(),
     synonyms: new Map(),
     weights: new Map(),
     embeddings: new Map(),
@@ -127,6 +158,7 @@ export function createMemoryStore(now: () => number) {
     seen: new Map(),
   };
   const actors: Actor[] = [];
+  let failing: ((name: string, args: unknown[]) => boolean) | undefined;
   const clone = (s: MemoryState): MemoryState => structuredClone(s);
   const copy = <T>(value: T): T => structuredClone(value);
 
@@ -196,6 +228,7 @@ export function createMemoryStore(now: () => number) {
     product: (id) => copy(s.products.find((p) => p.id === id && visible(s, actor, p))),
     insertProduct: (row) => {
       if (actor.kind !== "vendor" || actor.vendorId !== row.vendorId) throw rls();
+      if (s.products.some((p) => p.id === row.id)) throw taken();
       s.products.push(copy(row));
     },
     saveProduct: (row) => {
@@ -205,6 +238,7 @@ export function createMemoryStore(now: () => number) {
     service: (id) => copy(s.services.find((v) => v.id === id && visible(s, actor, v))),
     insertService: (row) => {
       if (actor.kind !== "vendor" || actor.vendorId !== row.vendorId) throw rls();
+      if (s.services.some((v) => v.id === row.id)) throw taken();
       s.services.push(copy(row));
     },
     saveService: (row) => {
@@ -246,6 +280,114 @@ export function createMemoryStore(now: () => number) {
         ),
       ),
 
+    listings: (vendorId, locationId) =>
+      copy(
+        s.products
+          .filter((p) => p.vendorId === vendorId && p.locationId === locationId)
+          .filter((p) => visible(s, actor, p))
+          .sort((a, b) => (a.id < b.id ? -1 : 1))
+          .map(({ id, name, sizeLabel, brand, priceCents, active }) => ({
+            ...{ id, name, sizeLabel, brand, priceCents, active },
+          })),
+      ),
+    mistaken: (listingIds) =>
+      copy(
+        s.mistaken.filter((m) => listingIds.includes(m.listingId) && runsStore(actor, m.vendorId)),
+      ),
+    insertMistaken: (row) => {
+      if (!runsStore(actor, row.vendorId)) throw rls();
+      s.mistaken.push(copy(row));
+    },
+
+    menuImport: (id) => copy(s.imports.find((i) => i.id === id && runsStore(actor, i.vendorId))),
+    listImports: (vendorId, at, limit, filter) =>
+      copy(
+        s.imports
+          .filter((i) => i.vendorId === vendorId && runsStore(actor, i.vendorId))
+          .filter((i) => i.status !== "published" && i.status !== "discarded" && i.expiresAt > at)
+          .filter((i) => filter?.locationIds?.includes(i.locationId) ?? true)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1))
+          .filter(
+            (i) =>
+              filter?.after === undefined ||
+              i.createdAt < filter.after.createdAt ||
+              (i.createdAt.getTime() === filter.after.createdAt.getTime() &&
+                i.id < filter.after.id),
+          )
+          .slice(0, limit),
+      ),
+    insertImport: (row) => {
+      if (!runsStore(actor, row.vendorId)) throw rls();
+      s.imports.push(copy(row));
+    },
+    setImportStatus: (id, status) => {
+      s.imports = s.imports.map((i) =>
+        i.id === id && runsStore(actor, i.vendorId) ? { ...i, status } : i,
+      );
+    },
+    expiredImports: (at, after, limit) =>
+      actor.kind !== "system"
+        ? []
+        : s.imports
+            .filter((i) => i.expiresAt <= at)
+            .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime() || (a.id < b.id ? -1 : 1))
+            .filter(
+              (i) =>
+                after === undefined ||
+                i.expiresAt > after.expiresAt ||
+                (i.expiresAt.getTime() === after.expiresAt.getTime() && i.id > after.id),
+            )
+            .slice(0, limit)
+            .map(({ id, expiresAt }) => ({ id, expiresAt })),
+    deleteImport: (id) => {
+      if (actor.kind !== "system") return;
+      s.imports = s.imports.filter((i) => i.id !== id);
+      s.importItems = s.importItems.filter((i) => i.importId !== id);
+    },
+    importItems: (importId) => copy(itemsOf(s, actor, importId)),
+    pageImportItems: (importId, state, after, limit) =>
+      copy(
+        itemsOf(s, actor, importId)
+          .filter((i) => (state === undefined || i.state === state) && i.position > after)
+          .slice(0, limit),
+      ),
+    countImportItems: (importIds) =>
+      importIds.flatMap((importId) => {
+        const items = itemsOf(s, actor, importId);
+        return [...new Set(items.map((i) => i.state))].map((state) => ({
+          importId,
+          state,
+          items: items.filter((i) => i.state === state).length,
+        }));
+      }),
+    insertImportItems: (rows) => {
+      for (const row of rows) {
+        if (!runsStore(actor, row.vendorId)) throw rls();
+        if (s.importItems.some((i) => i.importId === row.importId && i.position === row.position)) {
+          throw taken();
+        }
+        s.importItems.push(copy(row));
+      }
+    },
+    saveImportItems: (rows) => {
+      s.importItems = s.importItems.map((held) => {
+        const row = rows.find((r) => r.id === held.id);
+        if (row === undefined || !runsStore(actor, held.vendorId)) return held;
+        const { kind, fields, state, flags, restrictedWords, confirmed, isNew } = row;
+        const { matchedProductId, publishedId } = row;
+        return copy({
+          ...held,
+          ...{ kind, fields, state, flags, restrictedWords, confirmed, isNew },
+          ...{ matchedProductId, publishedId },
+        });
+      });
+    },
+    deleteImportItems: (importId) => {
+      s.importItems = s.importItems.filter(
+        (i) => i.importId !== importId || !runsStore(actor, i.vendorId),
+      );
+    },
+
     vendorStatus: (vendorId) => s.vendors.get(vendorId)?.status as never,
     setVendorStatus: (vendorId, kind, status, at) => {
       const held = s.vendors.get(vendorId);
@@ -268,6 +410,13 @@ export function createMemoryStore(now: () => number) {
           .filter((q) => q.status === "quoted" && q.validUntil !== undefined && q.validUntil < at)
           .slice(0, limit),
       ),
+    closeUser: (userId, closedAt) => {
+      if (actor.kind !== "system") throw rls();
+      if (!s.closedUsers.has(userId)) s.closedUsers.set(userId, closedAt.getTime());
+    },
+    userClosed: (userId) =>
+      s.closedUsers.has(userId) &&
+      (actor.kind === "system" || (actor.kind === "user" && actor.userId === userId)),
     eraseUserQuotes: (userId, at) => erase(s, (q) => q.userId === userId, at),
     eraseOldQuotes: (before, at) => erase(s, (q) => q.createdAt < before, at),
 
@@ -276,25 +425,36 @@ export function createMemoryStore(now: () => number) {
         ...job,
         requestedAt: job.requestedAt.getTime(),
         nextAt: job.requestedAt.getTime(),
+        attempts: 0,
       });
     },
-    claimEmbeddingJobs: (at, next, limit) => {
-      const latest = new Map<string, (typeof s.jobs)[number]>();
-      for (const j of s.jobs.filter((j) => j.nextAt <= at.getTime())) {
-        const k = `${j.entity}:${j.entityId}`;
-        const held = latest.get(k);
-        if (held === undefined || held.requestedAt <= j.requestedAt) latest.set(k, j);
+    dropSupersededJobs: () => {
+      const before = s.jobs.length;
+      s.jobs = s.jobs.filter(
+        (j, i) =>
+          !s.jobs.some(
+            (n, k) =>
+              n.entity === j.entity &&
+              n.entityId === j.entityId &&
+              (n.requestedAt > j.requestedAt || (n.requestedAt === j.requestedAt && k > i)),
+          ),
+      );
+      return before - s.jobs.length;
+    },
+    claimEmbeddingJobs: (at, tries, limit) => {
+      const due = s.jobs
+        .filter((j) => j.nextAt <= at.getTime() && j.attempts < tries)
+        .sort((a, b) => a.nextAt - b.nextAt)
+        .slice(0, limit);
+      for (const j of due) {
+        j.nextAt = at.getTime() + 10 * 60_000 * 4 ** j.attempts;
+        j.attempts += 1;
       }
-      const picked = [...latest.values()].slice(0, limit);
-      for (const j of s.jobs) {
-        if (picked.some((p) => p.entity === j.entity && p.entityId === j.entityId)) {
-          j.nextAt = next.getTime();
-        }
-      }
-      return picked.map((j) => ({
+      return due.map((j) => ({
         entity: j.entity,
         entityId: j.entityId,
         requestedAt: new Date(j.requestedAt),
+        attempts: j.attempts,
       }));
     },
     embeddingText: (entity, id) => {
@@ -328,8 +488,18 @@ export function createMemoryStore(now: () => number) {
     },
     putKeyed: (method, key, owner, row) => {
       if (s.keyed.has(`${method}:${key}`)) throw refuse("IDEMPOTENCY_KEY_REUSED");
-      s.keyed.set(`${method}:${key}`, { ...copy(row), userId: owner.userId, at: now() });
+      s.keyed.set(`${method}:${key}`, {
+        ...copy(row),
+        userId: owner.userId,
+        vendorId: owner.vendorId,
+        at: now(),
+      });
     },
+    keyedSince: (method, vendorId, after) =>
+      [...s.keyed].filter(
+        ([k, row]) =>
+          k.startsWith(`${method}:`) && row.vendorId === vendorId && row.at > after.getTime(),
+      ).length,
     pruneKeyed: (before) => {
       const n = s.keyed.size;
       for (const [k, v] of s.keyed) if (v.at < before.getTime()) s.keyed.delete(k);
@@ -362,7 +532,11 @@ export function createMemoryStore(now: () => number) {
     return Object.fromEntries(
       Object.entries(methods).map(([name, method]) => [
         name,
-        (...args: unknown[]) => Promise.resolve().then(() => method(...args)),
+        (...args: unknown[]) =>
+          Promise.resolve().then(() => {
+            if (failing?.(name, args) === true) throw new Error("connection lost");
+            return method(...args);
+          }),
       ]),
     ) as unknown as Tx;
   };
@@ -382,6 +556,15 @@ export function createMemoryStore(now: () => number) {
     get state(): MemoryState {
       return state;
     },
+    /** The nth call of this statement from now on loses the connection, once. */
+    failOn(statement: keyof Tx, nth: number) {
+      let calls = 0;
+      failing = (name) => name === statement && (calls += 1) === nth;
+    },
+    /** This statement always loses the connection for these ids. */
+    failFor(statement: keyof Tx, ids: readonly string[]) {
+      failing = (name, args) => name === statement && ids.includes(args[0] as string);
+    },
     /** Changes the state directly, as a fixture (no RLS, no events). */
     seed(change: (s: MemoryState) => void) {
       change(state);
@@ -391,14 +574,27 @@ export function createMemoryStore(now: () => number) {
 
 /** An RLS refusal as Postgres reports it. */
 const rls = () => Object.assign(new Error("row-level security"), { code: "42501" });
+/** A primary or unique key already there. */
+const taken = () => Object.assign(new Error("duplicate key"), { code: "23505" });
+
+const itemsOf = (s: MemoryState, actor: Actor, importId: string) =>
+  s.importItems
+    .filter((i) => i.importId === importId && runsStore(actor, i.vendorId))
+    .sort((a, b) => a.position - b.position);
 
 function erase(s: MemoryState, match: (q: QuoteRow) => boolean, at: Date): number {
   let n = 0;
   s.quotes = s.quotes.map((q) => {
     if (q.erasedAt !== undefined || !match(q)) return q;
     n += 1;
-    const { description: _gone, ...rest } = q;
-    return { ...rest, photoKeys: [], erasedAt: at };
+    const { description: _words, vendorNote: _note, ...rest } = q;
+    const open = q.status === "requested" || q.status === "quoted";
+    return {
+      ...rest,
+      photoKeys: [],
+      erasedAt: at,
+      ...(open ? { status: "expired" as const, decidedAt: at } : {}),
+    };
   });
   return n;
 }

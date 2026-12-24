@@ -8,9 +8,10 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
-import { type Lang, MESSAGES, applyErrorText } from "../lib/i18n";
+import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
 import {
   type BusinessForm,
+  type BusinessScreen,
   type FormErrors,
   PROVINCES,
   type Province,
@@ -18,11 +19,11 @@ import {
   rememberGroup,
   type Group,
   applyBody,
-  firstScreenErrors,
+  screenErrors,
 } from "../lib/setup";
-import { wizardProgress } from "../lib/steps";
+import { dropDraft, loadDraft, saveBusiness, wizardProgress } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
-import { heroPhoto } from "../lib/photos";
+import { GROUP_OBJECT, groupPhoto, objectSrc } from "../lib/photos";
 import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
 
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
@@ -39,24 +40,30 @@ const EMPTY: BusinessForm = {
   postalCode: "",
 };
 
+const SCREENS: readonly BusinessScreen[] = ["what", "names", "where"];
+
 /**
- * Get started, step 1 "Your business" (D-180, GlossGenius 9970's full-screen wizard, one short
- * screen at a time as in 9925 steps 10 to 16): the white card on grey with the wordmark and a close
- * X, a small step label, one question, its fields, then the footer at the card's bottom edge (the
- * segmented line; Back left, "Skip this step" and Next in lime right). 1a asks what you do and your
- * names; 1b where you are. Next on 1b sends vendor-service `apply` (D-023) with Turnstile; the page
- * then shows the success screen and the saved toast. Skip and Back send nothing. One idempotency key per visit, so a retry after a lost
- * answer cannot apply twice; APPLICATION_OPEN (already applied) counts as done.
+ * Get started, step 1 "Your business" (D-207): one question per screen. What you do, as eight photo
+ * tiles; what the business is called; where it is. Next on the last sends vendor-service `apply`
+ * (D-023) with Turnstile; the page then shows the success screen and the saved toast; a failed
+ * apply stays there with its words (`applyFailure`: a blip once, then plainly ours with support's
+ * address and the reference). Nothing is on the server before that, so "Save and exit" keeps the
+ * answers in this browser (never the business number) until they are sent or the person signs out.
+ * One idempotency key per visit, so a retry after a lost answer cannot apply twice;
+ * APPLICATION_OPEN (already applied) counts as done.
  */
 export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
-  const home = `/${lang}`;
   const [form, setForm] = useState<BusinessForm>(EMPTY);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  const [refusal, setRefusal] = useState<
+    { title: string; detail?: string; ref?: string } | undefined
+  >(undefined);
+  // Failures in a row the page cannot name: the second one is said to be ours (D-206).
+  const outages = useRef(0);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const [screen, setScreen] = useState<"what" | "where">("what");
+  const [screen, setScreen] = useState<BusinessScreen>("what");
   const title = useRef<HTMLHeadingElement>(null);
   const key = useRef(`apply-${crypto.randomUUID()}`);
   const widget = useRef<HTMLDivElement>(null);
@@ -72,6 +79,12 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     }
   }, [lang]);
 
+  // What "Save and exit" kept, once mounted (the server has no storage to read).
+  useEffect(() => {
+    const kept = loadDraft(window.localStorage, "business");
+    if (kept !== undefined) setForm(kept);
+  }, []);
+
   const set = <K extends keyof BusinessForm>(name: K, value: BusinessForm[K]): void => {
     setForm((f) => ({ ...f, [name]: value }));
     if (errors[name] !== undefined) setErrors((e) => ({ ...e, [name]: undefined }));
@@ -84,17 +97,19 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     if (first !== undefined) document.getElementById(`vp-f-${first}`)?.focus();
   };
 
-  const go = (next: "what" | "where"): void => {
+  const go = (next: BusinessScreen): void => {
     setScreen(next);
     // The new screen's question gets the focus, so a screen reader hears where it is.
     window.setTimeout(() => title.current?.focus(), 0);
   };
 
   const submit = async (): Promise<void> => {
-    if (screen === "what") {
-      const found = firstScreenErrors(form);
+    const at = SCREENS.indexOf(screen);
+    const next = SCREENS[at + 1];
+    if (next !== undefined) {
+      const found = screenErrors(form, screen);
       if (Object.keys(found).length > 0) showErrors(found);
-      else go("where");
+      else go(next);
       return;
     }
     const checked = applyBody(form, key.current);
@@ -109,7 +124,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       token = await (solve.current ?? (() => Promise.reject(new Error("no widget"))))();
     } catch {
       setBusy(false);
-      setRefusal(applyErrorText(lang, "CAPTCHA_FAILED"));
+      setRefusal({ title: applyErrorText(lang, "CAPTCHA_FAILED") });
       return;
     }
     const answer = await post("/api/vendor-service/apply", checked.body, {
@@ -118,22 +133,26 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     if (answer.ok || answer.code === "APPLICATION_OPEN") {
       // The portal's onboarding state until the token carries the store (src/lib/setup.ts).
       if (form.group !== undefined) rememberGroup(window.localStorage, form.group);
+      dropDraft(window.localStorage, "business");
       setSent(true);
       return;
     }
     if (answer.status === 401) {
+      // Kept first, so a session that ended while filling the form loses nothing.
+      saveBusiness(window.localStorage, form);
       window.location.assign(`/${lang}/sign-in?r=ended`);
       return;
     }
     setBusy(false);
-    setRefusal(applyErrorText(lang, answer.code));
+    outages.current = isApplyOutage(answer) ? outages.current + 1 : 0;
+    setRefusal(applyFailure(lang, answer.code, outages.current, answer.requestId));
   };
 
   if (sent)
     return (
       <DoneScreen
         lang={lang}
-        object="checklist"
+        group={form.group}
         title={t.doneTitle}
         body={t.doneBody}
         toast={t.toastSaved}
@@ -168,20 +187,27 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     );
   };
 
+  const at = SCREENS.indexOf(screen);
+  const previous = SCREENS[at - 1];
   return (
     <WizardFrame
       lang={lang}
-      title={screen === "what" ? t.wizTitle : t.wizWhereTitle}
+      title={screen === "what" ? t.groupLabel : screen === "names" ? t.wizTitle : t.wizWhereTitle}
       titleRef={title}
-      progress={wizardProgress(form.group, "business", screen === "what" ? 0 : 1)}
-      hero={heroPhoto(form.group)}
-      refusal={refusal}
+      progress={wizardProgress(form.group, "business", at)}
+      photo={screen === "what" ? undefined : groupPhoto(form.group)}
+      save={() => {
+        saveBusiness(window.localStorage, form);
+      }}
+      refusal={refusal?.title}
+      refusalDetail={refusal?.detail}
+      refusalRef={refusal?.ref}
       back={
-        screen === "what"
-          ? { href: home }
+        previous === undefined
+          ? { href: `/${lang}/setup` }
           : {
               onClick: () => {
-                go("what");
+                go(previous);
               },
               isDisabled: busy,
             }
@@ -192,34 +218,25 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       }}
     >
       {screen === "what" ? (
+        <GroupTiles
+          lang={lang}
+          value={form.group}
+          error={errors.group === undefined ? undefined : t[errors.group]}
+          onChange={(value) => {
+            set("group", value);
+          }}
+        />
+      ) : screen === "names" ? (
         <>
-          <Chips
-            name="group"
-            label={t.groupLabel}
-            hint={
-              form.group === "home" ||
-              form.group === "beauty" ||
-              form.group === "wellness" ||
-              form.group === "vehicle"
-                ? t[`hint_${form.group}`]
-                : undefined
-            }
-            options={(Object.keys(GROUPS) as Group[]).map((g) => ({
-              value: g,
-              label: t[`group_${g}`],
-            }))}
-            value={form.group}
-            error={errors.group === undefined ? undefined : t[errors.group]}
-            isDisabled={busy}
-            onChange={(value) => {
-              set("group", value as Group | undefined);
-            }}
-          />
           {field("displayName", t.displayNameLabel, {
             hint: t.displayNameHint,
             auto: "organization",
           })}
           {field("legalName", t.legalNameLabel, { hint: t.legalNameHint })}
+          {field("businessNumber", t.businessNumberLabel, {
+            optional: true,
+            tip: t.businessNumberTip,
+          })}
         </>
       ) : (
         <>
@@ -246,14 +263,76 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
                   statusVariant: "detached",
                 })}
           />
-          {field("businessNumber", t.businessNumberLabel, {
-            optional: true,
-            tip: t.businessNumberTip,
-          })}
         </>
       )}
       <div ref={widget} className="vp-turnstile" />
     </WizardFrame>
+  );
+}
+
+/**
+ * "What do you do?" as eight photo tiles (D-207). The one line above them says to pick the closest,
+ * then what the chosen answer covers, or that an answer is needed: one line, so nothing moves.
+ */
+function GroupTiles({
+  lang,
+  value,
+  error,
+  onChange,
+}: {
+  lang: Lang;
+  value: Group | undefined;
+  error: string | undefined;
+  onChange: (value: Group | undefined) => void;
+}): ReactNode {
+  const t = MESSAGES[lang];
+  const hint =
+    value === "home" || value === "beauty" || value === "wellness" || value === "vehicle"
+      ? t[`hint_${value}`]
+      : t.groupLede;
+  return (
+    <div className="vp-tiles">
+      <div id="vp-group-line" className="vp-tiles__line">
+        {/* FieldStatus announces itself, so only the hint is a live region. */}
+        {error === undefined ? (
+          <Text as="p" color="secondary" aria-live="polite">
+            {hint}
+          </Text>
+        ) : (
+          <FieldStatus type="error" variant="detached" message={error} />
+        )}
+      </div>
+      <ToggleButtonGroup
+        className="vp-tiles__grid"
+        label={t.groupLabel}
+        aria-describedby="vp-group-line"
+        value={value ?? null}
+        onChange={(next) => {
+          onChange((next ?? undefined) as Group | undefined);
+        }}
+      >
+        {(Object.keys(GROUPS) as Group[]).map((g, i) => (
+          <ToggleButton
+            key={g}
+            id={i === 0 ? "vp-f-group" : undefined}
+            className="vp-tile"
+            value={g}
+            label={t[`group_${g}`]}
+          >
+            <img
+              className="vp-tile__object"
+              src={objectSrc(GROUP_OBJECT[g])}
+              alt=""
+              width={98}
+              height={98}
+              decoding="async"
+              draggable={false}
+            />
+            <span className="vp-tile__name">{t[`group_${g}`]}</span>
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+    </div>
   );
 }
 

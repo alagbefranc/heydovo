@@ -4,12 +4,18 @@
  * without a page.
  */
 import type { Messages } from "./i18n";
-import type { StoreSummary, VendorStatus } from "./vendor";
+import { type StoreSummary, type VendorStatus, isoOf } from "./vendor";
 
 /** Where the home's data came from: no application yet, the application, or the vendor itself. */
 export type SetupSource =
   | { kind: "none" }
-  | { kind: "application"; status: VendorStatus; payoutAccountReady: boolean }
+  | {
+      kind: "application";
+      status: VendorStatus;
+      payoutAccountReady: boolean;
+      /** When it was sent (Home's review timeline, D-208). */
+      submittedAt: string | undefined;
+    }
   | { kind: "vendor"; store: StoreSummary };
 
 export type StepId = "business" | "licence" | "where" | "catalogue" | "payouts";
@@ -23,11 +29,14 @@ export interface SetupStep {
   saved: boolean;
   /** The one next step (the lime button): the first step neither done nor saved. */
   next: boolean;
+  /** Needs the application, and there is none yet (D-206): no link, only "after step 1". */
+  locked: boolean;
 }
 
 /** The wizards built so far, relative to `/<lang>`. */
 const WIZARDS: Partial<Record<StepId, string>> = {
-  business: "/setup/business",
+  // The opening page: the three parts, then step 1 (D-207).
+  business: "/setup",
   licence: "/setup/licence",
   where: "/setup/where",
   catalogue: "/setup/catalogue",
@@ -58,13 +67,56 @@ export function setupSteps(
   const ids = portalOf(group).cards;
   // The one next step (lime) is the first open one, built or not: it still shows the way.
   const nextId = ids.find((id) => !done[id] && !saved.has(id));
-  return ids.map((id) => ({
-    id,
-    done: done[id],
-    href: WIZARDS[id],
-    saved: !done[id] && saved.has(id),
-    next: id === nextId,
-  }));
+  return ids.map((id) => {
+    // Every step after the first is saved to the application's store: none yet, no way in.
+    const locked = !applied && id !== "business";
+    return {
+      id,
+      done: done[id],
+      href: locked ? undefined : WIZARDS[id],
+      saved: !done[id] && saved.has(id),
+      next: id === nextId,
+      locked,
+    };
+  });
+}
+
+/**
+ * The step the setup list marks as current, or -1 for none. Astryx's Stepper says "completed" on
+ * every step before the current one, so while a kept, unsent step stands before the next one (or
+ * nothing is left to do) no step is current; the done ones say so themselves.
+ */
+export function currentStep(steps: readonly SetupStep[]): number {
+  const open = steps.findIndex((s) => !s.done);
+  return steps[open]?.next === true ? open : -1;
+}
+
+/** Where a sign-in stands: on a store, an applicant, neither yet, signed out, or not known. */
+export type Standing =
+  | { kind: "store"; body: unknown }
+  | { kind: "application"; body: unknown }
+  | { kind: "none" }
+  | { kind: "ended" }
+  | { kind: "failed" };
+
+type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+
+/**
+ * Asked before any step that needs a store (D-206), as Landing reads home: `getVendor`, and when
+ * the token carries no store (403 or 404; 503 too, as local wrangler dev gives auth-security's
+ * FORBIDDEN) `getApplication`, whose 404 is a sign-in that has not applied. Anything else is not
+ * known, and never read as applied. `ask` is the page's `post`.
+ */
+export async function readStanding(ask: (path: string) => Promise<Reply>): Promise<Standing> {
+  const vendor = await ask("/api/vendor-service/getVendor");
+  if (vendor.ok) return { kind: "store", body: vendor.body };
+  if (vendor.status === 401) return { kind: "ended" };
+  if (vendor.status !== 403 && vendor.status !== 404 && vendor.status !== 503)
+    return { kind: "failed" };
+  const application = await ask("/api/vendor-service/getApplication");
+  if (application.ok) return { kind: "application", body: application.body };
+  if (application.status === 401) return { kind: "ended" };
+  return { kind: application.status === 404 ? "none" : "failed" };
 }
 
 const BEFORE = new Set<VendorStatus>(["applied", "under_review", "rejected"]);
@@ -87,10 +139,15 @@ const STATUSES: readonly VendorStatus[] = [
 /** getApplication's answer, field by field (no zod in the browser), or undefined. */
 export function readApplication(answer: unknown): SetupSource | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
-  const { status, payoutAccountReady } = answer as Record<string, unknown>;
+  const { status, payoutAccountReady, submittedAt } = answer as Record<string, unknown>;
   if (!STATUSES.includes(status as VendorStatus)) return undefined;
   if (typeof payoutAccountReady !== "boolean") return undefined;
-  return { kind: "application", status: status as VendorStatus, payoutAccountReady };
+  return {
+    kind: "application",
+    status: status as VendorStatus,
+    payoutAccountReady,
+    submittedAt: isoOf(submittedAt),
+  };
 }
 
 /**
@@ -234,12 +291,17 @@ export interface Portal {
   waysOn: readonly Way[];
   prep: boolean;
   duration: boolean;
+  /** The vendor goes to the customer: a visit can carry a call-out fee (D-210). */
+  visits: boolean;
+  /** Which standard commission applies (step 3's "You earn"). */
+  kind: "product" | "service";
   waysTitle: keyof Messages;
   hoursTitle: keyof Messages;
   itemName: keyof Messages;
 }
 
 const stepsOf = ({
+  kind,
   ways,
   waysOn,
   prep,
@@ -247,7 +309,16 @@ const stepsOf = ({
   waysTitle,
   hoursTitle,
   itemName,
-}: (typeof NICHES)[Niche]) => ({ ways, waysOn, prep, duration, waysTitle, hoursTitle, itemName });
+}: (typeof NICHES)[Niche]) => ({
+  kind,
+  ways,
+  waysOn,
+  prep,
+  duration,
+  waysTitle,
+  hoursTitle,
+  itemName,
+});
 
 /** What a vendor's portal shows, from its answer (undefined: not answered yet). */
 export function portalOf(group: Group | undefined): Portal {
@@ -277,6 +348,7 @@ export function portalOf(group: Group | undefined): Portal {
     },
     menu: row?.menu,
     bookingsSoon: row !== undefined && row.bookings && !BOOKINGS_ENABLED,
+    visits: niche === "onsite",
     ...stepsOf(row ?? NICHES.store),
   };
 }
@@ -291,6 +363,10 @@ const GROUP_KEY = "vp-group";
 /** The answer, kept in the browser until the token carries the store (D-023). Display only. */
 export function rememberGroup(storage: Pick<Storage, "setItem">, group: Group): void {
   storage.setItem(GROUP_KEY, group);
+}
+
+export function forgetGroup(storage: Pick<Storage, "removeItem">): void {
+  storage.removeItem(GROUP_KEY);
 }
 
 export function recallGroup(storage: Pick<Storage, "getItem">): Group | undefined {
@@ -349,15 +425,20 @@ export type FormErrors = Partial<Record<keyof BusinessForm, keyof Messages>>;
 
 const POSTAL = /^([A-CEGHJ-NPRSTVXY]\d[A-CEGHJ-NPRSTV-Z]) ?(\d[A-CEGHJ-NPRSTV-Z]\d)$/;
 
-/** Step 1a's fields ("What do you do?" and the names); the address is step 1b. */
-const FIRST_SCREEN = ["group", "displayName", "legalName"] as const;
+/** Step 1's three screens and the fields each one asks (D-207: one question per screen). */
+export type BusinessScreen = "what" | "names" | "where";
+const SCREEN_FIELDS: Record<BusinessScreen, readonly (keyof BusinessForm)[]> = {
+  what: ["group"],
+  names: ["displayName", "legalName"],
+  where: ["line1", "city", "province", "postalCode"],
+};
 
-/** What step 1a still needs before step 1b shows: applyBody's own checks, for 1a's fields only. */
-export function firstScreenErrors(form: BusinessForm): FormErrors {
+/** What a screen still needs before the next one shows: applyBody's own checks, its fields only. */
+export function screenErrors(form: BusinessForm, screen: BusinessScreen): FormErrors {
   const checked = applyBody(form, "");
   if (checked.ok) return {};
   return Object.fromEntries(
-    FIRST_SCREEN.flatMap((key) => {
+    SCREEN_FIELDS[screen].flatMap((key) => {
       const error = checked.errors[key];
       return error === undefined ? [] : [[key, error]];
     }),

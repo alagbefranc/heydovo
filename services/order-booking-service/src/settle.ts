@@ -2,9 +2,11 @@ import type { CaptureSplits, RefundReasonKind } from "@heydovo/contracts";
 import { remoteCode } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { courierToCancel } from "./courier";
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { cardShare, commissionOf } from "./money";
+import { answered, heldBack, untaken } from "./retry";
 import type { OrderRow, Settlement } from "./store";
 
 /**
@@ -24,6 +26,7 @@ type Reason = z.infer<typeof RefundReasonKind>;
  * item's removal lowers the total before it gives the item back. On a points order before the
  * charge it is the whole hold, whatever is left on it (which can be a cent above the total's share
  * after earlier partial releases); what the customer is told is still the total's share.
+ * `about.itemId`: the order line given back, so each item's refund is its own at the wallet (D-223).
  */
 export function giveBack(
   order: OrderRow,
@@ -31,7 +34,7 @@ export function giveBack(
   reasonKind: Reason,
   reason: string,
   tag: string,
-  approvalIds?: string[],
+  about: { approvalIds?: string[]; itemId?: string } = {},
 ): Settlement[] {
   const orderCents = given === "all" ? order.totals.totalCents : given;
   const amountCents = cardShare(order, orderCents);
@@ -52,7 +55,7 @@ export function giveBack(
     return [{ key, kind: "release", holdId: order.holdId, amountCents }];
   }
   if (charged) {
-    return [{ key, kind: "refund", amountCents, reasonKind, reason, approvalIds }];
+    return [{ key, kind: "refund", amountCents, reasonKind, reason, ...about }];
   }
   return [];
 }
@@ -72,6 +75,7 @@ export function giveBackExtra(order: OrderRow, reasonKind: Reason, reason: strin
         amountCents: extra.extraCents,
         reasonKind,
         reason,
+        part: "delivery_extra",
       },
     ];
   }
@@ -169,9 +173,63 @@ export function refusedForGood(error: unknown): string | undefined {
 }
 
 /**
- * Takes every undone step of the order, in order; stops at the first failure that may pass (retried
- * later). A step refused for good is marked done and `refused`, ops are told, and the rest go on,
- * so one refusal never holds back the customer's money.
+ * How long a cancelled order's unknown courier is looked for (D-239). delivery-service itself stops
+ * asking Uber 50 minutes after the booking, so past this no answer will come: the step ends as a
+ * refusal does, and staff are told to look by hand (src/alerts.ts). A courier we know has no such
+ * end: it is cancelled whenever delivery-service answers.
+ */
+const SEARCH_FOR_MS = 2 * 60 * 60_000;
+
+const searchedOut = (step: Settlement, now: number): string | undefined =>
+  step.kind === "cancel_delivery" &&
+  step.quoteId !== undefined &&
+  step.since !== undefined &&
+  now - Date.parse(step.since) >= SEARCH_FOR_MS
+    ? "courier_not_found_in_time"
+    : undefined;
+
+/** Changes the steps of one order or booking under its lock; `change` says whether it did. */
+export async function withSteps(
+  deps: Deps,
+  refType: "order" | "booking",
+  refId: string,
+  change: (steps: Settlement[]) => boolean,
+): Promise<void> {
+  await deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (refType === "order") {
+        const order = await tx.order(refId, true);
+        if (order !== undefined && change(order.settlements)) await tx.saveOrder(order);
+      } else {
+        const booking = await tx.booking(refId, true);
+        if (booking !== undefined && change(booking.settlements)) await tx.saveBooking(booking);
+      }
+    },
+    "write",
+  );
+}
+
+/**
+ * A step that could not be taken now keeps since when (src/retry.ts), for the sweep's next try and
+ * for staff. Best effort: unsaved, it is only tried again sooner.
+ */
+export async function holdBack(
+  deps: Deps,
+  refType: "order" | "booking",
+  refId: string,
+  key: string,
+  correlationId: string,
+): Promise<void> {
+  await withSteps(deps, refType, refId, (steps) => heldBack(steps, key, deps.now())).catch(() => {
+    deps.logger(correlationId).warn("settlement wait not saved", { refType, refId });
+  });
+}
+
+/**
+ * Takes every undone step of the order, in order; stops at the first failure that may pass (tried
+ * again by the sweep, src/retry.ts). A step refused for good is never asked again and staff are
+ * told (src/alerts.ts); the rest go on, so one refusal never holds back the customer's money.
  */
 export async function settle(deps: Deps, orderId: string, correlationId: string): Promise<void> {
   const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
@@ -179,8 +237,7 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
   const log = deps.logger(correlationId);
   const call = { correlationId, retry: "same-key-once" as const };
   for (const step of order.settlements) {
-    // A booking's marker only (src/bookings.ts); never an order's.
-    if (step.done === true || step.kind === "slot_check") continue;
+    if (!untaken(step)) continue;
     let refused = false;
     try {
       const idempotencyKey = step.key;
@@ -202,6 +259,7 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
           if (holdId === undefined) {
             // A link payment's hold not reported yet: taken when `hold.created` arrives.
             log.info("capture waits for its hold", { orderId: order.id });
+            await holdBack(deps, "order", order.id, step.key, correlationId);
             return;
           }
           await deps.clients.wallet.capture({ holdId, splits: step.splits, idempotencyKey }, call);
@@ -215,6 +273,8 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
               amountCents: step.amountCents,
               reasonKind: step.reasonKind,
               reason: step.reason,
+              ...(step.itemId === undefined ? {} : { itemId: step.itemId }),
+              ...(step.part === undefined ? {} : { part: step.part }),
               ...(step.approvalIds === undefined ? {} : { approvalIds: step.approvalIds }),
               idempotencyKey,
             },
@@ -234,32 +294,41 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
             call,
           );
           break;
-        case "cancel_delivery":
-          await deps.clients.delivery.cancel({ deliveryId: step.deliveryId, idempotencyKey }, call);
+        case "cancel_delivery": {
+          const deliveryId =
+            step.quoteId === undefined
+              ? step.deliveryId
+              : await courierToCancel(deps, order, step.quoteId, correlationId);
+          if (deliveryId === undefined) break; // none was booked
+          await deps.clients.delivery.cancel({ deliveryId, idempotencyKey }, call);
           break;
+        }
       }
     } catch (error) {
-      const code = refusedForGood(error);
+      const code = refusedForGood(error) ?? searchedOut(step, deps.now());
       if (code === undefined) {
         log.warn("settlement pending", { orderId: order.id, step: step.kind });
+        await holdBack(deps, "order", order.id, step.key, correlationId);
+        // A courier that cannot be found or cancelled yet holds back no money recorded after it.
+        if (step.kind === "cancel_delivery") continue;
         return;
       }
       log.error("settlement refused", { orderId: order.id, step: step.kind, code });
       refused = true;
     }
-    await deps.store.tx(
-      SYSTEM,
-      async (tx) => {
-        const fresh = await tx.order(order.id, true);
-        const mine = fresh?.settlements.find((s) => s.key === step.key);
-        if (fresh === undefined || mine === undefined) return;
-        mine.done = true;
-        if (refused) mine.refused = true;
-        // An approval id is one-use proof (§20): not kept once the wallet has it.
-        if (mine.kind === "refund") delete mine.approvalIds;
-        await tx.saveOrder(fresh);
-      },
-      "write",
-    );
+    await withSteps(deps, "order", order.id, (steps) => {
+      const mine = steps.find((s) => s.key === step.key);
+      if (mine === undefined) return false;
+      // Our own booking named the courier meanwhile (src/courier.ts): this answer was to a search
+      // that did not know it, so the step stays to be taken.
+      if (
+        mine.kind === "cancel_delivery" &&
+        step.kind === "cancel_delivery" &&
+        mine.quoteId !== step.quoteId
+      ) {
+        return false;
+      }
+      return answered(mine, refused, deps.now());
+    });
   }
 }

@@ -103,6 +103,8 @@ export interface RefundRow {
   refType: RefType;
   refId: string;
   itemId?: string | undefined;
+  /** The payment given back (D-223); absent: the whole ref. */
+  part?: Part | undefined;
   reasonKind: string;
   amountCents: number;
   pointsReturned: number;
@@ -158,6 +160,8 @@ export interface PayoutRow {
   status: "pending" | "sent" | "failed";
   createdAt: Date;
   sentAt?: Date | undefined;
+  /** When a run last took it to send `amountCents`; absent once Stripe refused that for good. */
+  claimedAt?: Date | undefined;
 }
 
 export interface LedgerPost {
@@ -268,6 +272,8 @@ export interface Tx {
   ): Promise<LedgerEntryView[]>;
   /** The account's balance (debits positive) from entries created at or before `at`. */
   balance(account: string, at?: Date): Promise<number>;
+  /** What refunds posted from `from` to `to` took off the vendor's payable, for every reason (§12). */
+  vendorRefundCents(vendorId: string, from: Date, to: Date): Promise<number>;
   /** Vendors with a payable that may be due, ids after `after` ("" for the first), at most `limit`. */
   vendorsWithPayable(after: string, limit: number): Promise<string[]>;
   /**

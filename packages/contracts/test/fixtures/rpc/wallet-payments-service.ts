@@ -232,6 +232,8 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
           evidenceKeys: ["orders/D4821/missing.jpg"],
         },
         { ...refund, reasonKind: "over_cap_cancel" },
+        { ...refund, reasonKind: "no_courier" },
+        { ...refund, reasonKind: "no_courier_pickup" },
         { ...refund, reasonKind: "goodwill", approvalIds: [sample.approvalId] },
         {
           ...refund,
@@ -246,6 +248,8 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
         { ...refund, reasonKind: "item_issue", itemId: id(30) },
         { ...refund, reasonKind: "item_issue", evidenceKeys: ["a.jpg"] },
         { ...refund, approvalIds: [sample.approvalId] },
+        { ...refund, reasonKind: "no_courier", approvalIds: [sample.approvalId] },
+        { ...refund, reasonKind: "no_courier_pickup", approvalIds: [sample.approvalId] },
         { ...refund, amountCents: 0 },
         { ...refund, idempotencyKey: undefined },
         { ...refund, destination: "card" },
@@ -273,6 +277,14 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
           vendorId: sample.vendorId,
           amountCents: 2547,
           reasonKind: "over_cap_cancel",
+          idempotencyKey: key,
+        },
+        {
+          refType: "order",
+          refId: sample.orderId,
+          vendorId: sample.vendorId,
+          amountCents: 2547,
+          reasonKind: "no_courier",
           idempotencyKey: key,
         },
       ],
@@ -400,9 +412,10 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
     input: {
       valid: [
         { actor: sample.portalActor, period, format: "json" },
-        { actor: { ...sample.portalActor, role: "manager" }, period, format: "csv" },
+        { actor: sample.portalActor, period, format: "csv" },
       ],
       invalid: [
+        { actor: sample.portalActor, period, format: "json", timezone: "America/Toronto" },
         { vendorJwt: sample.sessionJwt, period, format: "json" },
         { actor: sample.portalActor, period, format: "pdf" },
         { actor: sample.portalActor, format: "csv" },
@@ -427,10 +440,18 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
           totalPaidCents: 228269,
         },
         { format: "csv", filename: "statement-2026-11-16.csv", csv: "week,sales\n" },
+        { format: "json", timezone: "America/Toronto", lines: [], totalPaidCents: 0 },
+        {
+          format: "csv",
+          timezone: "America/Halifax",
+          filename: "statement-2026-11-16.csv",
+          csv: "week,sales\n",
+        },
       ],
       invalid: [
         { format: "pdf", url: "https://x.example/s.pdf" },
         { format: "json", lines: [{ period, salesCents: -1 }], totalPaidCents: 0 },
+        { format: "json", timezone: "UTC-5", lines: [], totalPaidCents: 0 },
         { format: "csv" },
       ],
     },
@@ -516,6 +537,7 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
         { actor: sample.portalActor },
         { vendorId: sample.vendorId, period },
         { actor: sample.vendorActor, period, extra: 1 },
+        { actor: sample.portalActor, period, timezone: "America/Toronto" },
       ],
     },
     output: {
@@ -541,9 +563,30 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
           inDisputeCents: 0,
           nextPayout: { amountCents: 128449, expectedOn: "2026-12-02" },
         },
+        // A manager: the zone the days were cut in, and nothing of the payouts.
+        {
+          period,
+          timezone: "America/Toronto",
+          salesCents: 241860,
+          commissionCents: 12093,
+          refundsCents: 1498,
+          taxCollectedCents: 0,
+          heldCents: 61280,
+          inDisputeCents: 2247,
+        },
       ],
       invalid: [
         { period, salesCents: 1 },
+        {
+          period,
+          timezone: 300,
+          salesCents: 0,
+          commissionCents: 0,
+          refundsCents: 0,
+          taxCollectedCents: 0,
+          heldCents: 0,
+          inDisputeCents: 0,
+        },
         {
           period,
           salesCents: -1,

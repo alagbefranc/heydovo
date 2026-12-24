@@ -20,8 +20,9 @@ import { uuidv7 as randomUUID } from "../../src/lib/ids";
  *   two things, and only those, in the Worker's outbound fetch.
  * Rows that no method of this service creates without staff review and Supabase (approved vendors
  * with points, verified staff phones, slots) are seeded as the image's superuser; the sign-ins
- * through GoTrue's admin API. Without Docker nothing starts and the tests are skipped with the
- * reason (in CI a missing Docker fails the run).
+ * through GoTrue's admin API. `inspectDb` is a superuser, for the tests alone: to look at rows no
+ * method shows and to hold a lock while two calls meet. Without Docker nothing starts and the tests
+ * are skipped with the reason (in CI a missing Docker fails the run).
  */
 
 declare module "vitest" {
@@ -35,6 +36,7 @@ export type Integration =
   | {
       skip?: undefined;
       vendorDb: string;
+      inspectDb: string;
       /** GoTrue's local address, and the service-role token Supabase's gateway would add. */
       authOrigin: string;
       authToken: string;
@@ -210,10 +212,12 @@ export default async function setup(project: TestProject): Promise<() => void> {
     });
 
     const venPassword = hex(16);
+    const inspectPassword = hex(16);
     const authDbPassword = hex(16);
     const jwtSecret = hex(32);
     psql(`
       alter role svc_vendor_app password '${venPassword}';
+      create role it_inspect login superuser password '${inspectPassword}';
       alter role supabase_auth_admin password '${authDbPassword}';
     `);
 
@@ -343,6 +347,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
           'R3C 1A6', null, 'America/Winnipeg', false, false, 0),
         ('${ids.setupTradeLocationId}', '${ids.setupTradeVendorId}', '7 Main St', null, 'Winnipeg', 'MB',
           'R3C 1A7', null, 'America/Winnipeg', false, false, 0);
+      -- The closed store has two, in two timezones: the older one, whose id sorts last, is its first.
+      insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
+        geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m, created_at) values
+        ('00000000-0000-7000-8000-0000000000c1', '${ids.closedVendorId}', '8 Main St', null, 'Winnipeg', 'MB',
+          'R3C 1A8', null, 'America/Winnipeg', false, false, 0, now()),
+        ('ffffffff-ffff-7fff-bfff-ffffffffffc2', '${ids.closedVendorId}', '9 Main St', null, 'Halifax', 'NS',
+          'B3J 1A1', null, 'America/Halifax', false, false, 0, now() - interval '1 day');
       insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids, phone_e164,
         phone_verified_at) values
         ('${ids.storeOwnerStaffId}', '${ids.storeVendorId}', '${owner}', 'owner', '{}', '${ids.storeOwnerPhone}', now()),
@@ -371,6 +382,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
 
     project.provide("integration", {
       vendorDb: `postgres://svc_vendor_app:${venPassword}@127.0.0.1:${port}/postgres`,
+      inspectDb: `postgres://it_inspect:${inspectPassword}@127.0.0.1:${port}/postgres`,
       authOrigin,
       authToken,
       secretKey: `sb_secret_${hex(16)}`,

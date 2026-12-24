@@ -507,6 +507,15 @@ export const TEMPLATE_FIXTURES: {
       { clientName: "", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK },
     ],
   },
+  "muse.unlinked": {
+    valid: [{ clientName: "Meta Muse" }],
+    invalid: [
+      {},
+      { clientName: "" },
+      { clientName: "Muse evil.ca" },
+      { clientName: "Meta Muse", url: LINK },
+    ],
+  },
   "muse.link_sent": {
     valid: [
       { clientName: "Meta Muse", purpose: "order", ref: "D4821", url: LINK, expiresMinutes: 10 },
@@ -523,6 +532,46 @@ export const TEMPLATE_FIXTURES: {
   "delivery.short_delay": {
     valid: [{ ref: "D4821" }],
     invalid: [{ ref: "d4821" }, {}],
+  },
+  "delivery.no_courier": {
+    valid: [
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        hoursLeft: 2,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 0,
+        cancelRefundCents: 3447,
+        hoursLeft: 1,
+      },
+    ],
+    invalid: [
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        hoursLeft: -1,
+      },
+      {
+        ref: "D4821",
+        vendorName: "Mama's Market",
+        pickupRefundCents: 7.34,
+        cancelRefundCents: 3447,
+        hoursLeft: 2,
+      },
+    ],
   },
   "marketing.footer_stop": {
     valid: [{}],

@@ -38,7 +38,7 @@ const env: PortalEnv = {
   VP_AUTH_ACCOUNT_LIMIT: open,
   VP_AUTH_CODE_LIMIT: open,
 };
-const worker = portalWorker(inner, { buildEnvironment: "local" });
+const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -91,13 +91,20 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
 });
 
 describe("/api: the allow-list and the session", () => {
-  it("routes slice 1's read, slice 2's application (D-023), Get started step 2 (D-191) and Orders", () => {
+  it("routes slice 1's read, slice 2's application (D-023), Get started step 2 (D-191), Orders and the catalogue", () => {
     expect([...API_ROUTES]).toEqual([
       "/api/vendor-service/getVendor",
       "/api/vendor-service/getApplication",
       "/api/vendor-service/apply",
       "/api/vendor-service/getSetup",
       "/api/vendor-service/saveSetup",
+      // Home once open (D-207): the store's pause and the week's figures.
+      "/api/vendor-service/pauseLocation",
+      "/api/vendor-service/resumeLocation",
+      "/api/wallet-payments-service/getVendorEarnings",
+      // The Earnings page: the month's statement and the payouts, the store's owner only.
+      "/api/wallet-payments-service/getVendorStatement",
+      "/api/wallet-payments-service/listVendorPayouts",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",
@@ -109,6 +116,18 @@ describe("/api: the allow-list and the session", () => {
       "/api/order-booking-service/decline",
       "/api/order-booking-service/markReady",
       "/api/order-booking-service/verifyPickupCode",
+      // Products, Menu and Services (D-210): what a vendor's own pages read and write.
+      "/api/catalogue-quotes-service/listVendorProducts",
+      "/api/catalogue-quotes-service/listVendorServices",
+      "/api/catalogue-quotes-service/getVendorProduct",
+      "/api/catalogue-quotes-service/getVendorService",
+      "/api/catalogue-quotes-service/upsertProduct",
+      "/api/catalogue-quotes-service/upsertService",
+      "/api/catalogue-quotes-service/setProductStock",
+      "/api/catalogue-quotes-service/uploadProductImage",
+      "/api/catalogue-quotes-service/getProductImages",
+      // "Add many at once": the checked list, a batch at a time.
+      "/api/catalogue-quotes-service/bulkUpload",
     ]);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);

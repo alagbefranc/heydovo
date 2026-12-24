@@ -1,0 +1,49 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // analytics-service (docs/BUILD_PLAN.md step 20): a queue consumer and one daily job. Internal:
+  // no route, never on workers.dev, no entrypoint yet (admin-service's reads wait for a contract).
+  // The top level is local development only (made-up ids).
+  // No queue is bound yet, consumer or producer (CLAUDE.md, Open items): the two inbox queues and
+  // TO_USER_SERVICE go in together, so an erasure answer never waits in the outbox for a route.
+  "name": "heydovo-analytics-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Daily: retention, and any erasure answer the outbox still holds.
+  "triggers": { "crons": ["41 6 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to
+  // serve. PSEUDONYM_KEY_V1 … _V9 are secrets (.dev.vars locally, `wrangler secret` elsewhere).
+  "vars": {
+    "SERVICE_NAME": "analytics-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-analytics",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_analytics_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-analytics-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["41 6 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "analytics-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-analytics (svc_analytics_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "0cd80958e16d4f0b8c658adc14eda40e" }],
+    },
+  },
+}

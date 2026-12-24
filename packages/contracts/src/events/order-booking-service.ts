@@ -45,6 +45,32 @@ const bookingConsumers = [
 const slotConsumers = [...bookingConsumers, "vendor-service"] as const;
 
 /**
+ * An order's amounts as they stand when it completes, after replacements, removed items and a
+ * switch to pickup (the owner, 2026-12-23): for analytics-service, which otherwise knows only the
+ * amounts of the confirmation. Information only: the wallet never moves money because of an event.
+ * All of them, or none. No rule ties one amount to another here: a refused event would stop the
+ * order from completing.
+ */
+export const OrderFinalAmounts = z
+  .object({
+    /** Before tax. */
+    itemsSubtotalCents: Cents,
+    /** The platform's commission on that subtotal. */
+    commissionCents: Cents,
+    serviceFeeCents: Cents,
+    /** The delivery fee of the summary, which the customer paid; 0 for a pickup. */
+    deliveryFeeShownCents: Cents,
+    /** What the customer agreed to pay on top when the courier cost more than the cap (D-022). */
+    deliveryExtraPaidCents: Cents,
+    /**
+     * The courier's whole fee as it was booked; absent for a pickup. The net delivery subsidy is
+     * this less the two delivery amounts above (below 0 when the courier cost less).
+     */
+    courierFeeCents: Cents.optional(),
+  })
+  .meta({ id: "OrderFinalAmounts" });
+
+/**
  * Minutes after a slot starts before the pro may mark the customer a no-show, and only from
  * ON_THE_WAY (D-166 item 7). A constant: no setting holds it.
  */
@@ -134,7 +160,8 @@ export const orderBookingEvents = defineEvents({
     consumers: ["agent-orchestrator", voider],
     /**
      * `pickupCode` is here for pickup orders only, and this is the one time it leaves the service.
-     * A consumer sends it in the chat message and never logs or stores it (§16).
+     * A consumer sends it in the chat message and never logs or stores it (§16). So this event
+     * never goes to analytics-service, which gets its two times on `order.completed`.
      */
     data: order.extend({
       readyAt: IsoUtc,
@@ -146,7 +173,22 @@ export const orderBookingEvents = defineEvents({
   },
   "order.collected": { producers, consumers: afterOrder, data: order, shape: "documented" },
   "order.delivered": { producers, consumers: afterOrder, data: order, shape: "documented" },
-  "order.completed": { producers, consumers: afterOrder, data: order, shape: "documented" },
+  "order.completed": {
+    producers,
+    consumers: afterOrder,
+    /** All three additive and optional (the owner, 2026-12-23), for analytics-service. */
+    data: order.extend({
+      finalAmounts: OrderFinalAmounts.optional(),
+      /** When the store marked it ready, as `order.ready` said. */
+      readyAt: IsoUtc.optional(),
+      /**
+       * When the store was expected to have it ready. Absent when order-booking-service holds no
+       * such time: never one made up for the on-time figure, which then leaves the order out.
+       */
+      promisedReadyAt: IsoUtc.optional(),
+    }),
+    shape: "documented",
+  },
   "order.cancelled": {
     producers,
     consumers: ["agent-orchestrator", "notification-service", "analytics-service", voider],
@@ -154,9 +196,12 @@ export const orderBookingEvents = defineEvents({
     data: order.extend({ by: CancelledBy, reason: text(300), refundCents: Cents }),
     shape: "documented",
   },
+  // analytics-service counts bookings from three of these events: confirmed, completed, cancelled
+  // (the owner, 2026-12-23, additive). None carries a booking's amounts. It drops the free-text
+  // `reason` of a cancellation on arrival: never stored, never logged.
   "booking.confirmed": {
     producers,
-    consumers: slotConsumers,
+    consumers: [...slotConsumers, "analytics-service"],
     data: booking.extend({
       userId: Uuid,
       vendorId: Uuid,
@@ -195,10 +240,15 @@ export const orderBookingEvents = defineEvents({
     }),
     shape: "designed",
   },
-  "booking.completed": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
+  "booking.completed": {
+    producers,
+    consumers: [...bookingConsumers, "analytics-service"],
+    data: booking,
+    shape: "mixed",
+  },
   "booking.cancelled": {
     producers,
-    consumers: slotConsumers,
+    consumers: [...slotConsumers, "analytics-service"],
     data: booking.extend({
       by: CancelledBy,
       reason: text(300),
@@ -237,6 +287,33 @@ export const orderBookingEvents = defineEvents({
       quoteCents: PositiveCents,
       extraCents: PositiveCents,
       extraSummaryHash: SummaryHash,
+      replyBy: IsoUtc,
+    }),
+    shape: "designed",
+  },
+  "delivery.no_courier": {
+    producers,
+    consumers: ["agent-orchestrator"],
+    /**
+     * No courier can be had for a ready order (D-241): agent-orchestrator texts the customer the
+     * `delivery.no_courier` template and matches the answer, pickup or cancel, in code; it comes back
+     * through `chooseOverCapOption`. Not `delivery.over_cap`: no fee went up. Once per order, and
+     * never beside an open over-cap offer; a courier booked meanwhile closes it. The two amounts are the card's share (D-159), for the message only: the wallet never moves money because
+     * of an event.
+     */
+    data: z.object({
+      orderId: Uuid,
+      ref: OrderRef,
+      userId: Uuid,
+      /** What picking it up gives back: the delivery fee and its tax, and any extra paid. */
+      pickupRefundCents: Cents,
+      /** What cancelling gives back: everything. */
+      cancelRefundCents: Cents,
+      /**
+       * 2 hours after the offer (the owner, 2026-12-24). Until then we keep looking for a courier;
+       * with no answer by then the order is cancelled and refunded in full, and Hey Dovo pays the
+       * store.
+       */
       replyBy: IsoUtc,
     }),
     shape: "designed",

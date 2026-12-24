@@ -10,7 +10,7 @@ import {
 import { MESSAGES } from "../src/lib/i18n";
 import { seedVendorPerson } from "./db";
 import { createAuth } from "../src/worker/supabase-auth";
-import { REAL_PORT, type Person, asOwnClient, totp } from "./stack";
+import { earlyInTheMinute, REAL_PORT, type Person, asOwnClient, totp } from "./stack";
 
 /**
  * Sign-in end to end on the real stack (global-setup.ts): Supabase Auth checks the password, the
@@ -82,15 +82,25 @@ for (const lang of ["en", "fr"] as const) {
     await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}`, {
       timeout: 30_000,
     });
-    await expect(page.getByRole("heading", { level: 1, name: "Épicerie Lavoie" })).toBeVisible();
-    await expect(page.getByText(t.status_approved, { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: t.home_none })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(
+      page.getByText("Épicerie Lavoie", { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+    // Approved, with no opening hours: closed to customers for now.
+    await expect(
+      page.getByText(t.pillClosed, { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
     // The signed-in moment, once.
     await expect(page.getByText(t.welcomeTitle)).toBeVisible();
     await expectAccessible(page);
     await expectNoBlue(page);
     await expectNoCspViolations(page, csp);
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1, name: "Épicerie Lavoie" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: t.home_none })).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(page.getByText(t.welcomeTitle)).toHaveCount(0);
     const cookies = await sessionCookies(context);
     for (const name of ["__Host-vp-at", "__Host-vp-rt"]) {
@@ -103,6 +113,38 @@ for (const lang of ["en", "fr"] as const) {
     expect(await page.evaluate(() => document.cookie)).toBe("");
   });
 }
+
+test("another person signing in finds nothing the last one kept on this device (D-207)", async ({
+  page,
+  context,
+}) => {
+  const KEPT = ["vp-draft-business", "vp-draft-where", "vp-draft-catalogue", "vp-group"];
+  const keep = () =>
+    page.evaluate((keys) => {
+      for (const key of keys) localStorage.setItem(key, "kept");
+    }, KEPT);
+  const left = () =>
+    page.evaluate((keys) => keys.filter((key) => localStorage.getItem(key) !== null), KEPT);
+  // The session ends without "Sign out", as when it idles out: nobody is on the page any more.
+  const ends = async () => {
+    await page.goto("/robots.txt");
+    await context.clearCookies();
+  };
+  const ama = await seedVendorPerson({ storeName: "Ama Foods" });
+  await signIn(page, ama);
+  await keep();
+  await ends();
+  await signIn(page, ama);
+  expect(await left()).toEqual(KEPT);
+  await ends();
+  // A wrong password is nobody yet: nothing goes.
+  const kofi = await seedVendorPerson({ storeName: "Kofi Repairs" });
+  await passwordStep(page, { email: kofi.email, password: "wrong-password-123" });
+  await expect(page.getByText(en.errCredentials).first()).toBeVisible({ timeout: 30_000 });
+  expect(await left()).toEqual(KEPT);
+  await signIn(page, kofi);
+  expect(await left()).toEqual([]);
+});
 
 test("a wrong password and an unknown email get the same one message", async ({ page }) => {
   const person = await seedVendorPerson();
@@ -148,7 +190,9 @@ test("a sign-in without an authenticator (AAL1) is refused and leaves no session
 test("a session revoked at Supabase Auth ends here at the next step", async ({ page, context }) => {
   const person = await seedVendorPerson();
   await signIn(page, person);
-  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: en.home_none })).toBeVisible({
+    timeout: 30_000,
+  });
   const access = (await sessionCookies(context))["__Host-vp-at"]?.value;
   if (access === undefined) throw new Error("no access cookie");
   // Sign out everywhere at Supabase Auth itself (as "sign out all devices" or staff would).
@@ -176,13 +220,10 @@ test("signing out ends the session at Supabase Auth too", async ({ page, context
   // The cookie holds the idle deadline, then the token.
   const refresh = before["__Host-vp-rt"]?.value.replace(/^\d+\./, "");
   expect(refresh).toMatch(/^[^.]+$/);
-  // Sign out is in the account pill's menu (the sidebar's, or the page's on a phone).
-  await page
-    .getByRole("button", { name: /Corner Market/ })
-    .filter({ visible: true })
-    .first()
-    .click();
-  await page.getByRole("menuitem", { name: en.signOut }).click();
+  // Sign out is at the menu's foot (on a phone the menu opens from More).
+  const more = page.getByRole("button", { name: en.navMore });
+  if (await more.isVisible()) await more.click();
+  await page.getByRole("button", { name: en.signOut }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/en\/sign-in\?r=out$/, { timeout: 30_000 });
   await expect(page.getByText(en.noticeOut)).toBeVisible();
   expect(await sessionCookies(context)).toEqual({});
@@ -264,7 +305,7 @@ test("an expired access token is renewed from the refresh token, both rotated (r
   const before = await sessionCookies(context);
   await context.clearCookies({ name: "__Host-vp-at" });
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: en.home_none })).toBeVisible({
     timeout: 30_000,
   });
   const after = await sessionCookies(context);
@@ -282,7 +323,7 @@ test("a link from another site lands signed in, through one same-origin bounce (
   await page.goto("about:blank");
   await page.setContent(`<a href="http://localhost:${String(REAL_PORT)}/en">open</a>`);
   await page.getByRole("link", { name: "open" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: en.home_none })).toBeVisible({
     timeout: 30_000,
   });
   await expect(page).toHaveURL(/\/en$/);
@@ -295,6 +336,7 @@ test("the 31st auth request in a minute from one client is refused (review H1)",
   // project is its own client: the two run at once and would otherwise share one budget.
   const ip = info.project.name === "chromium-mobile-390" ? "10.255.255.31" : "10.255.255.32";
   const statuses: number[] = [];
+  await earlyInTheMinute();
   for (let i = 0; i < 31; i += 1) {
     const res = await page.request.post("/auth/sign-in", {
       headers: {
@@ -348,6 +390,7 @@ test("no authenticator (TWO_FACTOR_REQUIRED) shows under the password field (red
 
 test("the per-account rate limit shows under the password field (redesign)", async ({ page }) => {
   const person = await seedVendorPerson();
+  await earlyInTheMinute();
   // Ten wrong sign-ins for this account from another client use up its minute.
   for (let i = 0; i < 10; i += 1) {
     await page.request.post("/auth/sign-in", {

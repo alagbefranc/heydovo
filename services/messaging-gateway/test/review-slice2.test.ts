@@ -26,6 +26,7 @@ import {
   memoryStore,
   NOW,
   NUMBER,
+  OUR_NUMBER,
   signedRequest,
   telnyxId,
   PROFILE_ID,
@@ -73,6 +74,7 @@ function sendDeps(): SendDeps {
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     sender,
     templates: {},
+    ownNumbers: [OUR_NUMBER],
   };
 }
 
@@ -114,6 +116,7 @@ async function webhookDeps(overrides: Partial<WebhookDeps> = {}): Promise<Webhoo
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     profileId: PROFILE_ID,
     media: mediaDeps(),
+    ownNumbers: [OUR_NUMBER],
     ...overrides,
   };
 }

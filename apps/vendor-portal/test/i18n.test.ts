@@ -4,7 +4,9 @@ import {
   MESSAGES,
   SUPPORT_EMAIL,
   applyErrorText,
+  applyFailure,
   errorText,
+  isApplyOutage,
   isLang,
   noticeText,
   signUpErrorText,
@@ -98,6 +100,68 @@ describe("what a refused application says (step 1, D-023)", () => {
   it("says anything else is worth a retry, and that nothing was lost", () => {
     expect(applyErrorText("en", "UNAVAILABLE")).toBe(MESSAGES.en.errApplyUnavailable);
     expect(applyErrorText("fr", "SOMETHING_NEW")).toBe(MESSAGES.fr.errApplyUnavailable);
+  });
+});
+
+describe("step 1 when apply keeps failing on our side", () => {
+  const id = "7f3c2a10-9b1e-4c57-8a40-1d2e3f4a5b6c";
+
+  it("reads a first failure as a blip: try again, nothing lost, no reference", () => {
+    for (const lang of ["en", "fr"] as const) {
+      expect(applyFailure(lang, "UNAVAILABLE", 1, id)).toEqual({
+        title: MESSAGES[lang].errApplyUnavailable,
+      });
+    }
+  });
+
+  it("says plainly it is our problem on the second failure, with support and the request id", () => {
+    for (const lang of ["en", "fr"] as const) {
+      for (const failures of [2, 5]) {
+        const said = applyFailure(lang, "UNAVAILABLE", failures, id);
+        expect(said.title).toBe(MESSAGES[lang].errApplyOutage);
+        expect(said.detail).toContain(SUPPORT_EMAIL);
+        // The reference is its own piece, so the page can keep it whole on one line.
+        expect(said.ref).toBe(id);
+        expect(said.detail).not.toContain(id);
+      }
+    }
+    // An answer nobody mapped (a new code, a 500) is an outage too.
+    expect(applyFailure("en", "INTERNAL_ERROR", 2, id).title).toBe(MESSAGES.en.errApplyOutage);
+  });
+
+  it("counts an answer of ours it cannot name, never a call that did not arrive", () => {
+    expect(isApplyOutage({ status: 503, code: "UNAVAILABLE" })).toBe(true);
+    expect(isApplyOutage({ status: 500, code: "INTERNAL_ERROR" })).toBe(true);
+    // No answer at all is as likely the person's own connection: never "our side".
+    expect(isApplyOutage({ status: 0, code: "UNAVAILABLE" })).toBe(false);
+    expect(isApplyOutage({ status: 429, code: "RATE_LIMITED" })).toBe(false);
+    expect(isApplyOutage({ status: 400, code: "CAPTCHA_FAILED" })).toBe(false);
+  });
+
+  it("still gives support's address when the answer carried no id", () => {
+    const said = applyFailure("en", "UNAVAILABLE", 3, undefined);
+    expect(said.title).toBe(MESSAGES.en.errApplyOutage);
+    expect(said.detail).toContain(SUPPORT_EMAIL);
+    expect(said.detail).not.toMatch(/\{|undefined|:$/);
+    expect(said.ref).toBeUndefined();
+  });
+
+  it("keeps a refusal it can name as it was, however often it comes", () => {
+    expect(applyFailure("en", "RATE_LIMITED", 4, id)).toEqual({
+      title: MESSAGES.en.errRateLimited,
+    });
+    expect(applyFailure("fr", "VALIDATION_FAILED", 2, id)).toEqual({
+      title: MESSAGES.fr.errApplyFields,
+    });
+  });
+
+  it("uses no technical word", () => {
+    for (const lang of ["en", "fr"] as const) {
+      const said = applyFailure(lang, "UNAVAILABLE", 2, undefined);
+      expect(`${said.title} ${said.detail ?? ""}`).not.toMatch(
+        /\b(error|erreur|server|serveur|503|request|requête|unavailable|id)\b/i,
+      );
+    }
   });
 });
 

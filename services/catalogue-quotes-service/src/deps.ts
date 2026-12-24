@@ -7,6 +7,7 @@ import type { z } from "zod";
 import { hex } from "./lib/bytes";
 import type { Logger } from "./lib/logger";
 import { refuse } from "./refuse";
+import type { RestrictedWords } from "./restricted-words";
 import type { Actor, Store, Tx } from "./store";
 
 /** vendor-service as this service calls it (packages/sdk client; its caller table). */
@@ -25,6 +26,22 @@ export interface Embedder {
   embed(text: string, log: Logger): Promise<number[]>;
 }
 
+/**
+ * Re-encodes a photo to the two copies kept (D-209): `large` for a customer's message, `small` a
+ * square for the portal's own pages, both JPEG. Undefined when the bytes are not a picture that can
+ * be read; throws when the service itself fails (its own error, with a numeric `code`).
+ */
+export interface Pictures {
+  encode(bytes: Uint8Array): Promise<{ large: Uint8Array; small: Uint8Array } | undefined>;
+}
+
+/** The private product-images bucket. */
+export interface PhotoStorage {
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  get(key: string): Promise<Uint8Array | undefined>;
+  delete(keys: readonly string[]): Promise<void>;
+}
+
 export interface Deps {
   store: Store;
   now: () => number;
@@ -32,6 +49,10 @@ export interface Deps {
   vendors: Vendors;
   /** Without it (the model is [CONFIRM]) search is full text only and jobs wait. */
   embedder: Embedder | undefined;
+  pictures: Pictures;
+  photos: PhotoStorage;
+  /** The words for age-restricted goods (src/restricted-words.ts). */
+  restricted: RestrictedWords;
 }
 
 /**
@@ -64,6 +85,32 @@ export const vendorActor = (actor: VendorActorIn): Actor => ({
  */
 export function mayWrite(actor: VendorActorIn, roles: readonly string[]): void {
   if (actor.vendorStatus !== "approved" || !roles.includes(actor.role)) throw refuse("FORBIDDEN");
+}
+
+/**
+ * May this actor act on this location? An owner on every location of its own store, whatever its
+ * staff record lists (D-199: the record vendor-service makes at `apply` lists none); a manager and
+ * staff only on the locations of their record. For an owner this says nothing about whose location
+ * it is: a product's own row does, or `ownLocation` for one named in the input.
+ */
+export const inScope = (actor: VendorActorIn, locationId: string): boolean =>
+  actor.role === "owner" || actor.locationIds.includes(locationId);
+
+/**
+ * NOT_FOUND unless the location named is the store's own. vendor-service has the store's locations;
+ * a manager's come from it already, on the verified actor, so only an owner's is asked about. Never
+ * called inside a database transaction.
+ */
+export async function ownLocation(
+  deps: Pick<Deps, "vendors">,
+  actor: VendorActorIn,
+  locationId: string,
+  correlationId: string,
+): Promise<void> {
+  if (!inScope(actor, locationId)) throw refuse("NOT_FOUND");
+  if (actor.role !== "owner") return;
+  const store = await deps.vendors.getVendor({ vendorId: actor.vendorId }, { correlationId });
+  if (!store.locations.some((l) => l.locationId === locationId)) throw refuse("NOT_FOUND");
 }
 
 /** The envelope actor of a vendor's action: the staff member and the door it came through. */
@@ -107,21 +154,31 @@ export async function requestHash(input: Record<string, unknown>): Promise<strin
 }
 
 /**
+ * The lock (`Tx.lockKey`) a customer's quote request and the closing of their account both take, so
+ * one waits for the other: a request that comes first is there for the closing to erase, and one
+ * that comes second finds the account closed. One order: a request takes its key's lock, then this
+ * one, before it touches a quote; a closing takes only this one, before any row.
+ */
+export const closingLock = (userId: string): [method: string, key: string] => ["closing", userId];
+
+/**
  * A keyed write (golden rule 9): a retry with the same key and the same input answers what the
  * first answered and changes nothing; the same key with another input is IDEMPOTENCY_KEY_REUSED;
- * a refusal records nothing. `work` runs in the transaction that records the answer, under a lock
- * on the key, as `actor` (RLS).
+ * a refusal records nothing. `prepare` (a call to another service) runs outside any transaction and
+ * only when the key is new; `work` runs in the transaction that records the answer, under a lock on
+ * the key, as `actor` (RLS).
  */
-export async function keyedWrite<T>(
+export async function keyedWrite<T, P = undefined>(
   deps: Pick<Deps, "store">,
   options: {
     actor: Actor;
     method: string;
     input: Record<string, unknown> & { idempotencyKey: string };
-    work: (tx: Tx) => Promise<T>;
+    prepare?: () => Promise<P>;
+    work: (tx: Tx, prepared: P) => Promise<T>;
   },
 ): Promise<T> {
-  const { actor, method, input } = options;
+  const { actor, method, input, prepare } = options;
   const hash = await requestHash(input);
   const owner =
     actor.kind === "user"
@@ -129,16 +186,24 @@ export async function keyedWrite<T>(
       : actor.kind === "vendor"
         ? { vendorId: actor.vendorId }
         : {};
+  const replay = async (tx: Tx): Promise<{ response: T } | undefined> => {
+    const prior = await tx.keyed(method, input.idempotencyKey);
+    if (prior === undefined) return undefined;
+    if (prior.requestHash !== hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
+    return { response: prior.response as T };
+  };
+  if (prepare !== undefined) {
+    const first = await deps.store.tx(actor, replay);
+    if (first !== undefined) return first.response;
+  }
+  const prepared = (prepare === undefined ? undefined : await prepare()) as P;
   return deps.store.tx(
     actor,
     async (tx) => {
       await tx.lockKey(method, input.idempotencyKey);
-      const prior = await tx.keyed(method, input.idempotencyKey);
-      if (prior !== undefined) {
-        if (prior.requestHash !== hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
-        return prior.response as T;
-      }
-      const response = await options.work(tx);
+      const prior = await replay(tx);
+      if (prior !== undefined) return prior.response;
+      const response = await options.work(tx, prepared);
       await tx.putKeyed(method, input.idempotencyKey, owner, {
         requestHash: hash,
         response: JSON.parse(JSON.stringify(response)) as unknown,

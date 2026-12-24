@@ -96,7 +96,7 @@ pg("D-131 item 2: the agent's door confirms only a summary marked shown (real da
   const agentConfirm = (t: PgT, draftId: string, summaryHash: string) =>
     t.h.requestConfirmationMarked({ draftId, summaryHash, idempotencyKey: key("c") }, meta());
 
-  it("unmarked: SUMMARY_CHANGED, nothing asked or changed; Meta Muse's door is unchanged", async () => {
+  it("unmarked: SUMMARY_CHANGED on the agent's door, nothing asked or changed; the plain method asks for no mark", async () => {
     const t = pgSetup();
     const d = await draft(t, { fulfilment: "pickup" });
     expect((await refusal(agentConfirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");

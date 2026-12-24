@@ -14,9 +14,11 @@ import {
   memoryStore,
   NOW,
   NUMBER,
+  OUR_NUMBER,
   signedRequest,
   telnyxId,
   PROFILE_ID,
+  withoutIds,
 } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
@@ -36,6 +38,7 @@ beforeEach(async () => {
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     profileId: PROFILE_ID,
     media: mediaDeps(),
+    ownNumbers: [OUR_NUMBER],
   };
 });
 
@@ -271,6 +274,15 @@ describe("the source tag (ref <tag>)", () => {
 });
 
 describe("secrets (docs/ALGORITHMS.md §15) before anything is stored or published", () => {
+  it("withoutIds takes out ids and hashes only: the same digits anywhere else stay", () => {
+    const id = "01a2a61c-72af-4b02-a686-4111709366ec";
+    const hash = `4111${"0a".repeat(30)}`;
+    expect(withoutIds({ id, key: `${id}:received`, hash })).not.toContain("4111");
+    for (const text of ["4111", "4111 1111 1111 1111", "a4111", `${id} 4111`, "4111".repeat(16)]) {
+      expect(withoutIds({ id, text }), text).toContain("4111");
+    }
+  });
+
   it("hides a card number and reports it", async () => {
     await send(inbound({ text: "card 4111 1111 1111 1111 thanks" }));
     expect(received()[0]?.["textRedacted"]).toBe("card [REDACTED_CARD] thanks");
@@ -278,7 +290,7 @@ describe("secrets (docs/ALGORITHMS.md §15) before anything is stored or publish
     expect(ofType("security.secret_exposed").map((e) => e.data)).toEqual([
       { phoneE164: NUMBER, kind: "card" },
     ]);
-    expect(JSON.stringify(store)).not.toContain("4111");
+    expect(withoutIds(store)).not.toContain("4111");
     checkContracts();
   });
 
@@ -442,7 +454,7 @@ describe("review fixes (M1-M5, L1-L7)", () => {
     await send(inbound({ text: "my pin is (ref 4821)" }));
     await send(inbound({ text: "(ref a4821) hello" }));
     expect(store.inbound.map((r) => r.sourceTag)).toEqual([undefined, undefined, undefined]);
-    for (const digits of ["4111", "4821"]) expect(JSON.stringify(store)).not.toContain(digits);
+    for (const digits of ["4111", "4821"]) expect(withoutIds(store)).not.toContain(digits);
   });
 
   it("M3: a chunked body with no content-length is read only up to the cap", async () => {
@@ -549,7 +561,7 @@ describe("review fixes (M1-M5, L1-L7)", () => {
         body: { suggestion_response: { postback_data: "my pin 4821", text: "ok" } },
       }),
     );
-    expect(JSON.stringify(store)).not.toContain("4821");
+    expect(withoutIds(store)).not.toContain("4821");
     await send(
       inbound({
         type: "WHATSAPP",

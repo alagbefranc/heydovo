@@ -41,7 +41,9 @@ import {
   Uuid,
 } from "../common/primitives";
 import type { ServiceName } from "../common/services";
+import { ClientUnlinkReason } from "../events/mcp-connector-service";
 import { defineMethods, viaLink, viaStaffSession, viaVendorSession } from "./define";
+import { McpScope } from "./mcp-connector-service";
 
 /**
  * auth-security-service: OTP, PIN, secure links, approvals, action codes, blocks and session
@@ -131,6 +133,31 @@ export const AUTH_AGENT_ENTRYPOINT = {
   boundBy: readonly ServiceName[];
   methods: readonly string[];
   linkPurposes: readonly LinkPurpose[];
+};
+
+/**
+ * auth-security's entrypoint for Meta Muse's connector (the owner's decision of 2026-12-23;
+ * docs/ALGORITHMS.md §24): linking a customer, whether a link still works, ending one, and the
+ * check of digits typed to Muse (§15, §23). It takes no PIN and no link token, and makes no link but
+ * `startClientLink`'s own page. Not built yet; to be bound by mcp-connector-service alone. The
+ * connector is also still a `createSecureLink` caller for `muse_link`
+ * (SECURE_LINK_PURPOSES_BY_CALLER), from before this entrypoint and on none: that goes when
+ * `startClientLink` is built.
+ */
+export const AUTH_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: [
+    "startClientLink",
+    "redeemClientLink",
+    "getClientAccess",
+    "endClientLink",
+    "checkSecretExposure",
+  ],
+} as const satisfies {
+  name: string;
+  boundBy: readonly ServiceName[];
+  methods: readonly string[];
 };
 
 /**
@@ -233,6 +260,21 @@ export const StoreName = z
   .meta({ id: "StoreName" });
 
 /**
+ * A linked client's name ("Meta Muse") where we show it to a customer: on the page that links it and
+ * in our texts (`sendClientLink`, `muse.unlinked`). The client chose it, so it is held to what a
+ * store's name may hold: no web address, phone number or hidden character. 60 characters.
+ */
+export const ClientName = StoreName.max(60).meta({ id: "ClientName" });
+
+const ClientScopes = z.array(McpScope).min(1).max(2);
+
+/** SHA-256, lower-case hex, of the random cookie the connector set in the browser that began linking. */
+const BrowserHash = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .meta({ id: "BrowserHash" });
+
+/**
  * What a vendor's one-tap link page names (D-090): the action, the order's short ref (ready only)
  * and the store. Display text the caller of `createVendorActionLink` passed; never authority.
  */
@@ -264,6 +306,8 @@ export const LinkView = z.object({
    * replaced" and offers neither the PIN nor an answer. A hash, not a secret.
    */
   summaryHash: SummaryHash.optional(),
+  /** Additive (2026-12-23): on a `muse_link`, who asks to be linked and what it may then do (§24). */
+  clientLink: z.object({ clientName: ClientName, scopes: ClientScopes }).optional(),
 });
 
 const LinkCreated = z.object({ linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc });
@@ -289,7 +333,17 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         refId: Uuid.optional(),
         amountCents: PositiveCents.optional(),
         summaryHash: SummaryHash.optional(),
+        /**
+         * Additive (2026-12-23), a `pin_approve` link only: the linked client that started the order
+         * (§24), so `verifyPin` counts it against that client's first 24 hours. Until auth-security
+         * counts it, a call that names one is UNAVAILABLE.
+         */
+        clientId: Uuid.optional(),
         idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => input.clientId === undefined || input.purpose === "pin_approve", {
+        message: "Only a pin_approve link names the client that started the order",
+        path: ["clientId"],
       })
       .refine(boundAsItsPurpose, {
         message:
@@ -308,7 +362,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitiveOutput: ["url"],
     shape: "mixed",
-    note: "Each caller may create only its own purposes (SECURE_LINK_PURPOSES_BY_CALLER). D-166, D-169: `final_price` and `late_cancel` (order-booking's) are bound to a booking (`refType: booking`) and its summary hash; they live BOOKING_LINK_MINUTES. A `final_price` link's `amountCents` is exactly the extra (the new total less what was approved), present only when the price is higher and the PIN approves it (a saved card pays: `getFinalQuote`'s `needsPin`); a link payer's link has no amount even when the price is higher, since the difference is paid by its own pay link (D-184 item 2: bookings are link-only, so today no `final_price` link carries one). With no amount its `verifyPin` is INVALID_TRANSITION. A `late_cancel` link's amount is the amount kept. Minting a `final_price` link voids that booking's earlier `final_price` links (a revised price, D-166 item 21), so only the newest price's page works; auth-security does this (its Task 3 PR). Neither is made while Frozen (ACCOUNT_FROZEN), and a freeze voids both with the other open links. The PIN states (locked, reset required, post-reset hold) do not refuse a `final_price` link, so the customer can always see and decline the price; its `verifyPin` refuses as on `pin_approve`. Each is used up once its step is answered (`consumeSecureLinks`).",
+    note: "Each caller may create only its own purposes (SECURE_LINK_PURPOSES_BY_CALLER). D-166, D-169: `final_price` and `late_cancel` (order-booking's) are bound to a booking (`refType: booking`) and its summary hash; they live BOOKING_LINK_MINUTES. A `final_price` link's `amountCents` is exactly the extra (the new total less what was approved), present only when the price is higher and the PIN approves it (a saved card pays: `getFinalQuote`'s `needsPin`); a link payer's link has no amount even when the price is higher, since the difference is paid by its own pay link (D-184 item 2: bookings are link-only, so today no `final_price` link carries one). With no amount its `verifyPin` is INVALID_TRANSITION. A `late_cancel` link's amount is the amount kept. Minting a `final_price` link voids that booking's earlier `final_price` links (a revised price, D-166 item 21), so only the newest price's page works; auth-security does this (its Task 3 PR). Neither is made while Frozen (ACCOUNT_FROZEN), and a freeze voids both with the other open links. The PIN states (locked, reset required, post-reset hold) do not refuse a `final_price` link, so the customer can always see and decline the price; its `verifyPin` refuses as on `pin_approve`. Each is used up once its step is answered (`consumeSecureLinks`). `clientId` (2026-12-23): until auth-security counts it against that client's first 24 hours, a call that names one is UNAVAILABLE and makes no link, so no order from Meta Muse can be confirmed without its cap.",
   },
 
   consumeSecureLinks: {
@@ -375,14 +429,19 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       userId: Uuid,
       refType: RefType.optional(),
       refId: Uuid.optional(),
-    }).refine((v) => (v.purpose === "vendor_action") === (v.vendorAction !== undefined), {
-      message: "A vendor_action link names its action and store; no other link does",
-      path: ["vendorAction"],
-    }),
+    })
+      .refine((v) => (v.purpose === "vendor_action") === (v.vendorAction !== undefined), {
+        message: "A vendor_action link names its action and store; no other link does",
+        path: ["vendorAction"],
+      })
+      .refine((v) => v.clientLink === undefined || v.purpose === "muse_link", {
+        message: "Only a muse_link names a client",
+        path: ["clientLink"],
+      }),
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "mixed",
-    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN), the ref is the order of a ready link, `locale` is the one the link was created with and `vendorAction` names the action, the order's short ref and the store (display text from the creator, D-090); nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`.",
+    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN), the ref is the order of a ready link, `locale` is the one the link was created with and `vendorAction` names the action, the order's short ref and the store (display text from the creator, D-090); nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`. For a `muse_link` (2026-12-23) `clientLink` names the client and what it asks for. Whoever typed a phone number opened that page, so until the texted code is verified it answers no `firstName` and the same `pinState` for every number, one without an account included. For a number with no account, `userId` is an id made for that link that belongs to nobody: the gateway keeps it to itself as any other and never shows it to the page. Nothing may tell the two cases apart: no answer, error or timing, here or in `startOtp`, `verifyOtp` and `verifyPin` on that link.",
   },
 
   createVendorActionLink: {
@@ -669,12 +728,16 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken }),
+    input: z.strictObject({
+      token: LinkToken,
+      /** Additive (D-241): one per tap of "Email me a code", as on `startOtp`. */
+      idempotencyKey: IdempotencyKey.optional(),
+    }),
     output: z.object({ expiresAt: IsoUtc }),
     errors: ["OTP_SEND_LIMIT", "RATE_LIMITED", "LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "designed",
-    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
+    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. The same `idempotencyKey` on the same link answers the live code's `expiresAt`, and sends and counts nothing (D-241; accepted and not used until auth-security's own change). Without a key every call sends a code, as before. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
   },
 
   /**
@@ -929,8 +992,21 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       savedCardId: Uuid.optional(),
       pointsUsed: z.int().min(0).max(3).optional(),
     }),
-    /** The page learns only that it worked. The approval travels in `pin.verified`, never to a browser. */
-    output: Ack,
+    /**
+     * The page learns only that it worked. The approval travels in `pin.verified`, never to a
+     * browser. Additive (2026-12-23), a `muse_link` only: `clientLinkResult`, the one-time result
+     * the page hands to the connector to finish linking (`redeemClientLink`).
+     */
+    output: z
+      .object({
+        ok: z.literal(true),
+        clientLinkResult: OneTimeSecret.optional(),
+        clientLinkExpiresAt: IsoUtc.optional(),
+      })
+      .refine((v) => (v.clientLinkResult === undefined) === (v.clientLinkExpiresAt === undefined), {
+        message: "A result comes with its expiry",
+        path: ["clientLinkResult"],
+      }),
     errors: [
       "PIN_INCORRECT",
       "OTP_REQUIRED",
@@ -946,8 +1022,9 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "INVALID_TRANSITION",
     ],
     sensitive: ["token", "pin"],
+    sensitiveOutput: ["clientLinkResult"],
     shape: "documented",
-    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102), but on a `pin_approve` link the card is required by behaviour: a call without `savedCardId` is refused with VALIDATION_FAILED before the PIN is read, so every approval names the card the page showed and none leaves the choice to the wallet (D-156 owner amendment 2026-12-07, item 5). With points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold. D-166 (additive purposes): a `final_price` link approves a booking's final price above the amount already approved, on a saved card: the card is required as on `pin_approve`, points are refused (none on bookings, item 12), and the approval's amount is the extra the link is bound to (the wallet holds it as `part: final_extra`); the first-spend code rules apply as on `pin_approve`. D-169 M1: the PIN is taken on a `final_price` link only when its price is higher, so the link carries the extra as its `amountCents`; a link without an amount (the price is within what was approved: the page never asks for the PIN) answers INVALID_TRANSITION before the PIN is read. order-booking acts on `pin.verified` (purpose `final_price`) only when its `amountCents` equals the current price's `extraCents` and its `summaryHash` is the current price's, for the current revision; any other is dropped, nothing held. Once the price is answered, or its wait ends (24 hours, or D-165's hold deadline, whichever first), order-booking uses the link up (`consumeSecureLinks`), so this answers LINK_USED; past its 24 hours it is LINK_EXPIRED. A `late_cancel` link asks every customer for the PIN (D-079 items 2, 3), link payers included: card and points are refused (VALIDATION_FAILED), and its approval only tells order-booking to cancel with the amount kept (nothing is held or redeemed). A `late_cancel` never asks for the first-spend code (OTP_REQUIRED): nothing is spent, and `startOtp` takes no `late_cancel` link (D-169 L5). Every approval's `pin.verified` names the link's `purpose`; while the PIN is locked, reset-required or under a SIM-change block the late cancel waits or goes to support (D-081 C14).",
+    note: "`clientLinkResult` (2026-12-23) is on a `muse_link` only, after the texted code and the PIN: it lives 60 seconds, is used once and works only for the browser that began the linking. The page posts it to the connector and never puts it in an address. Every other link answers `ok` alone, and a `muse_link` answers UNAVAILABLE until auth-security's own step. `savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102), but on a `pin_approve` link the card is required by behaviour: a call without `savedCardId` is refused with VALIDATION_FAILED before the PIN is read, so every approval names the card the page showed and none leaves the choice to the wallet (D-156 owner amendment 2026-12-07, item 5). With points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold. D-166 (additive purposes): a `final_price` link approves a booking's final price above the amount already approved, on a saved card: the card is required as on `pin_approve`, points are refused (none on bookings, item 12), and the approval's amount is the extra the link is bound to (the wallet holds it as `part: final_extra`); the first-spend code rules apply as on `pin_approve`. D-169 M1: the PIN is taken on a `final_price` link only when its price is higher, so the link carries the extra as its `amountCents`; a link without an amount (the price is within what was approved: the page never asks for the PIN) answers INVALID_TRANSITION before the PIN is read. order-booking acts on `pin.verified` (purpose `final_price`) only when its `amountCents` equals the current price's `extraCents` and its `summaryHash` is the current price's, for the current revision; any other is dropped, nothing held. Once the price is answered, or its wait ends (24 hours, or D-165's hold deadline, whichever first), order-booking uses the link up (`consumeSecureLinks`), so this answers LINK_USED; past its 24 hours it is LINK_EXPIRED. A `late_cancel` link asks every customer for the PIN (D-079 items 2, 3), link payers included: card and points are refused (VALIDATION_FAILED), and its approval only tells order-booking to cancel with the amount kept (nothing is held or redeemed). A `late_cancel` never asks for the first-spend code (OTP_REQUIRED): nothing is spent, and `startOtp` takes no `late_cancel` link (D-169 L5). Every approval's `pin.verified` names the link's `purpose`; while the PIN is locked, reset-required or under a SIM-change block the late cancel waits or goes to support (D-081 C14).",
   },
 
   verifyVaultPin: {
@@ -1018,7 +1095,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   getSpendAllowance: {
     kind: "read",
     callers: ["order-booking-service"],
-    input: z.strictObject({ userId: Uuid }),
+    /** `clientId` (additive, 2026-12-23): the linked client that started the order (§24). */
+    input: z.strictObject({ userId: Uuid, clientId: Uuid.optional() }),
     /** `capped`: wallet approvals up to `remainingCents` until `until`. `blocked`: none at all. */
     output: z.object({
       walletApprovals: z.enum(["allowed", "capped", "blocked"]),
@@ -1028,6 +1106,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     }),
     errors: ["NOT_FOUND"],
     shape: "designed",
+    note: "With `clientId` the answer also counts that client's first 24 hours (§24): PIN-approved card holds it started share one cap, and the smaller of the two caps is the one answered. Without it, exactly as before. auth-security refuses `clientId` (VALIDATION_FAILED) until its own step.",
   },
 
   redeemApproval: {
@@ -1243,6 +1322,94 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["UNAVAILABLE"],
     sensitive: ["candidates"],
     shape: "documented",
+  },
+
+  /**
+   * Begins linking Meta Muse to a customer (§24). The connector's own sign-in page has the number the
+   * customer typed and the client's name and scopes; the answer is our secure page (`muse_link`),
+   * where that customer types the texted code and then the PIN. The connector sends the browser
+   * there and gives the address to nobody else.
+   */
+  startClientLink: {
+    kind: "write",
+    callers: ["mcp-connector-service"],
+    input: z.strictObject({
+      phoneE164: E164,
+      clientName: ClientName,
+      /** What the page shows and the PIN approves: `read` alone when the customer chose Read Only. */
+      scopes: ClientScopes,
+      browserHash: BrowserHash,
+      locale: Locale,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
+    errors: ["RATE_LIMITED"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "The same answer whether or not the number has an account, and whatever its state (a block, a locked PIN): only the page says so, and only once the texted code is verified. A number with no account gets a page that behaves the same and no text. RATE_LIMITED counts per number and per browser.",
+  },
+
+  /**
+   * Finishes linking: the connector exchanges the page's one-time result for the customer, from the
+   * browser that began it. Only then does the connector issue tokens.
+   */
+  redeemClientLink: {
+    kind: "write",
+    // The result is single-use: a repeat is LINK_INVALID and the customer links again.
+    idempotency: "token",
+    callers: ["mcp-connector-service"],
+    input: z.strictObject({ result: OneTimeSecret, browserHash: BrowserHash }),
+    output: z.object({
+      userId: Uuid,
+      /** The link's own id: what `client.linked`, the clients page and every later call name. */
+      clientId: Uuid,
+      clientName: ClientName,
+      scopes: ClientScopes,
+      linkedAt: IsoUtc,
+    }),
+    errors: ["LINK_INVALID"],
+    sensitive: ["result"],
+    shape: "designed",
+    note: "LINK_INVALID is the one answer for an unknown, used or expired result (60 seconds), one from another browser, and an account blocked since the PIN. Only the result's SHA-256 is kept.",
+  },
+
+  /** Whether a linked client may act now. The connector asks before every tool call. */
+  getClientAccess: {
+    kind: "read",
+    callers: ["mcp-connector-service"],
+    input: z.strictObject({ userId: Uuid, clientId: Uuid }),
+    /**
+     * `linked`: with these scopes. `paused`: not now (a frozen account, a block); the link stays.
+     * `ended`: unlinked, unused for 90 days, a closed account, or never this customer's.
+     */
+    output: z
+      .object({
+        state: z.enum(["linked", "paused", "ended"]),
+        scopes: ClientScopes.optional(),
+      })
+      .refine((v) => (v.state === "linked") === (v.scopes !== undefined), {
+        message: "Scopes only while linked",
+        path: ["scopes"],
+      }),
+    errors: [],
+    shape: "designed",
+    note: "Never says why: a client is not told of a freeze or a block. Marked `read` although it keeps the time of the last use (for the 90 days): asking again changes nothing else. While it cannot be answered (UNAVAILABLE) the connector refuses the tool.",
+  },
+
+  /** Ends a link. From then on `getClientAccess` answers `ended`, whatever tokens are still about. */
+  endClientLink: {
+    kind: "write",
+    callers: ["mcp-connector-service"],
+    input: z.strictObject({
+      userId: Uuid,
+      clientId: Uuid,
+      reason: ClientUnlinkReason,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "NOT_FOUND for a client that is not that customer's. One already ended answers `ok`. Works while the account is frozen or blocked.",
   },
 
   getCommandPolicy: {

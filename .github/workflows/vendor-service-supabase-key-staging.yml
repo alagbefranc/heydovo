@@ -1,6 +1,6 @@
 name: vendor-service Supabase key (staging)
 
-# D-206: gives staging's vendor-service its Worker secret SUPABASE_SECRET_KEY, the one it needs
+# D-254: gives staging's vendor-service its Worker secret SUPABASE_SECRET_KEY, the one it needs
 # beside the var SUPABASE_URL for `apply` and `getPayoutContact` (docs/ENV.md). The key is a
 # Supabase secret API key of its own, named `vendor_service` on the staging project, so it can be
 # replaced without touching any other key. It is made (or, on a rerun, read again) through
@@ -129,7 +129,7 @@ jobs:
           fi
           if [ "$count" = "0" ]; then
             # The body Supabase's own dashboard and platform guide send for a secret key.
-            answer="$(jq -n --arg name "$KEY_NAME" '{type: "secret", name: $name, description: "vendor-service on staging: two Auth admin calls (D-206)", secret_jwt_template: {role: "service_role"}}' \
+            answer="$(jq -n --arg name "$KEY_NAME" '{type: "secret", name: $name, description: "vendor-service on staging: two Auth admin calls (D-254)", secret_jwt_template: {role: "service_role"}}' \
               | call POST "${keys}?reveal=true" -H 'content-type: application/json' --data-binary @-)"
             want="201 200" did="made"
           else

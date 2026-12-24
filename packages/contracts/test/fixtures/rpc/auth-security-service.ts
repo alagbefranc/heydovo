@@ -87,11 +87,24 @@ const staffBound = {
 } as const;
 const sessionErrors = [{ jwt: "not-a-jwt" }, {}, { jwt, role: "owner" }];
 
+/** The one-time result of linking Meta Muse: patterned, never a real one. */
+const linkResult = "D".repeat(43);
+const startLink = {
+  phoneE164: sample.phone,
+  clientName: "Meta Muse",
+  scopes: ["read", "order"] as ("read" | "order")[],
+  browserHash: "ab".repeat(32),
+  locale: "en" as const,
+  idempotencyKey: key,
+};
+
 export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = {
   createSecureLink: {
     input: {
       valid: [
         approveLink,
+        // An order Meta Muse started names its linked client (2026-12-23).
+        { ...approveLink, clientId: id(41) },
         { purpose: "setup", userId: sample.userId, idempotencyKey: key },
         { ...approveLink, purpose: "final_price", refType: "booking", refId: sample.bookingId },
         { ...approveLink, purpose: "late_cancel", refType: "booking", refId: sample.bookingId },
@@ -128,6 +141,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { ...approveLink, amountCents: 0 },
         { purpose: "admin", userId: sample.userId, idempotencyKey: key },
         { purpose: "setup", userId: sample.userId },
+        // Only an approval is counted against a client.
+        { purpose: "setup", userId: sample.userId, clientId: id(41), idempotencyKey: key },
       ],
     },
     output: {
@@ -208,8 +223,18 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           userId: sample.staffId,
           vendorAction: { action: "pause", storeName: "Main St" },
         },
+        {
+          ...view,
+          purpose: "muse_link",
+          amountCents: undefined,
+          refType: undefined,
+          refId: undefined,
+          clientLink: { clientName: "Meta Muse", scopes: ["read", "order"] },
+        },
       ],
       invalid: [
+        { ...view, clientLink: { clientName: "Meta Muse", scopes: ["read"] } },
+        { ...view, purpose: "muse_link", clientLink: { clientName: "Meta Muse", scopes: [] } },
         { ...view, vendorAction: { action: "accept", storeName: "Main St" } },
         // vendorAction exactly for a vendor_action link.
         { ...view, vendorAction: { action: "pause", storeName: "Main St" } },
@@ -804,8 +829,15 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   startEmailCode: {
     input: {
-      valid: [{ token }],
-      invalid: [{}, { token, userId: sample.userId }, { token, email: "person@example.com" }],
+      // Without a key, as every page sends it today (D-241).
+      valid: [{ token }, { token, idempotencyKey: key }],
+      invalid: [
+        {},
+        { token, userId: sample.userId },
+        { token, email: "person@example.com" },
+        { token, idempotencyKey: "" },
+        { idempotencyKey: key },
+      ],
     },
     output: {
       valid: [{ expiresAt: sample.later }],
@@ -977,7 +1009,19 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { token, pin: "4821", savedCardId: "pm_123" },
       ],
     },
-    output: { valid: [{ ok: true }], invalid: [{}, { approvalId: sample.approvalId }] },
+    output: {
+      valid: [
+        { ok: true },
+        // A muse_link only (2026-12-23).
+        { ok: true, clientLinkResult: linkResult, clientLinkExpiresAt: sample.later },
+      ],
+      invalid: [
+        {},
+        { approvalId: sample.approvalId },
+        { ok: true, clientLinkResult: linkResult },
+        { ok: true, clientLinkResult: "short", clientLinkExpiresAt: sample.later },
+      ],
+    },
   },
   verifyVaultPin: {
     input: {
@@ -1016,7 +1060,10 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     output: { valid: [created], invalid: [{}, { ...created, expiresAt: "soon" }] },
   },
   getSpendAllowance: {
-    input: { valid: [{ userId: sample.userId }], invalid: [{}, { userId: sample.phone }] },
+    input: {
+      valid: [{ userId: sample.userId }, { userId: sample.userId, clientId: id(41) }],
+      invalid: [{}, { userId: sample.phone }, { userId: sample.userId, clientId: "muse" }],
+    },
     output: {
       valid: [
         { walletApprovals: "allowed" },
@@ -1306,6 +1353,72 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { results: ["none", "none", "none", "none"] },
       ],
     },
+  },
+  startClientLink: {
+    input: {
+      valid: [startLink, { ...startLink, scopes: ["read"], locale: "fr" }],
+      invalid: [
+        { ...startLink, phoneE164: "416-555-0121" },
+        { ...startLink, scopes: [] },
+        { ...startLink, scopes: ["admin"] },
+        { ...startLink, browserHash: undefined },
+        { ...startLink, clientName: "Muse at evil.example" },
+        { ...startLink, idempotencyKey: undefined },
+        // Linking never starts from a customer's id: the connector does not know it yet.
+        { ...startLink, userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ url: created.url, expiresAt: sample.later }],
+      invalid: [{ expiresAt: sample.later }, { url: created.url }],
+    },
+  },
+  redeemClientLink: {
+    input: {
+      valid: [{ result: linkResult, browserHash: startLink.browserHash }],
+      invalid: [
+        { result: linkResult },
+        { browserHash: startLink.browserHash },
+        { result: "short", browserHash: startLink.browserHash },
+        { result: linkResult, browserHash: startLink.browserHash, userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          userId: sample.userId,
+          clientId: id(41),
+          clientName: "Meta Muse",
+          scopes: ["read", "order"],
+          linkedAt: sample.time,
+        },
+      ],
+      invalid: [{}, { userId: sample.userId, clientId: id(41) }],
+    },
+  },
+  getClientAccess: {
+    input: {
+      valid: [{ userId: sample.userId, clientId: id(41) }],
+      invalid: [{ userId: sample.userId }, { clientId: id(41) }],
+    },
+    output: {
+      valid: [{ state: "linked", scopes: ["read"] }, { state: "paused" }, { state: "ended" }],
+      invalid: [{ state: "linked" }, { state: "ended", scopes: ["read"] }, { state: "frozen" }],
+    },
+  },
+  endClientLink: {
+    input: {
+      valid: [
+        { userId: sample.userId, clientId: id(41), reason: "owner", idempotencyKey: key },
+        { userId: sample.userId, clientId: id(41), reason: "erasure", idempotencyKey: key },
+      ],
+      invalid: [
+        { clientId: id(41), reason: "owner", idempotencyKey: key },
+        { userId: sample.userId, clientId: id(41), reason: "bored", idempotencyKey: key },
+        { userId: sample.userId, clientId: id(41), reason: "owner" },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}, { ok: false }] },
   },
   getCommandPolicy: {
     input: { valid: [{ phoneE164: sample.vendorPhone }], invalid: [{}, { phoneE164: "0167" }] },

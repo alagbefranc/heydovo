@@ -1,6 +1,6 @@
 # GlossGenius → Hey Dovo vendor portal: screen-for-screen mapping
 
-Research only (2026-12-08). Source: Refero site 830 (glossgenius.com), web. Every flow id 9925–9987 is GlossGenius (9931 and 9937 belong to another site); 9920–9924 and 9988+ are other sites. Screens: each flow at https://refero.design/flows/<id> (screens are not stored in the repo).
+**Since D-207 (2026-12-23)** sign-in, sign-up and the setup follow Understory and Airbnb, and the dashboard will follow Understory: this file stays the reference for opening hours (flow 9970) and for what the others lack. Research only (2026-12-08). Source: Refero site 830 (glossgenius.com), web. Every flow id 9925–9987 is GlossGenius (9931 and 9937 belong to another site); 9920–9924 and 9988+ are other sites. Screens: each flow at https://refero.design/flows/<id> (screens are not stored in the repo).
 
 Per-screen measurements (Refero's screen specs: layout, sizes, radii, shadows, type) for the first 20 screens: docs/design/VENDOR_PORTAL_GLOSSGENIUS_SPECS.md. Refero has no style (token or code system) for GlossGenius; styles cover marketing sites only.
 
@@ -10,7 +10,7 @@ Ground rules applied throughout (from apps/vendor-portal/CLAUDE.md, docs/design/
 - **Vendors never take payment in the portal.** Customers pay on our secure pages, and only wallet-payments-service moves money. So checkout, cash, tips, the card terminal, gift cards, invoices, refunds and financing have no equivalent.
 - **No AI features** without the owner's OK. That rules out "Genius AI" email writing, the AI Growth Analyst, AI suggested services and "Generate description".
 - Customer data: first name, items, and the address only when needed. **Never phone numbers.** GlossGenius's client list with email and phone cannot be copied.
-- Astryx components only. Ink sketches on empty and failure screens; no photographs. Funnel Display for the one headline.
+- Astryx components only. Pictures are D-207's photographs (people over painted colour, objects), no longer sketches or illustrations. Funnel Display for the one headline.
 
 Common GlossGenius patterns we adopt everywhere (these are the "feel"):
 1. **App shell**: a light left sidebar (icon and label, collapsible groups with an indented submenu), a top-left account or location pill, and a help "?" at the top right. The page sits in a white rounded panel on a grey canvas.

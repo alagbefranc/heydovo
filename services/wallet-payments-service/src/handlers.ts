@@ -2,6 +2,7 @@ import { RpcMeta, walletPaymentsMethods } from "@heydovo/contracts";
 import type { KnownErrorCode } from "@heydovo/contracts";
 
 import { getChargebackCase, submitChargebackEvidence } from "./chargebacks";
+import { errorType, sqlState } from "./deps";
 import type { Deps } from "./deps";
 import { alertLapsingHolds } from "./lapse";
 import { AppError } from "./lib/errors";
@@ -67,16 +68,14 @@ const METHODS: Record<Method, Work> = {
   runPayouts,
   createConnectOnboardingLink,
   closeWallet: (deps, input: { userId: string }) => closeWallet(deps, input),
-  getVendorStatement: (deps, input: Parameters<typeof getVendorStatement>[1]) =>
-    getVendorStatement(deps, input),
+  getVendorStatement,
   getCheckoutUrl: (deps, input: Parameters<typeof getCheckoutUrl>[1]) =>
     getCheckoutUrl(deps, input),
   getPaymentSession: (deps, input: Parameters<typeof getPaymentSession>[1]) =>
     getPaymentSession(deps, input),
   listVendorPayouts: (deps, input: Parameters<typeof listVendorPayouts>[1]) =>
     listVendorPayouts(deps, input),
-  getVendorEarnings: (deps, input: Parameters<typeof getVendorEarnings>[1]) =>
-    getVendorEarnings(deps, input),
+  getVendorEarnings,
   getChargebackCase: (deps, input: { caseId: string }) => getChargebackCase(deps, input),
   submitChargebackEvidence,
   // The Vault (D-156; src/vault.ts).
@@ -94,12 +93,6 @@ const ANY_METHOD: readonly string[] = [
   "IDEMPOTENCY_KEY_REUSED",
   "UNAVAILABLE",
 ];
-
-const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
 
 export function createHandlers(deps: Deps) {
   async function call(method: Method, work: Work, input: unknown, meta: unknown): Promise<unknown> {
@@ -133,7 +126,7 @@ export function createHandlers(deps: Deps) {
       }
       log.error("failed", {
         method,
-        errorType: error instanceof Error ? error.name : typeof error,
+        errorType: errorType(error),
         sqlState: sqlState(error),
       });
       throw refuse("UNAVAILABLE");
@@ -158,7 +151,7 @@ export function createHandlers(deps: Deps) {
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDaily: (correlationId: string) => runDaily(deps, deps.logger(correlationId)),
     /** Every minute: open links on our pay page past their expiry are voided (D-152). */
-    sweepLinks: (correlationId: string) => sweepLinks(deps, correlationId),
+    sweepLinks: (correlationId: string, at = deps.now()) => sweepLinks(deps, correlationId, at),
     /**
      * Every minute, at the cron's scheduled time: authorisations still held within 48 hours of
      * their lapse, and once a day those past it, told to ops (D-165).

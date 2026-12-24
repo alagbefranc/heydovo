@@ -46,6 +46,19 @@ export async function expectAccessible(page: Page): Promise<void> {
   expect(
     results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
   ).toEqual([]);
+  // Text in the very colour of its background is no violation to axe, only undecided ("equalRatio"):
+  // nobody can read it, so it fails here. The code step's input is see-through on purpose: it lies
+  // over the six boxes that show its digits.
+  const unseen = results.incomplete
+    .filter((rule) => rule.id === "color-contrast")
+    .flatMap((rule) => rule.nodes)
+    .filter((node) => !node.html.includes("vp-otp__input"))
+    .filter((node) =>
+      node.any.some(
+        (check) => (check.data as { messageKey?: string } | null)?.messageKey === "equalRatio",
+      ),
+    );
+  expect(unseen.map((node) => node.target.join(" "))).toEqual([]);
 }
 
 /**
@@ -137,6 +150,26 @@ export async function expectNoBlue(page: Page): Promise<void> {
   });
   if ((await page.locator("input").count()) > 0) expect(autofill).toBe(true);
 }
+
+/**
+ * Chooses from a list that opens (Astryx's Selector), once it has opened. A click on an option that
+ * still moves is tried again, and Playwright then scrolls the page by force: the list moves on, the
+ * click lands beside it, and that closes the list for good.
+ */
+export async function pick(select: Locator, name: string): Promise<void> {
+  await select.click();
+  const option = select.page().getByRole("option", { name, exact: true });
+  await expect(option).toBeVisible();
+  await option.evaluate(async (el) => {
+    const moving = el.closest("[popover]")?.getAnimations({ subtree: true }) ?? [];
+    await Promise.allSettled(moving.map((one) => one.finished));
+  });
+  await option.click();
+}
+
+/** One step of Home's setup list, by its name. */
+export const stepOf = (page: Page, name: string): Locator =>
+  page.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
 
 /** The message sits under its field, and the field points at it (aria-describedby). */
 export async function expectErrorUnder(field: Locator, message: Locator): Promise<void> {

@@ -18,8 +18,8 @@ import { seedVendorPerson } from "./db";
  *   Turnstile as its captcha (Cloudflare's always-pass test secret) and TOTP MFA on;
  * - in front of it, what Supabase's API gateway does and only that: `/auth/v1/*` to GoTrue, and an
  *   `apikey` header required (the publishable key). A small Node server here;
- * - api-gateway, auth-security-service, vendor-service and order-booking-service as their real
- *   Workers, each under its own `wrangler dev` from its own folder and committed config, beside
+ * - api-gateway, auth-security-service, vendor-service, order-booking-service and
+ *   wallet-payments-service as their real Workers, each under its own `wrangler dev` from its own folder and committed config, beside
  *   this app's real Worker build; they bind through Wrangler's local dev registry. No Cloudflare credential reaches a child.
  * The browser loads Cloudflare's real Turnstile widget with the always-pass site key.
  * Without Docker every test is skipped with the reason (E2E_REAL_SKIP); in CI that is an error.
@@ -223,12 +223,16 @@ export default async function setup(): Promise<() => Promise<void>> {
     const authSvcPassword = hex(16);
     const vendorPassword = hex(16);
     const ordersPassword = hex(16);
+    const walletPassword = hex(16);
+    const cataloguePassword = hex(16);
     const authDbPassword = hex(16);
     execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
       input: `alter role svc_auth_app password '${authSvcPassword}';
               alter role svc_vendor_app password '${vendorPassword}';
               alter role svc_orders_app password '${ordersPassword}';
+              alter role svc_wallet_app password '${walletPassword}';
+              alter role svc_catalogue_app password '${cataloguePassword}';
               alter role supabase_auth_admin password '${authDbPassword}';`,
       stdio: "pipe",
     });
@@ -426,13 +430,34 @@ export default async function setup(): Promise<() => Promise<void>> {
         db("svc_vendor_app", vendorPassword),
       ],
       [
-        // The Orders page (D-198): the list and the vendor actions. Its other peers (wallet,
-        // delivery, catalogue) are not started: a wallet step it cannot take stays pending, and a
-        // courier it cannot book is left for the sweep (src/settle.ts, src/vendor.ts).
+        // The Orders page (D-198): the list and the vendor actions. Its peers delivery and
+        // catalogue are not started: a courier it cannot book is left for the sweep (src/vendor.ts).
+        // A seeded order has no hold in the wallet, so its money steps stay pending (src/settle.ts).
         "order-booking-service",
         REAL_PORT + 4,
         { LOG_LEVEL: "info", PICKUP_ATTEMPT_KEY: hex(32) },
         db("svc_orders_app", ordersPassword),
+      ],
+      [
+        // Home's week (D-207): getVendorEarnings reads Postgres only. The Stripe values are made up,
+        // of the shape the Worker checks at start; nothing here reaches Stripe.
+        "wallet-payments-service",
+        REAL_PORT + 5,
+        {
+          LOG_LEVEL: "info",
+          STRIPE_SECRET_KEY: `rk_test_${hex(12)}`,
+          STRIPE_WEBHOOK_SECRET: `whsec_${hex(12)}`,
+          STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_${hex(12)}`,
+        },
+        db("svc_wallet_app", walletPassword),
+      ],
+      [
+        // Products, Menu and Services (D-210): its own bucket and Cloudflare Images are wrangler's
+        // local ones, so a photo is really stored, resized and read back.
+        "catalogue-quotes-service",
+        REAL_PORT + 6,
+        { LOG_LEVEL: "info" },
+        db("svc_catalogue_app", cataloguePassword),
       ],
     ];
     for (const [service, servicePort, values, database] of services) {
@@ -471,8 +496,12 @@ export default async function setup(): Promise<() => Promise<void>> {
         ...baseEnv,
         ENVIRONMENT: "local",
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
-        // The Orders page's flag (D-198), on for the tests.
+        // The Orders page's flag (D-198), the catalogue's (D-210), "Add many at once"'s (D-224) and
+        // Earnings' (D-228), on for the tests.
         NEXT_PUBLIC_VP_ORDERS_ENABLED: "true",
+        NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true",
+        NEXT_PUBLIC_VP_IMPORT_ENABLED: "true",
+        NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

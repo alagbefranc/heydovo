@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(247);
+select plan(270);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -23,6 +23,7 @@ select plan(247);
 \set card_2 00000000-0000-7000-8000-00000000c832
 \set tx_1 00000000-0000-7000-8000-00000000c841
 \set tx_2 00000000-0000-7000-8000-00000000c842
+\set tx_3 00000000-0000-7000-8000-00000000c843
 \set refund_1 00000000-0000-7000-8000-00000000c851
 \set refund_2 00000000-0000-7000-8000-00000000c852
 \set refund_3 00000000-0000-7000-8000-00000000c853
@@ -853,44 +854,64 @@ select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_
 
 -- Refunds (§12, §20) --------------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
-  array[:'refund_1', :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '500', '0', now()::text]),
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[:'refund_1', :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '500', '0', now()::text, null]),
   '1'::jsonb, 'REFUND_INSERT_SQL');
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
-  array[:'refund_2', :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '500', '0', now()::text]),
-  '"23505"'::jsonb, 'one refund per ref, reason and item, whatever the key (§20)');
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[:'refund_2', :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '500', '0', now()::text, null]),
+  '"23505"'::jsonb, 'one refund per ref, reason, item and part, whatever the key (§20)');
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
-  array[:'refund_2', :'hold_1', :'user_a', 'order', :'order_1', null, 'wallet_close', '500', '0', now()::text]),
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[:'refund_2', :'hold_1', :'user_a', 'order', :'order_1', null, 'wallet_close', '500', '0', now()::text, null]),
   '"23514"'::jsonb, 'only the contract''s reason kinds');
 select is(pg_temp.w($sql$select count(*)::int as count,
   coalesce(sum(amount_cents), 0)::bigint as cents from wallet.refunds
   where user_id = $1 and reason_kind = 'item_issue' and created_at >= $2$sql$, :'sys', array[:'user_a', (now() - interval '30 days')::text]),
   '[{"count": 1, "cents": 500}]'::jsonb, 'PHOTO_REFUNDS_SQL');
-select is(jsonb_array_length(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, reason_kind, amount_cents,
-  points_returned, created_at from wallet.refunds
+select is(jsonb_array_length(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, part, reason_kind,
+  amount_cents, points_returned, created_at from wallet.refunds
   where ref_type = $1 and ref_id = $2 order by created_at, id$sql$, :'as_v', array['order', :'order_1'])), 1,
   'REFUNDS_FOR_SQL: the vendor sees the refund on its own sale');
-select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, reason_kind, amount_cents,
-  points_returned, created_at from wallet.refunds
+select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, part, reason_kind,
+  amount_cents, points_returned, created_at from wallet.refunds
   where ref_type = $1 and ref_id = $2 order by created_at, id$sql$, :'as_w', array['order', :'order_1']), '[]'::jsonb, 'another vendor does not');
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format('update wallet.refunds set amount_cents = 1 where id = %L', :'refund_1')),
   '42501', 'a refund is never changed');
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
-  array[:'refund_3', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text]),
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[:'refund_3', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text, null]),
   '1'::jsonb, 'REFUND_INSERT_SQL: a goodwill refund');
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
-  array[:'refund_4', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text]),
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[:'refund_4', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text, null]),
   '1'::jsonb, 'a second goodwill refund on the same ref is its own refund (only its key repeats it)');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '300', '0', now()::text, 'delivery_extra']),
+  '1'::jsonb, 'the courier extra''s refund for the same reason is a refund of its own (0052, D-223)');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'item_issue', '300', '0', now()::text, 'delivery_extra']),
+  '"23505"'::jsonb, 'and it too is given once');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'delivery_failed', '300', '0', now()::text, 'final_extra']),
+  '"23514"'::jsonb, 'only a booking has a final extra to give back');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'delivery_failed', '300', '0', now()::text, 'tip']),
+  '"23514"'::jsonb, 'a refund names only a payment a hold can name');
 
 -- Dovo Points (§6, D-089) ---------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.points_entries (id, user_id, kind, points,
@@ -998,35 +1019,73 @@ select is(pg_temp.w($sql$select stripe_account_id from wallet.connect_accounts w
 select is(pg_temp.w($sql$select vendor_id from wallet.connect_accounts where stripe_account_id = $1$sql$, :'sys', array['acct_probeVendor1']), jsonb_build_array(jsonb_build_object('vendor_id', :'vendor_v')), 'CONNECT_VENDOR_SQL: the vendor a connected account belongs to');
 select is(pg_temp.w($sql$select vendor_id from wallet.connect_accounts where stripe_account_id = $1$sql$, :'as_v', array['acct_probeVendor1']), '[]'::jsonb, 'a vendor cannot look up connected accounts');
 select is(pg_temp.w($sql$insert into wallet.payouts (id, vendor_id, period_from, period_to,
-  amount_cents, status, created_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'sys',
-  array[:'payout_1', :'vendor_v', '2026-11-23', '2026-11-29', '3800', 'pending', now()::text]), '1'::jsonb, 'PAYOUT_INSERT_SQL');
+  amount_cents, status, created_at, claimed_at) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+  array[:'payout_1', :'vendor_v', '2026-11-23', '2026-11-29', '3800', 'pending', now()::text, now()::text]), '1'::jsonb, 'PAYOUT_INSERT_SQL');
 select is(pg_temp.w($sql$insert into wallet.payouts (id, vendor_id, period_from, period_to,
-  amount_cents, status, created_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'sys',
-  array[gen_random_uuid()::text, :'vendor_v', '2026-11-23', '2026-11-29', '3800', 'pending', now()::text]), '"23505"'::jsonb,
+  amount_cents, status, created_at, claimed_at) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'vendor_v', '2026-11-23', '2026-11-29', '3800', 'pending', now()::text, now()::text]), '"23505"'::jsonb,
   'one payout per vendor and period');
 select is(pg_temp.w($sql$update wallet.payouts set status = $2, stripe_transfer_id = $3,
-  sent_at = $4, amount_cents = $5 where id = $1$sql$, :'sys', array[:'payout_1', 'sent', null, now()::text, '3800']), '"23514"'::jsonb,
+  sent_at = $4, amount_cents = $5, claimed_at = $6 where id = $1$sql$, :'sys', array[:'payout_1', 'sent', null, now()::text, '3800', null]), '"23514"'::jsonb,
   'a sent payout names its transfer');
 select is(pg_temp.w($sql$update wallet.payouts set status = $2, stripe_transfer_id = $3,
-  sent_at = $4, amount_cents = $5 where id = $1$sql$, :'sys', array[:'payout_1', 'sent', 'tr_probeTransfer1', now()::text, '3700']), '1'::jsonb, 'PAYOUT_SAVE_SQL');
+  sent_at = $4, amount_cents = $5, claimed_at = $6 where id = $1$sql$, :'sys', array[:'payout_1', 'sent', 'tr_probeTransfer1', now()::text, '3700', now()::text]), '1'::jsonb, 'PAYOUT_SAVE_SQL');
 select is(pg_temp.w($sql$select id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at from wallet.payouts
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at from wallet.payouts
   where vendor_id = $1 and period_from = $2 and period_to = $3$sql$, :'sys', array[:'vendor_v', '2026-11-23', '2026-11-29']) -> 0 ->> 'period_from',
   '2026-11-23', 'PAYOUT_FOR_SQL: periods as dates');
 select is(jsonb_array_length(pg_temp.w($sql$select id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at from wallet.payouts
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at from wallet.payouts
   where vendor_id = $1 and ($2::text[] is null or status = any($2))
     and ($3::date is null or period_to >= $3) and ($4::date is null or period_from <= $4)
     and ($5::uuid is null or id < $5)
   order by id desc limit $6$sql$, :'as_v', array[:'vendor_v', '{sent}', null, null, null, '50'])), 1,
   'PAYOUTS_SQL: the vendor lists its own');
 select is(pg_temp.w($sql$select id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at from wallet.payouts
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at from wallet.payouts
   where vendor_id = $1 and ($2::text[] is null or status = any($2))
     and ($3::date is null or period_to >= $3) and ($4::date is null or period_from <= $4)
     and ($5::uuid is null or id < $5)
   order by id desc limit $6$sql$, :'as_w', array[:'vendor_v', null, null, null, null, '50']), '[]'::jsonb,
   'another vendor lists none of them');
+-- The store's owner alone reads payouts, of an approved, paused or closed store (0051).
+select is(jsonb_array_length(pg_temp.w('select id from wallet.payouts where vendor_id = $1',
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', :'vendor_v', 'vendor_role', c.role, 'vendor_status', c.status),
+    array[:'vendor_v'])), c.rows, format('payouts: the %s of a store %s reads %s', c.role, c.status, c.rows))
+from (values ('owner', 'approved', 1), ('owner', 'paused', 1), ('owner', 'closed', 1),
+  ('owner', 'pending', 0), ('manager', 'approved', 0), ('manager', 'paused', 0),
+  ('manager', 'closed', 0), ('staff', 'approved', 0)) as c(role, status, rows);
+-- What a manager keeps: the sales behind the week's earnings, and the store's payable.
+select is(jsonb_array_length(pg_temp.w('select id from wallet.holds where vendor_id = $1 and captured_at is not null',
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', :'vendor_v', 'vendor_role', 'manager', 'vendor_status', 'approved'),
+    array[:'vendor_v'])), 1, 'a manager still reads the store''s sales');
+-- The store's refund figure (the owner, 2026-12-23): what refunds took off its payable, no other posting.
+select is(pg_temp.w($sql$insert into wallet.ledger_transactions (id, kind, ref_type, ref_id,
+  entry_key, created_at) values ($1, $2, $3, $4, $5, $6)
+  on conflict (entry_key) do nothing returning id$sql$, :'sys',
+  array[:'tx_3', 'refund', 'order', :'order_1', 'refund:order:probe3', now()::text]) -> 0 ->> 'id', :'tx_3',
+  'a refund''s posting');
+select is(pg_temp.w($sql$insert into wallet.ledger_entries (transaction_id, account, amount_cents)
+  select $1, l.account, l.amount_cents
+  from jsonb_to_recordset($2::jsonb) as l(account text, amount_cents bigint)$sql$, :'sys', array[:'tx_3', jsonb_build_array(
+    jsonb_build_object('account', 'vendor_payable:' || :'vendor_v', 'amount_cents', 1900),
+    jsonb_build_object('account', 'refund_expense', 'amount_cents', 691),
+    jsonb_build_object('account', 'stripe_clearing', 'amount_cents', -2591))::text]),
+  '3'::jsonb, '... 1900 of its 2591 from the store');
+select is(pg_temp.w($sql$select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3$sql$,
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', c.vendor, 'vendor_role', c.role, 'vendor_status', c.status),
+    array['vendor_payable:' || :'vendor_v', (now() + c.starts)::text, (now() + c.starts + interval '1 day')::text]) -> 0 ->> 'refunds',
+  c.refunds, format('VENDOR_REFUNDS_SQL: %s', c.what))
+from (values (:'vendor_v', 'owner', 'approved', interval '-1 hour', '1900', 'the owner reads the store''s share'),
+  (:'vendor_v', 'manager', 'approved', interval '-1 hour', '1900', 'so does a manager (the week on Home)'),
+  (:'vendor_v', 'owner', 'closed', interval '-1 hour', '1900', 'and a closed store''s owner (D-047)'),
+  (:'vendor_v', 'staff', 'approved', interval '-1 hour', '0', 'staff read none'),
+  (:'vendor_v', 'owner', 'pending', interval '-1 hour', '0', 'nor a vendor not yet approved'),
+  (:'vendor_w', 'owner', 'approved', interval '-1 hour', '0', 'nor another store'),
+  (:'vendor_v', 'owner', 'approved', interval '-2 days', '0', 'a period before it has none'))
+  as c(vendor, role, status, starts, refunds, what);
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format('delete from wallet.payouts where id = %L', :'payout_1')),
   '42501', 'a payout is never deleted');
@@ -1078,6 +1137,9 @@ select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_
   'the money records stay (financial records)');
 
 -- Every statement of src/db.ts prepares as svc_wallet_app ----------------------------------------------
+select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3$sql$)), 'array', 'VENDOR_REFUNDS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(e.amount_cents), 0)::bigint as balance
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)$sql$)), 'array', 'BALANCE_SQL prepares');
@@ -1204,18 +1266,18 @@ select is(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, k
   '["timestamp with time zone", "timestamp with time zone", "double precision", "bigint"]'::jsonb,
   'HOLDS_LAPSING_SQL prepares: its bounds as times, the life as a number of ms, the limit');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at from wallet.payouts
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at from wallet.payouts
   where vendor_id = $1 and ($2::text[] is null or status = any($2))
     and ($3::date is null or period_to >= $3) and ($4::date is null or period_from <= $4)
     and ($5::uuid is null or id < $5)
   order by id desc limit $6$sql$)), 'array', 'PAYOUTS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, vendor_id, period_from::text as period_from, period_to::text as period_to,
-  amount_cents, stripe_transfer_id, status, created_at, sent_at from wallet.payouts
+  amount_cents, stripe_transfer_id, status, created_at, sent_at, claimed_at from wallet.payouts
   where vendor_id = $1 and period_from = $2 and period_to = $3$sql$)), 'array', 'PAYOUT_FOR_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.payouts (id, vendor_id, period_from, period_to,
-  amount_cents, status, created_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$)), 'array', 'PAYOUT_INSERT_SQL prepares');
+  amount_cents, status, created_at, claimed_at) values ($1, $2, $3, $4, $5, $6, $7, $8)$sql$)), 'array', 'PAYOUT_INSERT_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.payouts set status = $2, stripe_transfer_id = $3,
-  sent_at = $4 where id = $1$sql$)), 'array', 'PAYOUT_SAVE_SQL prepares');
+  sent_at = $4, amount_cents = $5, claimed_at = $6 where id = $1$sql$)), 'array', 'PAYOUT_SAVE_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select count(*)::int as count,
   coalesce(sum(amount_cents), 0)::bigint as cents from wallet.refunds
   where user_id = $1 and reason_kind = 'item_issue' and created_at >= $2$sql$)), 'array', 'PHOTO_REFUNDS_SQL prepares');
@@ -1244,12 +1306,12 @@ select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.points_progre
   completed_orders = excluded.completed_orders, last_completed_at = excluded.last_completed_at$sql$)), 'array', 'PROGRESS_SAVE_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select user_id, carry_cents, completed_orders, last_completed_at
   from wallet.points_progress where user_id = $1$sql$)), 'array', 'PROGRESS_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, reason_kind, amount_cents,
-  points_returned, created_at from wallet.refunds
+select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, item_id, part, reason_kind,
+  amount_cents, points_returned, created_at from wallet.refunds
   where ref_type = $1 and ref_id = $2 order by created_at, id$sql$)), 'array', 'REFUNDS_FOR_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
-  item_id, reason_kind, amount_cents, points_returned, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$)), 'array', 'REFUND_INSERT_SQL prepares');
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$)), 'array', 'REFUND_INSERT_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select set_config('app.actor_kind', $1, true),
   set_config('app.vendor_id', $2, true), set_config('app.vendor_role', $3, true),
   set_config('app.vendor_status', $4, true)$sql$)), 'array', 'SET_ACTOR_SQL prepares');

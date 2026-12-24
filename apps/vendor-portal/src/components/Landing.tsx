@@ -1,18 +1,16 @@
 "use client";
 
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Heading, Text } from "@astryxdesign/core/Text";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { HeyDovoTheme } from "@heydovo/ui";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
-import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, statusText } from "../lib/i18n";
+import { earningsHref } from "../lib/earnings";
+import { newOrders } from "../lib/home";
+import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import {
   type Group,
   type SetupSource,
@@ -21,18 +19,18 @@ import {
   portalOf,
   readApplication,
   recallGroup,
-  setupSteps,
   type StepId,
 } from "../lib/setup";
 import { readDocuments } from "../lib/documents";
 import { ordersHref } from "../lib/orders";
-import { ORDERS_TEXT } from "../lib/orders-i18n";
 import { savedSteps, whereFromSetup } from "../lib/steps";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
-import { BookingsSoon, GetStarted } from "./GetStarted";
+import { GetStarted } from "./GetStarted";
 import { StudioObject } from "./PhotoSlot";
-import { type Account, PortalShell } from "./PortalShell";
+import { PortalShell, accountOf, catalogueItem } from "./PortalShell";
+import { StoreHome } from "./StoreHome";
+import { useOrders } from "./useOrders";
 
 type View =
   | { kind: "loading" }
@@ -40,9 +38,12 @@ type View =
   | { kind: "no-store" }
   | { kind: "ready"; source: SetupSource };
 
+/** How often an open store is read again while the page is visible. */
+const STORE_MS = 60_000;
+
 /**
- * The home page in the GlossGenius shell (D-180). Before approval it is Get started; once approved,
- * slice 1's store bar and the place for the orders queue. The store comes from vendor-service
+ * Home (D-208): before approval the checklist (GetStarted), once approved the open store's day
+ * (StoreHome). The store comes from vendor-service
  * `getVendor`; a sign-in with no store yet (403 or 404, D-023: the token carries no vendor until it
  * refreshes) reads `getApplication`, and its 404 is an applicant who has not applied. A 503 also
  * tries `getApplication`: under local wrangler dev auth-security's FORBIDDEN for an applicant token
@@ -50,7 +51,8 @@ type View =
  * The niche (src/lib/setup.ts portalOf) comes from the store's category, or the answer this browser
  * kept until the token carries the store. A 401 means
  * the session is over: back to sign-in, saying so. Anything else is "try again" (UNAVAILABLE never
- * signs anyone out, docs/AUTH.md §3).
+ * signs anyone out, docs/AUTH.md §3). An open store is read again when the person comes back to the
+ * page and every STORE_MS: it can be paused by text, or by Hey Dovo, while Home shows.
  */
 export function Landing({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
@@ -62,14 +64,15 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     setWelcome(takeWelcome(window.sessionStorage));
   }, []);
 
+  const ended = useCallback((): void => {
+    window.location.assign(`/${lang}/sign-in?r=ended`);
+  }, [lang]);
+
   const load = useCallback(async (): Promise<void> => {
     setView({ kind: "loading" });
-    const ended = (): void => {
-      window.location.assign(`/${lang}/sign-in?r=ended`);
-    };
     const answer = await post("/api/vendor-service/getVendor");
     if (answer.ok) {
-      const store = readVendor(answer.body);
+      const store = readVendor(answer.body, answer.isOwner);
       // The licence card is done once the store has a document (D-195).
       const sent: StepId[] = readDocuments(answer.body).length > 0 ? ["licence"] : [];
       // Step 2 from the store itself (D-191): applied and under review only; any failure leaves
@@ -113,11 +116,27 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     }
     // 403: a sign-in that is neither an applicant nor on a store (staff of a closed store, say).
     setView(application.status === 403 ? { kind: "no-store" } : { kind: "failed" });
-  }, [lang]);
+  }, [ended]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** The latest read of an open store: an answer from before a pause or a newer read is dropped. */
+  const reads = useRef(0);
+  const reread = useCallback(async (): Promise<StoreSummary | undefined> => {
+    reads.current += 1;
+    const read = reads.current;
+    const answer = await post("/api/vendor-service/getVendor", {}, { background: true });
+    if (read !== reads.current) return undefined;
+    if (!answer.ok) {
+      if (answer.status === 401) ended();
+      return undefined;
+    }
+    const store = readVendor(answer.body, answer.isOwner);
+    if (store !== undefined) setView({ kind: "ready", source: { kind: "vendor", store } });
+    return store;
+  }, [ended]);
 
   const source = view.kind === "ready" ? view.source : undefined;
   const before = source !== undefined && isBeforeApproval(source);
@@ -129,23 +148,40 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
   }, []);
   const group =
     source?.kind === "vendor" ? (groupOf(source.store.categories) ?? remembered) : remembered;
-  const steps = before ? setupSteps(source, group, saved, stored) : undefined;
-  const setup =
-    steps === undefined
+  const { menu } = portalOf(group);
+  const store = source?.kind === "vendor" ? source.store : undefined;
+  const ordersAt = ordersHref(lang, { status: store?.status, menu, kind: store?.kind });
+  const catalogue = catalogueItem(lang, store, group);
+  const live = useOrders(ordersAt !== undefined, ended);
+  const open = store !== undefined && !before;
+  useEffect(() => {
+    if (!open) return;
+    const again = (): void => {
+      if (!document.hidden) void reread();
+    };
+    document.addEventListener("visibilitychange", again);
+    const timer = setInterval(again, STORE_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      clearInterval(timer);
+    };
+  }, [open, reread]);
+  const account =
+    source === undefined
       ? undefined
-      : { done: steps.filter((s) => s.done).length, total: steps.length };
+      : store === undefined
+        ? { name: t.accountNew, open: false, state: t.pillNotOpen }
+        : accountOf(lang, store, live.now);
 
   return (
     <PortalShell
       lang={lang}
-      account={source === undefined ? undefined : account(lang, source)}
-      setup={setup}
-      menu={portalOf(group).menu}
-      mainHref={ordersHref(lang, {
-        status: source?.kind === "vendor" ? source.store.status : undefined,
-        menu: portalOf(group).menu,
-        kind: source?.kind === "vendor" ? source.store.kind : undefined,
-      })}
+      account={account}
+      menu={menu}
+      mainHref={ordersAt}
+      catalogue={catalogue}
+      earnings={earningsHref(lang, store)}
+      waiting={newOrders(live.orders)}
     >
       <div className="vp-page">
         {view.kind === "loading" ? <LoadingStore label={t.loading} /> : null}
@@ -173,150 +209,40 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
           <EmptyState
             className="vp-state"
             headingLevel={1}
-            icon={<StudioObject name="storefront" />}
+            icon={<StudioObject name="sign" />}
             title={t.noStoreTitle}
             description={fill(t.noStoreBody, { email: SUPPORT_EMAIL })}
           />
         ) : null}
-        {source === undefined ? null : before ? (
-          <GetStarted
-            lang={lang}
-            source={source}
-            group={group}
-            storeName={source.kind === "vendor" ? source.store.name : undefined}
-            saved={saved}
-            stored={stored}
+        {welcome && source !== undefined ? (
+          <Banner
+            className="vp-welcome"
+            role="status"
+            status="success"
+            title={t.welcomeTitle}
+            description={t.welcomeBody}
           />
-        ) : source.kind === "vendor" ? (
-          <Store lang={lang} store={source.store} group={group} welcome={welcome} />
         ) : null}
+        {source === undefined ? null : before ? (
+          <GetStarted lang={lang} source={source} group={group} saved={saved} stored={stored} />
+        ) : store === undefined ? null : (
+          <StoreHome
+            lang={lang}
+            store={store}
+            group={group}
+            ordersAt={ordersAt}
+            catalogueAt={catalogue?.href}
+            live={live}
+            onReread={reread}
+            onPaused={(paused) => {
+              reads.current += 1;
+              setView({ kind: "ready", source: { kind: "vendor", store: { ...store, paused } } });
+            }}
+            onEnded={ended}
+          />
+        )}
       </div>
     </PortalShell>
-  );
-}
-
-/** The account pill: the store's name and city, and whether it takes orders now. */
-function account(lang: Lang, source: SetupSource): Account {
-  if (source.kind !== "vendor")
-    return { name: MESSAGES[lang].accountNew, place: undefined, state: "notOpen" };
-  const { store } = source;
-  const state =
-    store.status === "paused" || (store.status === "approved" && store.paused)
-      ? "paused"
-      : store.status === "approved"
-        ? "open"
-        : "notOpen";
-  return { name: store.name, place: store.city, state };
-}
-
-/** Statuses that stop the store: shown in an ink region (ink = caution, the direction's L9). */
-const CAUTION = new Set(["paused", "rejected", "closed"]);
-
-function Store({
-  lang,
-  store,
-  group,
-  welcome,
-}: {
-  lang: Lang;
-  store: StoreSummary;
-  group: Group | undefined;
-  welcome: boolean;
-}): ReactNode {
-  const t = MESSAGES[lang];
-  const portal = portalOf(group);
-  const o = ORDERS_TEXT[lang];
-  const ordersAt = ordersHref(lang, { status: store.status, menu: portal.menu, kind: store.kind });
-  const live = store.status === "approved" && !store.paused;
-  const caution = CAUTION.has(store.status);
-  const cautionBody =
-    store.status === "paused"
-      ? t.pausedBody
-      : store.status === "rejected"
-        ? t.rejectedBody
-        : t.closedBody;
-  const status =
-    store.status === "approved" && store.paused ? t.locationPaused : statusText(lang, store.status);
-  return (
-    <>
-      {welcome ? (
-        <Banner
-          className="vp-welcome"
-          role="status"
-          status="success"
-          title={t.welcomeTitle}
-          description={t.welcomeBody}
-        />
-      ) : null}
-      <header className="vp-store" aria-labelledby="vp-title">
-        <Text as="p" color="secondary" weight="medium" className="vp-kicker">
-          {t.storeLabel}
-        </Text>
-        <Heading level={1} id="vp-title" className="vp-title vp-store__name">
-          {store.name}
-        </Heading>
-        <div className="vp-store__status">
-          <Badge
-            className="vp-badge"
-            icon={<StatusDot variant={live ? "accent" : "neutral"} label="" aria-hidden />}
-            label={status}
-          />
-          {store.city === undefined ? null : (
-            <Text as="span" color="secondary">
-              {store.city}
-            </Text>
-          )}
-        </div>
-      </header>
-      {caution ? (
-        <HeyDovoTheme mode="dark">
-          <Banner
-            className="vp-caution"
-            role="status"
-            status="warning"
-            title={fill(cautionBody, { email: SUPPORT_EMAIL })}
-          />
-        </HeyDovoTheme>
-      ) : null}
-      {store.status === "under_review" || store.status === "applied" ? (
-        <Banner className="vp-notice" role="status" status="info" title={t.reviewBody} />
-      ) : null}
-      {portal.bookingsSoon ? (
-        <BookingsSoon lang={lang} />
-      ) : (
-        <section className="vp-queue" aria-labelledby="vp-queue-title">
-          <Heading level={2} id="vp-queue-title" className="vp-section-title">
-            {t[portal.menu ?? "queueTitle"]}
-          </Heading>
-          {ordersAt === undefined ? (
-            <EmptyState
-              className="vp-empty"
-              headingLevel={3}
-              icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
-              title={t.queueEmptyTitle}
-              description={t.queueEmptyBody}
-            />
-          ) : (
-            <EmptyState
-              className="vp-empty"
-              headingLevel={3}
-              icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
-              title={o.homeTitle}
-              description={o.homeBody}
-              actions={
-                <Button
-                  className="vp-btn"
-                  label={o.homeOpen}
-                  variant="secondary"
-                  size="lg"
-                  href={ordersAt}
-                />
-              }
-            />
-          )}
-        </section>
-      )}
-    </>
   );
 }
 
