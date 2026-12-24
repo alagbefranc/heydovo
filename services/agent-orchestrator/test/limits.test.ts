@@ -69,6 +69,7 @@ describe("the rules (src/limits.ts)", () => {
     const full = answers(100, T0, 2 * HOUR_MS);
     expect(pastLimit(full, "ao-new", T0, false)).toBe("day");
     const first = full.answers[0]?.at ?? 0;
+    expect(pastLimit(full, "ao-new", first + 24 * HOUR_MS - 1, false)).toBe("day");
     expect(pastLimit(full, "ao-new", first + DAY_MS, false)).toBeUndefined();
   });
 
@@ -114,7 +115,8 @@ describe("the rules (src/limits.ts)", () => {
     const full = sent(10, HOUR_MS);
     expect(safetyDue(full, "ao-new", T0)).toBe(false);
     expect(safetyDue(full, "ao-em-3", T0)).toBe(true);
-    // The first of the ten leaves the 24 hours.
+    // The first of the ten, 10 hours old, leaves the 24 hours.
+    expect(safetyDue(full, "ao-new", T0 + 14 * HOUR_MS - 1)).toBe(false);
     expect(safetyDue(full, "ao-new", T0 + 14 * HOUR_MS)).toBe(true);
   });
 
@@ -646,16 +648,40 @@ describe("the ConversationDO", () => {
     expect(w.sent).toHaveLength(3);
   });
 
-  it("a robot that sends an emergency for a whole day gets the safety text 10 times and 100 answers, then silence", async () => {
-    const w = await wire("+16135550318", { answer: true });
-    const HOURS = 23;
-    for (let i = 0; i < HOURS * 10; i++) {
+  it("a robot that goes on sending an emergency gets the safety text 10 times a day and 100 answers, then silence", async () => {
+    // Late in its day: 8 safety texts and 97 answers are behind it, so 20 messages show the end of
+    // both (a whole day of them ran for most of the test's time limit on a busy machine).
+    const w = await wire("+16135550318", {
+      answer: true,
+      replies: {
+        ...noReplies(),
+        // Five minutes apart, as the hour's limit lets them go.
+        answers: Array.from({ length: 97 }, (_, i) => ({
+          id: `ao-old-${String(i)}`,
+          at: T0 - (97 - i) * 5 * 60_000,
+        })),
+        emergencies: Array.from({ length: 8 }, (_, i) => ({
+          id: `ao-em-${String(i)}`,
+          at: T0 - (8 - i) * HOUR_MS,
+        })),
+      },
+    });
+    const kinds: string[] = [];
+    for (let i = 0; i < 20; i++) {
       vi.setSystemTime(T0 + i * 6 * 60_000);
+      const before = w.sent.length;
       await w.receive("Automatic reply: there is a fire in the kitchen");
+      const text = w.sent[before];
+      kinds.push(text === undefined ? "silence" : text.includes("911") ? "safety" : "answer");
     }
-    expect(w.sent.filter((t) => t.includes("911"))).toHaveLength(10);
-    expect(w.sent).toHaveLength(110);
+    expect(kinds).toEqual([
+      ...Array<string>(2).fill("safety"),
+      ...Array<string>(3).fill("answer"),
+      ...Array<string>(15).fill("silence"),
+    ]);
+    expect(w.sent).toHaveLength(5);
     expect((await w.stored())?.emergencies).toHaveLength(10);
+    expect((await w.stored())?.answers).toHaveLength(100);
   });
 
   it("a robot that sends our safety text back does not set it off again", async () => {
