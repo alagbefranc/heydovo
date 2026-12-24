@@ -42,6 +42,7 @@ beforeEach(async () => {
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     profileId: PROFILE_ID,
     media: mediaDeps(),
+    ownNumbers: [OUR_NUMBER],
   };
 });
 

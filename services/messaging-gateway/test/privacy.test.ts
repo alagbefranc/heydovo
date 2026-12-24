@@ -409,6 +409,7 @@ describe("a send in flight while its number is erased", () => {
         optOutKey: FAKE_OPT_OUT_HASH_KEY,
         sender,
         templates: {},
+        ownNumbers: [],
       },
       send,
       1,

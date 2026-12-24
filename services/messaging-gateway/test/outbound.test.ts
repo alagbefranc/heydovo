@@ -9,7 +9,7 @@ import type { SendDeps } from "../src/outbound";
 import type { Outgoing, Sender, SendOutcome, WhatsAppTemplate } from "../src/telnyx-send";
 import { phoneHash } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY } from "./fake-keys";
-import { capturedLogger, memoryStore, NOW, NUMBER } from "./helpers";
+import { capturedLogger, memoryStore, NOW, NUMBER, OUR_NUMBER } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
 const HOUR = 3600 * 1000;
@@ -70,6 +70,7 @@ const deps = (): SendDeps => {
     log: captured.logger,
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     sender: fake.sender,
+    ownNumbers: [OUR_NUMBER],
     templates: {
       "order.ready_pickup": {
         en: { name: "order_ready_pickup", vars: ["storeName", "totalCents"] },

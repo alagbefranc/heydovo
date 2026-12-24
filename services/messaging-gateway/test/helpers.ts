@@ -18,6 +18,8 @@ import { FAKE_SIGNING_SEED_HEX } from "./fake-keys";
 /** Fake numbers in the reserved 555-01xx range. */
 export const NUMBER = "+12045550123";
 export const OUR_NUMBER = "+12045550100";
+/** The Blooio line's own number, made up too. */
+export const LINE_NUMBER = "+12045550190";
 /** The messaging profile the fake config names (test/fake-keys.ts). */
 export const PROFILE_ID = "00000000-0000-4000-8000-0000000000aa";
 export const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
@@ -268,6 +270,34 @@ export function memoryStore(): MemoryStore {
           const row = byId(id);
           if (row !== undefined) row.providerMessageId ??= providerMessageId;
           return Promise.resolve();
+        },
+        countDay(phone, since, updates) {
+          return Promise.resolve(
+            outbound.filter(
+              (r) =>
+                r.toE164 === phone &&
+                r.createdAt > since &&
+                r.priority !== "high" &&
+                r.idempotencyKey.startsWith("ao-ev-") === updates &&
+                r.status !== "refused" &&
+                r.error !== "rate_limited",
+            ).length,
+          );
+        },
+        sendCounts(since) {
+          const per = new Map<string, number>();
+          let stopped = 0;
+          for (const r of outbound) {
+            if (r.createdAt <= since || r.status === "refused") continue;
+            if (r.error === "rate_limited") stopped += 1;
+            else per.set(r.toE164, (per.get(r.toE164) ?? 0) + 1);
+          }
+          const counts = [...per.values()];
+          return Promise.resolve({
+            total: counts.reduce((sum, count) => sum + count, 0),
+            most: Math.max(0, ...counts),
+            stopped,
+          });
         },
         releaseSend(id, token) {
           const row = byId(id);

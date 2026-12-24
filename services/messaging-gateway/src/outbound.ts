@@ -6,6 +6,7 @@ import type { LineSender } from "./blooio-send";
 import type { WhatsAppTemplates } from "./config";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
+import { DAY_MS, dailyLimit } from "./limits";
 import { maskOutbound } from "./mask-outbound";
 import type { Channel, Contact, SendResult, Store, Tx } from "./store";
 import type { Outgoing, Sender, SendOutcome, WhatsAppTemplate } from "./telnyx-send";
@@ -26,6 +27,13 @@ import { phoneHash } from "./webhook";
  *   documents no idempotency key for sends). Sends the queue gave up on are ended by the sweep
  *   (`reapSends`) with `message.failed`, never left silent; a send with no final receipt after
  *   24 h is marked `unconfirmed` and logged (`receipt_missing`), publishing nothing.
+ * - **Our own numbers.** A message to one of them is refused once (`invalid_message`), whatever its
+ *   priority: Dovo must never text itself.
+ * - **The daily stop.** One number gets at most 200 answers in 24 hours, on every channel
+ *   together, and at most 200 updates about an event (src/limits.ts `dailyLimit`): the next is
+ *   recorded `failed` (`rate_limited`), never sent and never retried. Codes, alerts and an answer
+ *   with a secure link are never stopped. Sends handled at the same moment each count before the other is recorded, so it can
+ *   be passed by the few in flight.
  * - **Opt-outs.** A `low` (non-essential) message is never sent to a number that opted out (the
  *   contract's rule), whatever the number wrote since. Anything else goes to Telnyx, which refuses
  *   a number that sent STOP with 40300 (D-111: nothing can be sent after an opt-out); only that
@@ -82,6 +90,8 @@ export interface SendDeps {
   optOutKey: string;
   sender: Sender;
   templates: WhatsAppTemplates;
+  /** Dovo's own numbers (src/config.ts `ownNumbers`): nothing is sent to one. */
+  ownNumbers: readonly string[];
   /** The Blooio iMessage line (src/blooio-send.ts), only while IMESSAGE_ENABLED is on (D-162). */
   line?: LineSender;
 }
@@ -207,11 +217,23 @@ export async function handleSend(
         await failed(tx, abandoned, "send_unknown");
         return "abandoned";
       }
+      // Refused here: recorded once with its reason, never sent and never retried.
+      const refuse = async (
+        reason: "opted_out" | "own_number" | "daily_limit",
+        error: string,
+        status: "refused" | "failed" = "refused",
+      ) => {
+        if (await tx.finishSend(id, token, { status, error, at })) await failed(tx, id, error);
+        return { refused: reason };
+      };
+      if (deps.ownNumbers.includes(to)) return refuse("own_number", "invalid_message");
       if (data.priority === "low" && (await tx.optedOutAt(hash)) !== undefined) {
-        if (await tx.finishSend(id, token, { status: "refused", error: "opted_out", at })) {
-          await failed(tx, id, "opted_out");
-        }
-        return "refused";
+        return refuse("opted_out", "opted_out");
+      }
+      const daily = dailyLimit(event.idempotencyKey, data);
+      const dayAgo = new Date(at.getTime() - DAY_MS);
+      if (daily !== undefined && (await tx.countDay(to, dayAgo, daily.updates)) > daily.limit) {
+        return refuse("daily_limit", "rate_limited", "failed");
       }
       const routed = route(
         data,
@@ -222,10 +244,7 @@ export async function handleSend(
       );
       // Blooio does not know our opt-outs: nothing on the line to an opted-out number (D-162).
       if (routed.requested === "imessage" && (await tx.optedOutAt(hash)) !== undefined) {
-        if (await tx.finishSend(id, token, { status: "refused", error: "opted_out", at })) {
-          await failed(tx, id, "opted_out");
-        }
-        return "refused";
+        return refuse("opted_out", "opted_out");
       }
       return { id, ...routed };
     });
@@ -256,8 +275,9 @@ export async function handleSend(
   }
   if (start === "done" || start === "abandoned") return "ack";
   if (start === "in_flight") return "retry";
-  if (start === "refused") {
-    log.info("send_refused", { reason: "opted_out" });
+  if ("refused" in start) {
+    if (start.refused === "opted_out") log.info("send_refused", { reason: start.refused });
+    else log.warn("send_refused", { reason: start.refused });
     return "ack";
   }
   const id = start.id;

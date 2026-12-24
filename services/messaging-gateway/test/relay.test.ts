@@ -41,13 +41,20 @@ function memoryStore() {
       return Promise.resolve(row.tokens);
     },
     daySpend: (day) => Promise.resolve(spend.get(day) ?? { reported: 0, estimated: 0 }),
-    record: (hash, day, tokens, microUsd, reported, monthStart, nextMonth) => {
+    hold: (hash, day, tokens, microUsd) => {
+      const row = usage.get(`${hash}|${day}`);
+      if (row !== undefined) row.tokens += tokens;
+      const was = spend.get(day) ?? { reported: 0, estimated: 0 };
+      spend.set(day, { ...was, estimated: was.estimated + microUsd });
+      return Promise.resolve();
+    },
+    settle: (hash, day, tokens, reported, estimated, monthStart, nextMonth) => {
       const row = usage.get(`${hash}|${day}`);
       if (row !== undefined) row.tokens += tokens;
       const was = spend.get(day) ?? { reported: 0, estimated: 0 };
       spend.set(day, {
-        reported: was.reported + (reported ? microUsd : 0),
-        estimated: was.estimated + (reported ? 0 : microUsd),
+        reported: was.reported + reported,
+        estimated: Math.max(0, was.estimated + estimated),
       });
       let month = 0;
       for (const [d, v] of spend)
@@ -300,7 +307,8 @@ describe("relayModel: failure (D-078 rule 8)", () => {
     });
     expect(s.requests.map((r) => new URL(r.url).host)).toEqual(["api.telnyx.com"]);
     expect(s.requests[0]?.init.redirect).toBe("manual");
-    expect(s.mem.spend.size).toBe(0);
+    expect(s.mem.spend.get(DAY)).toEqual({ reported: 0, estimated: 0 });
+    expect([...s.mem.usage.values()][0]?.tokens).toBe(0);
     expect(s.lines.join("\n")).toContain('"httpStatus":301');
   });
 
@@ -314,7 +322,8 @@ describe("relayModel: failure (D-078 rule 8)", () => {
       });
       expect(s.requests).toHaveLength(1);
       expect(s.lines.join("\n")).toContain(`"httpStatus":${String(status)}`);
-      expect(s.mem.spend.size).toBe(0);
+      expect(s.mem.spend.get(DAY)).toEqual({ reported: 0, estimated: 0 });
+      expect([...s.mem.usage.values()][0]?.tokens).toBe(0);
     },
   );
 
@@ -633,6 +642,36 @@ describe("relayModel: the global budget (D-060 item 7, D-078 rule 2, D-109 item 
     expect(s.alerts).toEqual([{ kind: "kill_switch_on", reason: "global_ceiling" }]);
   });
 
+  it("a call is counted as an estimate before it is made, and corrected to its real cost after", async () => {
+    const i = input();
+    const e = estimate(i);
+    let during: unknown;
+    const s = setup([ok("ok", {}, [1_000, 800])]);
+    const { fetch } = s.deps;
+    s.deps.fetch = (url, init) => {
+      during = [s.mem.spend.get(DAY), [...s.mem.usage.values()][0]?.tokens];
+      return fetch(url, init);
+    };
+    await relayModel(s.deps, i);
+    expect(during).toEqual([
+      { reported: 0, estimated: Math.ceil((e * 2_700_000 + 3_000 * 13_500_000) / 1e6) },
+      e + 3_000,
+    ]);
+    expect(s.mem.spend.get(DAY)).toEqual({
+      reported: Math.ceil(1_000 * 2.7 + 800 * 13.5),
+      estimated: 0,
+    });
+    expect([...s.mem.usage.values()][0]?.tokens).toBe(1_800);
+  });
+
+  it("the estimate made before a call never flips the kill switch nor warns of the month", async () => {
+    const s = setup([ok("ok", {}, [1, 1])]);
+    s.mem.setSpend(DAY, SHARE - 1_000);
+    s.mem.setSpend("2026-12-01", 25_000_000 - SHARE + 900);
+    expect((await relayModel(s.deps, input())).status).toBe("ok");
+    expect([...s.mem.flags.keys()]).toEqual([]);
+  });
+
   it("the kill switch refuses before anything is counted", async () => {
     const s = setup();
     s.mem.flags.set("kill_switch", "global_ceiling");
@@ -707,11 +746,41 @@ describe("relayRpc", () => {
     expect(s.requests).toHaveLength(0);
   });
 
-  it("still returns the reply when recording its spend fails, and logs it", async () => {
+  it("when a call's cost cannot be written, the model is not called at all", async () => {
     const s = setup();
-    s.deps.store.record = () => Promise.reject(new Error("db down"));
-    expect((await relayRpc(input(), meta(), () => s.deps)).status).toBe("ok");
+    s.deps.store.hold = () => Promise.reject(new Error("db down"));
+    await expect(relayRpc(input(), meta(), () => s.deps)).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("nor again, when the write fails between two tries", async () => {
+    const s = setup([{ status: 503 }]);
+    const hold = s.deps.store.hold.bind(s.deps.store);
+    let writes = 0;
+    s.deps.store.hold = (...args) => {
+      writes += 1;
+      return writes > 1 ? Promise.reject(new Error("db down")) : hold(...args);
+    };
+    await expect(relayRpc(input(), meta(), () => s.deps)).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    expect(s.requests).toHaveLength(1);
+  });
+
+  it("still returns the reply when its exact cost cannot be written: the estimate stays counted", async () => {
+    const s = setup();
+    s.deps.store.settle = () => Promise.reject(new Error("db down"));
+    const i = input();
+    expect((await relayRpc(i, meta(), () => s.deps)).status).toBe("ok");
     expect(s.lines.join("\n")).toContain("relay_record_failed");
+    const e = estimate(i);
+    expect(s.mem.spend.get(DAY)).toEqual({
+      reported: 0,
+      estimated: Math.ceil((e * 2_700_000 + 3_000 * 13_500_000) / 1e6),
+    });
+    expect([...s.mem.usage.values()][0]?.tokens).toBe(e + 3_000);
   });
 });
 

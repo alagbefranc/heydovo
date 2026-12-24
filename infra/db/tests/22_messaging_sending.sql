@@ -5,7 +5,7 @@
 -- Every row is added by this test and rolled back with it, and every assertion is filtered to
 -- those rows, so it can run on a database in use.
 \ir helpers.psql
-select plan(49);
+select plan(55);
 
 \set out_1 00000000-0000-7000-8000-00000000e001
 \set out_2 00000000-0000-7000-8000-00000000e002
@@ -98,6 +98,16 @@ insert into stmt values
   channel_requested = $4, channel_delivered = $5, provider_message_id = $6, error = $7,
   sent_at = case when $3 = 'sent' then $8::timestamptz end, claimed_at = null, claim_token = null
   where id = $1 and claim_token = $2 and status = 'sending' returning id$sql$),
+  ('day', $sql$select count(*)::int as n from messaging.outbound_messages
+  where created_at > $2 and to_e164 = $1 and priority <> 'high'
+    and (idempotency_key like 'ao-ev-%') = $3 and status <> 'refused'
+    and error is distinct from 'rate_limited'$sql$),
+  ('counts', $sql$select coalesce(sum(n), 0)::int as total,
+  coalesce(max(n), 0)::int as most, coalesce(sum(held), 0)::int as stopped
+  from (select count(*) filter (where error is distinct from 'rate_limited') as n,
+      count(*) filter (where error = 'rate_limited') as held
+    from messaging.outbound_messages where created_at > $1 and status <> 'refused'
+    group by to_e164) as per_number$sql$),
   ('provider_id', $sql$update messaging.outbound_messages
   set provider_message_id = $2 where id = $1 and provider_message_id is null$sql$),
   ('release', $sql$update messaging.outbound_messages set claimed_at = null,
@@ -390,5 +400,48 @@ select is(
 select is(
   pg_temp.m(pg_temp.s('media_finish'), :'user_ctx', array['tx-00000000-test-e009', '{}']),
   '[]'::jsonb, 'a user actor updates nothing');
+
+-- outbound_messages: the daily stop and the runaway watch (src/limits.ts, src/watch.ts) -------------
+-- In the year 2100, so only this test's rows are counted on a database in use.
+\set flood '+12045550166'
+\set other '+12045550167'
+select is(pg_temp.m($$insert into messaging.outbound_messages (id, idempotency_key, to_e164,
+  priority, text_redacted, status, error, created_at)
+select ('00000000-0000-7000-8000-0000000f0' || lpad(n::text, 3, '0'))::uuid, key, phone, priority,
+  'x', status, error, at::timestamptz
+from (values
+  (1, 'ao-00000000000000000000000000000000000000f1:out0', $1, 'normal', 'sent', null, '2100-01-02T12:00:00Z'),
+  (2, 'ao-00000000000000000000000000000000000000f2:out0', $1, 'low', 'failed', 'http_503', '2100-01-02T12:00:00Z'),
+  (3, 'ao-ev-00000000-0000-7000-8000-0000000000f3:out0', $1, 'normal', 'sent', null, '2100-01-02T12:00:00Z'),
+  (4, 'otp:f4f4f4f4', $1, 'high', 'delivered', null, '2100-01-02T12:00:00Z'),
+  (5, 'ao-00000000000000000000000000000000000000f5:out0', $1, 'normal', 'refused', 'opted_out', '2100-01-02T12:00:00Z'),
+  (6, 'ao-00000000000000000000000000000000000000f6:out0', $1, 'normal', 'failed', 'rate_limited', '2100-01-02T12:00:00Z'),
+  (7, 'ao-00000000000000000000000000000000000000f7:out0', $1, 'normal', 'sent', null, '2100-01-01T12:00:00Z'),
+  (8, 'ao-00000000000000000000000000000000000000f8:out0', $2, 'normal', 'sent', null, '2100-01-02T12:00:00Z')
+) as v (n, key, phone, priority, status, error, at)$$,
+  :'sys', array[:'flood', :'other']), '8'::jsonb, 'texts of every kind to two numbers');
+
+select is(
+  pg_temp.m(pg_temp.s('day'), :'sys', array[:'flood', '2100-01-01T12:00:00Z', 'false']),
+  '[{"n": 2}]'::jsonb,
+  'the daily stop counts a number''s answers: no code or alert, no event''s text, none refused or stopped, none 24 hours old');
+
+select is(
+  pg_temp.m(pg_temp.s('day'), :'sys', array[:'flood', '2100-01-01T12:00:00Z', 'true']),
+  '[{"n": 1}]'::jsonb, 'and its texts about an event apart, for their own stop');
+
+select is(
+  pg_temp.m(pg_temp.s('counts'), :'sys', array['2100-01-01T12:00:00Z']),
+  '[{"total": 5, "most": 4, "stopped": 1}]'::jsonb,
+  'the watch counts every kind that went out, the most to one number, and the stopped ones apart');
+
+select is(
+  pg_temp.m(pg_temp.s('counts'), :'sys', array['2100-01-03T12:00:00Z']),
+  '[{"total": 0, "most": 0, "stopped": 0}]'::jsonb, 'a quiet hour is zeros, not nulls');
+
+select is(
+  pg_temp.m(pg_temp.s('day'), :'user_ctx', array[:'flood', '2100-01-01T12:00:00Z', 'false'])
+  || pg_temp.m(pg_temp.s('counts'), :'nobody', array['2100-01-01T12:00:00Z']),
+  '[{"n": 0}, {"total": 0, "most": 0, "stopped": 0}]'::jsonb, 'a user actor or no context counts nothing');
 
 select * from finish();

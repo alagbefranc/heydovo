@@ -50,6 +50,13 @@ A merge to the default branch that touches either service runs "Deploy staging",
 
 - [x] After the deploy: the first compare that could reach Telnyx (2026-12-04 03:01 UTC) was clean. The deploy before it had failed every read and wrote the alert that was only sent on 2026-12-23.
 - [ ] Claude, after both D-218 deploys: `messaging-gateway:last_clean_check` in the staging OPS_KV moves every 5 minutes (read only).
+- [ ] Owner: confirm the AI model's two hourly limits, 300 customer messages and US$0.50, above which you are emailed (D-226).
+- [ ] Owner: confirm how the full stop at 200 a day works: answers and updates counted apart, 200 each; codes, alerts and answers with a secure link never stopped; 50 more for the safety text (D-226).
+- [ ] Claude, with the owner's OK: set `BLOOIO_LINE_NUMBER_E164` as a Worker secret on staging (D-226). Until then the log has `own_line_number_unset` and a text from Dovo's own iMessage line is not recognised.
+- [ ] Claude, after both D-226 deploys (read only): `messaging-gateway:model_use` in the staging OPS_KV changes every 5 minutes, and the log has no `watch_failed`.
+- [ ] Claude, contracts session: give `message.send` a class (answer, update, security), so the daily stop no longer reads agent-orchestrator's key format (D-226).
+- [ ] Claude, when `readMenuPage` is built in messaging-gateway: its model calls must use the same count before the call (`hold` and `settle`, src/relay.ts), or its cost is not seen by the limits or the watch (D-226).
+- [ ] Claude, when Dovo sends more than about 20,000 texts a day: a migration for an index on `messaging.outbound_messages (to_e164, created_at)`; at 550 a day the daily count takes under 1 ms (D-226).
 - [ ] Confirm with a harmless change on heydovo-staging only (e.g. turn AI opt-out detection on in the portal): an email arrives within about 10 minutes saying it was put back, and the setting is off again.
 - [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`.
 - [x] An audit entry's `changes[].field` and whether Telnyx logs our own PATCH: answered by the live test of 2026-12-04 (`/audit_events` did not show API changes; the 2 entries on our resources had an empty `changes`). The audit poll is removed; the full compare runs every 5 minutes (D-121).
