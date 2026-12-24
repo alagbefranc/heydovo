@@ -675,17 +675,38 @@ async function settleLinkPayment(
   return "waiting";
 }
 
-/** Open links on our page past their expiry that one run of the sweep reads (D-152). */
+const MINUTE = 60_000;
+/** Links past their expiry that one run of the sweep asks Stripe about (D-152). */
 export const SWEEP_BATCH = 50;
 /**
- * A link the sweep still fails to settle this long after its expiry is logged at error, not warn
- * (review L5): about 60 runs, so a passing Stripe or database blip stays a warning.
+ * Links one run reads from the database, to pick those whose minute it is. Past it, each run still
+ * starts at another point of them.
  */
-const SWEEP_OVERDUE_MS = 60 * 60_000;
+const SWEEP_PAGE = 1000;
+/**
+ * A link the sweep still fails to settle this many minutes after its expiry is logged at error, not
+ * warn (review L5): about 60 runs, so a passing Stripe or database blip stays a warning. From then
+ * on it is read every SWEEP_LATE_EVERY minutes, not every minute (D-243): 96 reads a day, not 1,440.
+ * An authorisation lapses 7 days after it was made, so one that must go back still has about 670
+ * tries, and a payment that lands late is held at its next read: within 15 minutes, and 15 more for
+ * each of its runs that is missed or stops before reaching it.
+ */
+const SWEEP_OVERDUE = 60;
+const SWEEP_LATE_EVERY = 15;
+
+/** Whole minutes of the cron's since the link expired. */
+const minutesPast = (link: LinkRow, at: number) =>
+  Math.floor(at / MINUTE) - Math.floor(+link.expiresAt / MINUTE);
+/** Nothing is stored: a late link's minutes follow from its own expiry, the first at once. */
+const itsMinute = (link: LinkRow, at: number) => {
+  const late = minutesPast(link, at) - SWEEP_OVERDUE;
+  return late <= 0 || (late - 1) % SWEEP_LATE_EVERY === 0;
+};
 
 /**
- * The every-minute sweep (D-152): open links on our page past their expiry, at most SWEEP_BATCH a
- * run. Stripe is read first:
+ * The every-minute sweep (D-152) at `at`, the cron's scheduled minute: open links on our page past
+ * their expiry, each read every minute for its first hour and every 15 minutes after it
+ * (`itsMinute`, D-243), at most SWEEP_BATCH a run. Stripe is read first:
  * - awaiting a card (3-D Secure included) or already cancelled: closed here first (an
  *   authorisation that lands after goes back, `fate`), then cancelled at Stripe;
  * - authorised or paid: its webhook should have settled it, and has not (it is late or missing:
@@ -694,17 +715,18 @@ const SWEEP_OVERDUE_MS = 60 * 60_000;
  * - anything else (still processing, captured outside the wallet): left as it is and logged.
  * Each run starts at another point of the links (a point in their ids, which are hashes and so
  * spread evenly, moved every minute), then wraps round: links it cannot settle yet never hold back
- * the ones after them, as the 50 oldest did when the sweep always read those (D-152 reviews). An
- * authorisation is never cancelled here unless it cannot be held: Stripe would void it under its
- * confirmed order (review H1). Stripe unreachable stops the run. Returns how many links it settled.
+ * the ones after them, as the 50 oldest did when the sweep always read those (D-152 reviews); one
+ * waiting for its minute takes none of the run's places. An authorisation is never cancelled here
+ * unless it cannot be held: Stripe would void it under its confirmed order (review H1). Stripe
+ * unreachable stops the run. Returns how many links it settled.
  */
-export async function sweepLinks(deps: Deps, correlationId: string): Promise<number> {
+export async function sweepLinks(deps: Deps, correlationId: string, at: number): Promise<number> {
   const log = deps.logger(correlationId);
-  const now = deps.now();
-  const from = await stableId(`link-sweep:${String(Math.floor(now / 60_000))}`);
-  const due = await deps.store.tx(SYSTEM, (tx) =>
-    tx.expiredIntentLinks(new Date(now), from, SWEEP_BATCH),
+  const from = await stableId(`link-sweep:${String(Math.floor(at / MINUTE))}`);
+  const expired = await deps.store.tx(SYSTEM, (tx) =>
+    tx.expiredIntentLinks(new Date(at), from, SWEEP_PAGE),
   );
+  const due = expired.filter((link) => itsMinute(link, at)).slice(0, SWEEP_BATCH);
   let settled = 0;
   for (const link of due) {
     const pi = link.paymentIntentId ?? "";
@@ -734,7 +756,7 @@ export async function sweepLinks(deps: Deps, correlationId: string): Promise<num
       // A passing failure is a warning; a link still not settled an hour past its expiry is an
       // error for ops (review L5).
       const fields = { failure: error instanceof StripeError ? error.failure : "other" };
-      if (now - +link.expiresAt > SWEEP_OVERDUE_MS) log.error("link sweep skipped one", fields);
+      if (minutesPast(link, at) > SWEEP_OVERDUE) log.error("link sweep skipped one", fields);
       else log.warn("link sweep skipped one", fields);
       // Another request holds this link's Stripe key right now (Stripe's 409, `idempotency_key_in_use`:
       // a webhook or an overlapping run on the same link): skip it this run, Stripe is not down

@@ -291,6 +291,33 @@ export const orderBookingEvents = defineEvents({
     }),
     shape: "designed",
   },
+  "delivery.no_courier": {
+    producers,
+    consumers: ["agent-orchestrator"],
+    /**
+     * No courier can be had for a ready order (D-241): agent-orchestrator texts the customer the
+     * `delivery.no_courier` template and matches the answer, pickup or cancel, in code; it comes back
+     * through `chooseOverCapOption`. Not `delivery.over_cap`: no fee went up. Once per order, and
+     * never beside an open over-cap offer; a courier booked meanwhile closes it. The two amounts are the card's share (D-159), for the message only: the wallet never moves money because
+     * of an event.
+     */
+    data: z.object({
+      orderId: Uuid,
+      ref: OrderRef,
+      userId: Uuid,
+      /** What picking it up gives back: the delivery fee and its tax, and any extra paid. */
+      pickupRefundCents: Cents,
+      /** What cancelling gives back: everything. */
+      cancelRefundCents: Cents,
+      /**
+       * 2 hours after the offer (the owner, 2026-12-24). Until then we keep looking for a courier;
+       * with no answer by then the order is cancelled and refunded in full, and Hey Dovo pays the
+       * store.
+       */
+      replyBy: IsoUtc,
+    }),
+    shape: "designed",
+  },
   "delivery.absorbed_over_cap": {
     producers,
     consumers: ["notification-service", "admin-service", "analytics-service"],

@@ -24,10 +24,13 @@ function logs() {
 }
 
 describe("the every-minute jobs", () => {
-  it("the alert is given the cron's scheduled time, however long the sweep took", async () => {
+  it("the sweep and the alert are given the cron's scheduled time, however long the sweep took", async () => {
     const seen: number[] = [];
     const jobs: MinuteJobs = {
-      sweepLinks: () => new Promise((resolve) => setTimeout(resolve, 20)),
+      sweepLinks: (_correlationId, at) => {
+        seen.push(at);
+        return new Promise((resolve) => setTimeout(resolve, 20));
+      },
       alertLapsingHolds: (_correlationId, at) => {
         seen.push(at);
         return Promise.resolve(0);
@@ -35,7 +38,7 @@ describe("the every-minute jobs", () => {
     };
     const { log } = logs();
     await everyMinute(() => jobs, SCHEDULED, uuidv7(), log);
-    expect(seen).toEqual([SCHEDULED]);
+    expect(seen).toEqual([SCHEDULED, SCHEDULED]);
   });
 
   it("a failed sweep is a warning and the alert still runs; a failed alert is an error for ops; neither throws", async () => {

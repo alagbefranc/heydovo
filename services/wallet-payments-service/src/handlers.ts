@@ -2,6 +2,7 @@ import { RpcMeta, walletPaymentsMethods } from "@heydovo/contracts";
 import type { KnownErrorCode } from "@heydovo/contracts";
 
 import { getChargebackCase, submitChargebackEvidence } from "./chargebacks";
+import { errorType, sqlState } from "./deps";
 import type { Deps } from "./deps";
 import { alertLapsingHolds } from "./lapse";
 import { AppError } from "./lib/errors";
@@ -93,12 +94,6 @@ const ANY_METHOD: readonly string[] = [
   "UNAVAILABLE",
 ];
 
-const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
-
 export function createHandlers(deps: Deps) {
   async function call(method: Method, work: Work, input: unknown, meta: unknown): Promise<unknown> {
     const parsedMeta = RpcMeta.safeParse(meta);
@@ -131,7 +126,7 @@ export function createHandlers(deps: Deps) {
       }
       log.error("failed", {
         method,
-        errorType: error instanceof Error ? error.name : typeof error,
+        errorType: errorType(error),
         sqlState: sqlState(error),
       });
       throw refuse("UNAVAILABLE");
@@ -156,7 +151,7 @@ export function createHandlers(deps: Deps) {
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDaily: (correlationId: string) => runDaily(deps, deps.logger(correlationId)),
     /** Every minute: open links on our pay page past their expiry are voided (D-152). */
-    sweepLinks: (correlationId: string) => sweepLinks(deps, correlationId),
+    sweepLinks: (correlationId: string, at = deps.now()) => sweepLinks(deps, correlationId, at),
     /**
      * Every minute, at the cron's scheduled time: authorisations still held within 48 hours of
      * their lapse, and once a day those past it, told to ops (D-165).

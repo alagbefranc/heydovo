@@ -43,7 +43,8 @@ export const userServiceEvents = defineEvents({
   "user.closed": {
     producers,
     // Every service that holds personal data erases its part and answers
-    // `privacy.erasure_completed` (docs/ALGORITHMS.md §22).
+    // `privacy.erasure_completed` (docs/ALGORITHMS.md §22). mcp-connector-service joins them the day
+    // it is a Worker (D-241; test/events.test.ts fails until it does).
     consumers: [
       "agent-orchestrator",
       "analytics-service",
@@ -54,7 +55,6 @@ export const userServiceEvents = defineEvents({
       "wallet-payments-service",
       "delivery-service",
       "reviews-disputes-service",
-      "mcp-connector-service",
       "catalogue-quotes-service",
     ],
     data: z.object({

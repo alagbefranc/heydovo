@@ -77,6 +77,33 @@ const cancelByStaff = (t: T, refId: string) =>
     meta(),
   );
 
+describe("staff's cancel because no courier can be had (D-241, not built yet)", () => {
+  it("is UNAVAILABLE and changes nothing, never an ordinary cancel that keeps money from the customer", async () => {
+    const t = setup();
+    t.control.fails.book = "NO_COVERAGE";
+    const d = await ready(t);
+    for (const confirm of [false, true]) {
+      await expect(
+        t.h.cancel(
+          {
+            refId: d.draftId,
+            by: "staff",
+            reason: "no courier",
+            cause: "no_courier",
+            confirm,
+            idempotencyKey: key(),
+          },
+          meta(),
+        ),
+        `confirm ${String(confirm)}`,
+      ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    }
+    expect(t.order(d.draftId).status).toBe("READY");
+    expect(t.calls(t.fakes.wallet, "release")).toHaveLength(0);
+    expect(t.calls(t.fakes.wallet, "compensateVendor")).toHaveLength(0);
+  });
+});
+
 describe("a courier Uber refuses", () => {
   it("is asked for less and less often, once per try, and staff are told after five refusals", async () => {
     const t = setup();

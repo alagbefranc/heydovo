@@ -2,7 +2,7 @@ import { authSecurityEvents, privacyEvents, userServiceEvents } from "@heydovo/c
 import type { Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
-import { emit, stableId, SYSTEM } from "./deps";
+import { emit, errorType, sqlState, stableId, SYSTEM } from "./deps";
 import { freezeLinks } from "./links";
 import type { Deps } from "./deps";
 import type { Logger } from "./lib/logger";
@@ -106,7 +106,10 @@ export async function handleEvent(
 export const DAILY_CRON = "17 5 * * *";
 
 /**
- * The daily job: points expire only after 12 months without a completed order (D-089 item 7).
+ * The daily job: points expire only after 12 months without a completed order (D-089 item 7), each
+ * person on their own (D-243): one that fails is logged for ops at error (`points_expiry_failed`,
+ * never who) and stays in the list, so the next day takes them again, and the others go on. The run
+ * then throws, so Cloudflare shows it failed.
  * shortcut: the 60-day warning text needs a points event in packages/contracts (open).
  */
 export async function runDaily(deps: Deps, log: Logger) {
@@ -115,23 +118,36 @@ export async function runDaily(deps: Deps, log: Logger) {
   before.setUTCMonth(before.getUTCMonth() - POINTS_RULES.inactivityMonths);
   const users = await deps.store.tx(SYSTEM, (tx) => tx.inactiveWithPoints(before, 200));
   let expired = 0;
+  let failed = 0;
   for (const userId of users) {
-    expired += await deps.store.tx(
-      SYSTEM,
-      async (tx) => {
-        const p = await tx.progress(userId, true);
-        if (p?.lastCompletedAt === undefined || p.lastCompletedAt >= before) return 0;
-        return cancelPoints(
-          tx,
-          userId,
-          now,
-          "expire",
-          `expire:${userId}:${p.lastCompletedAt.toISOString()}`,
-        );
-      },
-      "write",
-    );
+    try {
+      expired += await deps.store.tx(
+        SYSTEM,
+        async (tx) => {
+          const p = await tx.progress(userId, true);
+          if (p?.lastCompletedAt === undefined || p.lastCompletedAt >= before) return 0;
+          return cancelPoints(
+            tx,
+            userId,
+            now,
+            "expire",
+            `expire:${userId}:${p.lastCompletedAt.toISOString()}`,
+          );
+        },
+        "write",
+      );
+    } catch (error) {
+      failed += 1;
+      log.error("points_expiry_failed", {
+        errorType: errorType(error),
+        sqlState: sqlState(error),
+      });
+    }
   }
   log.info("daily", { users: users.length, expired });
+  if (failed > 0) {
+    log.error("daily_job_failed", { step: "points_expiry", failed });
+    throw new Error("daily job failed: points_expiry");
+  }
   return { users: users.length, expired };
 }
