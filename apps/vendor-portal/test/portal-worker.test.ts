@@ -69,6 +69,8 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
     "/auth/sign-in",
     "/auth/verify",
     "/auth/sign-out",
+    "/auth/step-up",
+    "/auth/refresh",
     "/api/vendor-service/getVendor",
   ]) {
     it(`refuses ${path} with no Origin or another one, before anything else`, async () => {

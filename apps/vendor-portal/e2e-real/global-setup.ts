@@ -502,6 +502,8 @@ export default async function setup(): Promise<() => Promise<void>> {
         NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true",
         NEXT_PUBLIC_VP_IMPORT_ENABLED: "true",
         NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true",
+        // Where "Confirm it's you" is opened until a page needs it (D-249, src/config/test-pages.ts).
+        VP_TEST_PAGES: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

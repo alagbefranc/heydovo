@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 
 import { isBuildEnvironment } from "./src/config/environment";
 import { siteKeyProblem } from "./src/config/site-key";
+import { pageExtensions } from "./src/config/test-pages";
 
 // The build names its environment (ENVIRONMENT=local, staging or production; `next dev` is local),
 // fail closed, as the secure pages' (apps/website/CLAUDE.md "Build stamp").
@@ -23,6 +24,7 @@ const workspaceRoot = fileURLToPath(new URL("../..", import.meta.url));
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  pageExtensions: pageExtensions(environment, process.env["VP_TEST_PAGES"]),
   env: {
     HEYDOVO_BUILD_ENVIRONMENT: environment ?? "",
     // Kept in the build's output too, where scripts/build-stamp.mjs reads it for the Worker.

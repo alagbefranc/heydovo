@@ -11,6 +11,7 @@ import { post } from "../lib/client";
 import { earningsHref } from "../lib/earnings";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
+import { appliedLately, justApplied } from "../lib/just-applied";
 import {
   type Group,
   type SetupSource,
@@ -114,8 +115,13 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       setView({ kind: "ready", source: { kind: "none" } });
       return;
     }
-    // 403: a sign-in that is neither an applicant nor on a store (staff of a closed store, say).
-    setView(application.status === 403 ? { kind: "no-store" } : { kind: "failed" });
+    const refused = application.status === 403 || application.status === 503;
+    // A store that applied here a moment ago is not known everywhere yet: once more, shortly.
+    if (refused && (await justApplied(window.sessionStorage))) return load();
+    // 403: a sign-in that is neither an applicant nor on a store (staff of a closed store, say);
+    // not from a tab that applied within the hour, whose store is only slow to be known: try again.
+    const noStore = application.status === 403 && !appliedLately(window.sessionStorage);
+    setView({ kind: noStore ? "no-store" : "failed" });
   }, [ended]);
 
   useEffect(() => {

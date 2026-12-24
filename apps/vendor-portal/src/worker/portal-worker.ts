@@ -24,7 +24,13 @@ import {
   setCookie,
   tokenClaims,
 } from "./session";
-import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./supabase-auth";
+import {
+  type AuthCode,
+  type Result,
+  type SupabaseAuth,
+  type Tokens,
+  createAuth,
+} from "./supabase-auth";
 
 /**
  * The vendor portal's Worker (D-167), wrapping OpenNext's:
@@ -39,12 +45,15 @@ import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./sup
  *   an account. Between the code and the authenticator the AAL1 tokens live in the enrol cookie,
  *   which `/api/*` never reads. A sign-in with no authenticator goes on to set one up only when
  *   the account belongs to no store.
+ * - `/auth/step-up` (D-249): another authenticator code on the session the browser already has, for
+ *   what needs one from the last 10 minutes (docs/AUTH.md §3); `/auth/refresh`: new tokens for that
+ *   session. Neither ever clears a cookie: only the page's calls to `/api/*` and signing out do.
  * - `/api/<service>/<method>`, only the routes in API_ROUTES: the access token from the cookie (or a
  *   fresh one from the refresh token) as `Authorization: Bearer`, through the API_GATEWAY service
  *   binding. The browser's cookies never reach the gateway.
  * - Every POST must come from this exact origin (CSRF), before anything else runs.
  * - `/auth/*` is rate limited (Workers rate limiting): every request per client IP, sign-in per
- *   account (a hash of the email), each code attempt per pending session; and 5 wrong codes end
+ *   account (a hash of the email), each code attempt per session; and 5 wrong codes at sign-in end
  *   the pending session at Supabase (the vendor signs in again). A missing limiter fails closed.
  * - Pages: GET and HEAD only; `/` to the browser's language; a signed-out visit to sign-in; the
  *   code step only after the password step. A link from another site arrives without the
@@ -79,8 +88,8 @@ export interface PortalEnv {
   /** Sign-in and sign-up, per account (SHA-256 of the email). */
   VP_AUTH_ACCOUNT_LIMIT?: RateLimit;
   /**
-   * Code attempts, per pending session (sign-in, the authenticator set-up) or per account (the
-   * emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
+   * Code attempts, per session (sign-in, the authenticator set-up, a fresh code) or per account
+   * (the emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
    */
   VP_AUTH_CODE_LIMIT?: RateLimit;
 }
@@ -185,6 +194,8 @@ const AUTH_PATHS = new Set([
   "/auth/sign-up/resend",
   "/auth/enrol/start",
   "/auth/enrol/verify",
+  "/auth/step-up",
+  "/auth/refresh",
 ]);
 /** docs/AUTH.md §3: at least 12 characters, no symbol rules; Supabase checks it too. */
 const MIN_PASSWORD_CHARS = 12;
@@ -700,6 +711,69 @@ async function verify(
   ]);
 }
 
+/**
+ * New tokens for the session behind a refresh token: a two-step one, or the reason there is none
+ * (SESSION_INVALID: it is over; anything else: not now).
+ */
+async function renewed(auth: SupabaseAuth, refreshToken: string): Promise<Result<Tokens>> {
+  const answer = await auth.refresh(refreshToken);
+  if (answer.ok)
+    return isAal2(answer.accessToken) ? answer : { ok: false, code: "SESSION_INVALID" };
+  const notNow = answer.code === "UNAVAILABLE" || answer.code === "RATE_LIMITED";
+  return notNow ? answer : { ok: false, code: "SESSION_INVALID" };
+}
+
+/**
+ * New tokens for the session this browser has, and when its newest authenticator code was accepted
+ * (epoch seconds by Supabase's clock, as auth-security-service reads it): the page asks around a
+ * fresh code (src/lib/step-up.ts), and once a store has applied, so the token names it. Asked again
+ * after a lost answer, Supabase gives the tokens it gave then.
+ */
+async function refreshSession(env: PortalEnv, cookies: Map<string, string>): Promise<Response> {
+  const refresh = readRefresh(cookies.get(COOKIES.refresh));
+  if (refresh === undefined) return errorResponse("SESSION_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const tokens = await renewed(auth, refresh.token);
+  if (!tokens.ok) return errorResponse(tokens.code);
+  const twoFactorAt = tokenClaims(tokens.accessToken)?.twoFactorAt ?? 0;
+  return okResponse({ ok: true, twoFactorAt }, sessionCookies(tokens));
+}
+
+/**
+ * A fresh code on a session that is already two-step (D-249). Supabase checks it with the person's
+ * own verified authenticator and answers new tokens for the same session, the newest code's time in
+ * them. Its tries count with the sign-in's. It spends the refresh token once at most, so a lost
+ * answer leaves this browser one token behind, which Supabase still takes; two behind would end
+ * the session. An access token about to run out is therefore refused, not renewed here (the page
+ * asks `/auth/refresh` first). No refusal touches a cookie: a wrong code signs nobody out.
+ */
+async function stepUp(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+): Promise<Response> {
+  const access = cookies.get(COOKIES.access) ?? "";
+  const sessionId = tokenClaims(access)?.sessionId;
+  const live = readRefresh(cookies.get(COOKIES.refresh)) !== undefined;
+  if (!live || sessionId === undefined || !isAal2(access) || !fresh(access)) {
+    return errorResponse("SESSION_INVALID");
+  }
+  const code = (await readJson(request))?.["code"];
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const refused = await limited(env.VP_AUTH_CODE_LIMIT, `code|${sessionId}`);
+  if (refused !== undefined) return errorResponse(refused);
+  const factor = await auth.factorId(access);
+  if (!factor.ok) return errorResponse(factor.code);
+  if (factor.factorId === undefined) return errorResponse("TWO_FACTOR_REQUIRED");
+  const verified = await auth.verifyCode(access, factor.factorId, code);
+  if (!verified.ok) return errorResponse(verified.code);
+  if (!isAal2(verified.accessToken)) return errorResponse("TWO_FACTOR_REQUIRED");
+  return okResponse({ ok: true }, sessionCookies(verified));
+}
+
 const SIGNED_OUT = [...ALL_CLEARED, clearCookie(COOKIES.seen)];
 
 /**
@@ -719,9 +793,9 @@ async function signOut(env: PortalEnv, cookies: Map<string, string>): Promise<Re
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
   let token = access !== undefined && fresh(access) ? access : undefined;
   if (token === undefined && refresh !== undefined) {
-    const renewed = await auth.refresh(refresh.token);
-    if (renewed.ok) token = renewed.accessToken;
-    else if (renewed.code !== "SESSION_INVALID") reached = false;
+    const answer = await auth.refresh(refresh.token);
+    if (answer.ok) token = answer.accessToken;
+    else if (answer.code !== "SESSION_INVALID") reached = false;
   }
   if (token !== undefined) reached = (await auth.logout(token)) && reached;
   return reached ? okResponse({ ok: true }, SIGNED_OUT) : errorResponse("UNAVAILABLE", SIGNED_OUT);
@@ -764,16 +838,15 @@ async function api(
   if (access === undefined || !fresh(access)) {
     const auth = authFor(env);
     if (auth === undefined) return errorResponse("UNAVAILABLE");
-    const renewed = await auth.refresh(refresh.token);
-    if (!renewed.ok) {
-      return renewed.code === "UNAVAILABLE" || renewed.code === "RATE_LIMITED"
-        ? errorResponse("UNAVAILABLE")
-        : errorResponse("SESSION_INVALID", ALL_CLEARED);
+    const tokens = await renewed(auth, refresh.token);
+    if (!tokens.ok) {
+      return tokens.code === "SESSION_INVALID"
+        ? errorResponse("SESSION_INVALID", ALL_CLEARED)
+        : errorResponse("UNAVAILABLE");
     }
-    if (!isAal2(renewed.accessToken)) return errorResponse("SESSION_INVALID", ALL_CLEARED);
-    access = renewed.accessToken;
+    access = tokens.accessToken;
     set.push(setCookie(COOKIES.access, access, ACCESS_MAX_AGE_S));
-    set.push(refreshCookie(renewed.refreshToken, deadline));
+    set.push(refreshCookie(tokens.refreshToken, deadline));
   } else if (!background) {
     // The idle clock restarts (12 h, docs/AUTH.md §3).
     set.push(refreshCookie(refresh.token, deadline));
@@ -901,6 +974,8 @@ async function authRoute(
   if (pathname === "/auth/sign-up/confirm") return confirmSignUp(request, env, cookies);
   if (pathname === "/auth/enrol/start") return enrolStart(env, cookies);
   if (pathname === "/auth/enrol/verify") return verify(request, env, cookies, "enrol");
+  if (pathname === "/auth/step-up") return stepUp(request, env, cookies);
+  if (pathname === "/auth/refresh") return refreshSession(env, cookies);
   return signOut(env, cookies);
 }
 

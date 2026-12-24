@@ -1219,3 +1219,272 @@ describe("sign-up: pages", () => {
     expect((await get("/en/sign-up/authenticator", enrolCookie(aal1))).status).toBe(200);
   });
 });
+
+/**
+ * A fresh code without signing out (D-249): `/auth/refresh` gives the page's session new tokens and
+ * says when its newest code was accepted; `/auth/step-up` takes another code from the person's
+ * authenticator on that same session. That Supabase then dates the code anew, and the gateway reads
+ * it so, is proven on the real ones in e2e-real/step-up.spec.ts.
+ */
+describe("a fresh code on a session that is already two-step (D-249)", () => {
+  const sid = "88888888-8888-4888-8888-888888888888";
+  const FACTOR = "99999999-9999-4999-8999-999999999999";
+  /** A session token whose codes were accepted at these times (epoch seconds, Supabase's clock). */
+  const session = (
+    totpAt: number[],
+    { aal = "aal2", expIn = 3_600, id = sid }: { aal?: string; expIn?: number; id?: unknown } = {},
+  ) =>
+    jwt({
+      aal,
+      exp: now() + expIn,
+      session_id: id,
+      amr: [
+        { method: "password", timestamp: 1_000 },
+        ...totpAt.map((timestamp) => ({ method: "totp", timestamp })),
+      ],
+    });
+  const old = session([2_000]);
+  const signedIn = `${COOKIES.access}=${old}; ${rt("rt-old")}`;
+  const supabaseTakes = (access = session([9_000])) => {
+    answers["/user"] = () =>
+      Response.json({ factors: [{ id: FACTOR, factor_type: "totp", status: "verified" }] });
+    answers[`/factors/${FACTOR}/challenge`] = () => Response.json({ id: "challenge-1" });
+    answers[`/factors/${FACTOR}/verify`] = () =>
+      Response.json({ access_token: access, refresh_token: "rt-new" });
+  };
+  const renewsTo = (access: string) => {
+    answers["/token?grant_type=refresh_token"] = () =>
+      Response.json({ access_token: access, refresh_token: "rt-new" });
+  };
+  const refusedBySupabase = (error_code: string, status: number) => () =>
+    Response.json({ error_code }, { status });
+
+  describe("POST /auth/step-up", () => {
+    it("checks the code with the person's own authenticator and replaces both cookies together", async () => {
+      const access = session([9_000]);
+      supabaseTakes(access);
+      const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(setTo(res, COOKIES.access)).toBe(access);
+      expect(refreshTokenIn(res)).toBe("rt-new");
+      expect(refreshMaxAge(res)).toBe(12 * 3_600);
+      expect(setCookies(res)).toHaveLength(2);
+      // One rotation of the refresh token at most: the code alone, never a refresh as well. With
+      // two, a lost answer would leave this browser two tokens behind, and that ends the session.
+      expect(supabaseCalls()).toEqual([
+        "/user",
+        `/factors/${FACTOR}/challenge`,
+        `/factors/${FACTOR}/verify`,
+      ]);
+      expect(calls.every((c) => c.auth === `Bearer ${old}`)).toBe(true);
+      expect(JSON.parse(calls[2]?.body ?? "{}")).toEqual({
+        challenge_id: "challenge-1",
+        code: "123456",
+      });
+    });
+
+    it("takes the factor from Supabase, never from the page", async () => {
+      supabaseTakes();
+      const body = { code: "123456", factorId: "someone-elses", factor_id: "someone-elses" };
+      expect((await post("/auth/step-up", body, signedIn)).status).toBe(200);
+      expect(JSON.stringify(calls)).not.toContain("someone-elses");
+    });
+
+    it("needs a live two-step session, and asks Supabase nothing without one", async () => {
+      supabaseTakes();
+      const over = `${COOKIES.refresh}=${String(now() - 5)}.rt`;
+      const cases: Record<string, string | undefined> = {
+        "no cookies": undefined,
+        "no access token": rt("rt-old"),
+        "no refresh token": `${COOKIES.access}=${old}`,
+        "12 idle hours past": `${COOKIES.access}=${old}; ${over}`,
+        "password only": `${COOKIES.access}=${session([], { aal: "aal1" })}; ${rt("rt-old")}`,
+        "about to expire": `${COOKIES.access}=${session([2_000], { expIn: 30 })}; ${rt("rt-old")}`,
+        "no session id": `${COOKIES.access}=${session([2_000], { id: null })}; ${rt("rt-old")}`,
+        unreadable: `${COOKIES.access}=garbage; ${rt("rt-old")}`,
+        "the sign-in's code step": pendingCookie(session([], { aal: "aal1" })),
+      };
+      for (const [why, cookie] of Object.entries(cases)) {
+        const res = await post("/auth/step-up", { code: "123456" }, cookie);
+        expect(res.status, why).toBe(401);
+        expect(await codeOf(res), why).toBe("SESSION_INVALID");
+        expect(setCookies(res), why).toEqual([]);
+      }
+      expect(calls).toEqual([]);
+      expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual([]);
+    });
+
+    it("refuses anything but six digits before counting a try or asking Supabase", async () => {
+      supabaseTakes();
+      for (const code of [undefined, "", "12345", "1234567", "12345a", 123456, ["123456"]]) {
+        const res = await post("/auth/step-up", { code }, signedIn);
+        expect(await codeOf(res), JSON.stringify(code)).toBe("CODE_INVALID");
+      }
+      expect(calls).toEqual([]);
+      expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual([]);
+    });
+
+    it("counts each try with the sign-in's own, on the session, and past the limit asks nothing", async () => {
+      env.VP_AUTH_CODE_LIMIT = new Limiter(2);
+      supabaseTakes();
+      answers[`/factors/${FACTOR}/verify`] = refusedBySupabase("mfa_verification_failed", 422);
+      // The code step of the sign-in that made this session counts under the same key.
+      await post(
+        "/auth/verify",
+        { code: "000000" },
+        pendingCookie(session([], { aal: "aal1", id: sid })),
+      );
+      expect(await codeOf(await post("/auth/step-up", { code: "000000" }, signedIn))).toBe(
+        "CODE_INVALID",
+      );
+      const before = calls.length;
+      const res = await post("/auth/step-up", { code: "000000" }, signedIn);
+      expect(res.status).toBe(429);
+      expect(await codeOf(res)).toBe("RATE_LIMITED");
+      expect(calls.length).toBe(before);
+      expect(new Set(env.VP_AUTH_CODE_LIMIT.keys)).toEqual(new Set([`code|${sid}`]));
+    });
+
+    it("fails closed: no limiter, a limiter that breaks, no project configured", async () => {
+      supabaseTakes();
+      const broken = { limit: () => Promise.reject(new Error("down")) };
+      const without: ((e: Record<string, unknown>) => void)[] = [
+        (e) => delete e["VP_AUTH_CODE_LIMIT"],
+        (e) => delete e["VP_AUTH_IP_LIMIT"],
+        (e) => (e["VP_AUTH_CODE_LIMIT"] = broken),
+        (e) => delete e["SUPABASE_URL"],
+      ];
+      const whole = { ...env };
+      for (const change of without) {
+        env = { ...whole };
+        change(env as unknown as Record<string, unknown>);
+        const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+        expect(res.status).toBe(503);
+        expect(setCookies(res)).toEqual([]);
+      }
+      expect(calls).toEqual([]);
+    });
+
+    it("never signs anyone out: a wrong code, any limit, an outage, a lost authenticator", async () => {
+      const verify = `/factors/${FACTOR}/verify`;
+      const cases: [string, string, () => Response, string, number][] = [
+        ["wrong", verify, refusedBySupabase("mfa_verification_failed", 422), "CODE_INVALID", 400],
+        ["stale", verify, refusedBySupabase("mfa_challenge_expired", 422), "CODE_INVALID", 400],
+        ["Supabase's limit", verify, refusedBySupabase("x", 429), "RATE_LIMITED", 429],
+        ["down", verify, () => new Response("oops", { status: 500 }), "UNAVAILABLE", 503],
+        ["half an answer", verify, () => Response.json({ access_token: "a" }), "UNAVAILABLE", 503],
+        ["ended", "/user", refusedBySupabase("session_not_found", 403), "SESSION_INVALID", 401],
+        ["none left", "/user", () => Response.json({ factors: [] }), "TWO_FACTOR_REQUIRED", 403],
+        [
+          "not two-step after it",
+          verify,
+          () => Response.json({ access_token: session([], { aal: "aal1" }), refresh_token: "r" }),
+          "TWO_FACTOR_REQUIRED",
+          403,
+        ],
+      ];
+      for (const [why, path, answer, code, status] of cases) {
+        env.VP_AUTH_CODE_LIMIT = new Limiter(5);
+        supabaseTakes();
+        answers[path] = answer;
+        const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+        expect([res.status, await codeOf(res)], why).toEqual([status, code]);
+        expect(setCookies(res), why).toEqual([]);
+      }
+      expect(supabaseCalls()).not.toContain("/logout?scope=local");
+    });
+  });
+
+  describe("POST /auth/refresh", () => {
+    it("gives the session new tokens, both cookies together, and says when the newest code was taken", async () => {
+      const access = session([2_000, 7_000, 5_000]);
+      renewsTo(access);
+      const res = await post("/auth/refresh", {}, signedIn);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, twoFactorAt: 7_000 });
+      expect(setTo(res, COOKIES.access)).toBe(access);
+      expect(refreshTokenIn(res)).toBe("rt-new");
+      expect(refreshMaxAge(res)).toBe(12 * 3_600);
+      expect(calls.map((c) => [c.path, c.body])).toEqual([
+        ["/token?grant_type=refresh_token", JSON.stringify({ refresh_token: "rt-old" })],
+      ]);
+    });
+
+    it("needs no access token, which may have run out", async () => {
+      renewsTo(session([2_000]));
+      expect((await post("/auth/refresh", {}, rt("rt-old"))).status).toBe(200);
+    });
+
+    it("changes nothing when it fails, whatever the reason", async () => {
+      const cases: [() => Response, string][] = [
+        [refusedBySupabase("refresh_token_not_found", 400), "SESSION_INVALID"],
+        [refusedBySupabase("x", 429), "RATE_LIMITED"],
+        [() => new Response("oops", { status: 500 }), "UNAVAILABLE"],
+        [
+          () => Response.json({ access_token: session([], { aal: "aal1" }), refresh_token: "r" }),
+          "SESSION_INVALID",
+        ],
+      ];
+      for (const [answer, code] of cases) {
+        answers["/token?grant_type=refresh_token"] = answer;
+        const res = await post("/auth/refresh", {}, signedIn);
+        expect(await codeOf(res)).toBe(code);
+        expect(setCookies(res)).toEqual([]);
+      }
+    });
+
+    it("asks Supabase nothing without a live session", async () => {
+      const over = `${COOKIES.refresh}=${String(now() - 5)}.rt`;
+      for (const cookie of [undefined, `${COOKIES.access}=${old}`, over]) {
+        const res = await post("/auth/refresh", {}, cookie);
+        expect(await codeOf(res)).toBe("SESSION_INVALID");
+      }
+      expect(calls).toEqual([]);
+    });
+  });
+
+  for (const path of ["/auth/step-up", "/auth/refresh"]) {
+    it(`${path}: the same checks as every /auth POST`, async () => {
+      supabaseTakes();
+      renewsTo(session([2_000]));
+      for (const origin of ["https://evil.example", "null", `${ORIGIN}.evil.example`]) {
+        const res = await post(path, { code: "123456" }, signedIn, { origin });
+        expect([res.status, await codeOf(res)]).toEqual([403, "FORBIDDEN"]);
+      }
+      const get = await worker.fetch(
+        new Request(`${ORIGIN}${path}`, { headers: { cookie: signedIn } }),
+        env,
+        {},
+      );
+      expect([get.status, get.headers.get("allow")]).toEqual([405, "POST"]);
+      expect(calls).toEqual([]);
+      env.VP_AUTH_IP_LIMIT = new Limiter(0);
+      const res = await post(path, { code: "123456" }, signedIn);
+      expect([res.status, await codeOf(res)]).toEqual([429, "RATE_LIMITED"]);
+      expect(setCookies(res)).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it("logs neither the code nor a token, only the refusal's code and id", async () => {
+    const lines: string[] = [];
+    for (const kind of ["error", "log", "info", "warn", "debug"] as const) {
+      vi.spyOn(console, kind).mockImplementation((...line: unknown[]) => {
+        lines.push(line.map(String).join(" "));
+      });
+    }
+    supabaseTakes();
+    renewsTo(session([2_000]));
+    await post("/auth/refresh", {}, signedIn);
+    await post("/auth/step-up", { code: "246813" }, signedIn);
+    expect(lines).toEqual([]);
+    answers[`/factors/${FACTOR}/verify`] = refusedBySupabase("mfa_verification_failed", 422);
+    const refused = await post("/auth/step-up", { code: "246813" }, signedIn);
+    const { code, requestId } = await errorOf(refused);
+    expect(lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+      { event: "auth_refused", route: "/auth/step-up", status: "400", code, requestId },
+    ]);
+    expect(lines.join()).not.toMatch(/246813|rt-|ey[A-Za-z0-9]/);
+  });
+});
