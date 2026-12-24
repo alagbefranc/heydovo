@@ -4,7 +4,7 @@ import { isBalanced } from "../src/ledger";
 import { userServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 
-import { SYSTEM } from "../src/deps";
+import { requestHash, SYSTEM } from "../src/deps";
 import { uuidv7 } from "../src/lib/ids";
 import { refuse } from "../src/refuse";
 import { StripeError } from "../src/stripe";
@@ -14,6 +14,7 @@ import {
   key,
   meta,
   NOW,
+  OWNER_EMAIL,
   placeHold,
   splits,
   USER,
@@ -735,56 +736,279 @@ describe("a manager reads this week's earnings alone (the owner, 2026-12-23)", (
   });
 });
 
-describe("payout account (D-036): owner only, a 2FA in the last 10 minutes", () => {
-  it("fails closed until vendor-service can give the owner's contact email: nothing at Stripe, nothing written", async () => {
-    const t = harness();
-    const fresh = () => new Date(t.now() - 60_000).toISOString();
-    await expect(
-      t.h.createConnectOnboardingLink(
-        { actor: actor({ role: "manager" }), twoFactorAt: fresh(), idempotencyKey: key() },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      t.h.createConnectOnboardingLink(
-        {
-          actor: actor(),
-          twoFactorAt: new Date(t.now() - 11 * 60_000).toISOString(),
-          idempotencyKey: key(),
-        },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "TWO_FACTOR_REQUIRED" });
-    await expect(
-      t.h.createConnectOnboardingLink(
-        { actor: actor(), twoFactorAt: fresh(), idempotencyKey: key() },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+describe("payout account (D-036, D-248): owner only, a 2FA in the last 10 minutes", () => {
+  const press = (t: Harness, over: Record<string, unknown> = {}) => ({
+    actor: actor(),
+    twoFactorAt: new Date(t.now() - 60_000).toISOString(),
+    idempotencyKey: key(),
+    ...over,
+  });
+  const ask = (t: Harness, input: Record<string, unknown> = press(t)) =>
+    t.h.createConnectOnboardingLink(input, meta()) as Promise<{
+      url: string;
+      expiresAt: string;
+    }>;
+  /** The warnings written, without what every line carries. */
+  const warnings = (t: Harness) =>
+    t.logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l["level"] === "warn")
+      .map(({ message, failure, reason }) => ({ message, failure, reason }));
+  const nothingMade = (t: Harness) => {
     expect(t.stripe.accounts).toHaveLength(0);
-    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(0);
-    expect(t.logs.some((l) => l.includes("connect_onboarding_unavailable"))).toBe(true);
+    expect(t.stripe.accountLinks).toHaveLength(0);
+    expect(t.db.state.connect.size).toBe(0);
+    expect(t.db.state.keyed.size).toBe(0);
+    expect(t.db.state.events).toHaveLength(0);
+  };
+  /** No line carries the email, a link or an account id. */
+  const nothingLogged = (t: Harness) => {
+    expect(t.logs.join("\n")).not.toMatch(/@|https?:|stripe\.com|acct_/);
+  };
+
+  it("a manager, a stale or future 2FA, a rejected or closed store: refused before anyone is asked", async () => {
+    const t = harness();
+    for (const [over, code] of [
+      [{ actor: actor({ role: "manager" }) }, "FORBIDDEN"],
+      [{ actor: actor({ role: "staff" }) }, "FORBIDDEN"],
+      [{ actor: actor({ vendorStatus: "rejected" }) }, "FORBIDDEN"],
+      [{ actor: actor({ vendorStatus: "closed" }) }, "FORBIDDEN"],
+      [{ twoFactorAt: new Date(t.now() - 11 * 60_000).toISOString() }, "TWO_FACTOR_REQUIRED"],
+      [{ twoFactorAt: new Date(t.now() + 2 * 60_000).toISOString() }, "TWO_FACTOR_REQUIRED"],
+    ] as const) {
+      await expect(ask(t, press(t, over)), JSON.stringify(over)).rejects.toMatchObject({ code });
+    }
+    expect(t.emailsAsked).toEqual([]);
+    nothingMade(t);
   });
 
-  // Stand-in for vendor-service's contact method until it exists (D-126; docs/PENDING.md).
-  it("with the owner's contact email: one recipient account carrying it, an onboarding link; payout_account.changed once", async () => {
-    const t = harness({ payoutEmail: () => Promise.resolve("owner@example.com") });
-    const fresh = () => new Date(t.now() - 60_000).toISOString();
-    const a = (await t.h.createConnectOnboardingLink(
-      {
-        actor: actor({ vendorStatus: "under_review" }),
-        twoFactorAt: fresh(),
-        idempotencyKey: key(),
-      },
-      meta(),
-    )) as { url: string };
-    expect(a.url.startsWith("https://connect.stripe.com/")).toBe(true);
-    await t.h.createConnectOnboardingLink(
-      { actor: actor(), twoFactorAt: fresh(), idempotencyKey: key() },
-      meta(),
-    );
-    expect(t.stripe.accounts.map((a) => a.contactEmail)).toEqual(["owner@example.com"]);
+  it("the first press: one recipient account with the owner's email, one row, payout_account.changed once, a link; the next only a new link", async () => {
+    const t = harness();
+    const first = await ask(t, press(t, { actor: actor({ vendorStatus: "under_review" }) }));
+    const second = await ask(t);
+    expect(t.stripe.accounts.map((a) => a.contactEmail)).toEqual([OWNER_EMAIL]);
+    const account = t.stripe.accounts[0]?.id;
+    expect([...t.db.state.connect]).toEqual([[VENDOR, account]]);
+    expect(t.stripe.accountLinks).toEqual([
+      { accountId: account, url: first.url },
+      { accountId: account, url: second.url },
+    ]);
+    expect(second.url).not.toBe(first.url);
+    // Asked of vendor-service only for the account that had to be made.
+    expect(t.emailsAsked).toEqual([VENDOR]);
     expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+    nothingLogged(t);
+    // Kept nowhere: neither the link nor the email, in a stored answer or in an event.
+    const kept = JSON.stringify([[...t.db.state.keyed], t.db.state.events]);
+    expect(kept).not.toMatch(/@|https?:|stripe\.com/);
+  });
+
+  it("a repeat of the same press (its key) gets a new link, never the first again; another request under the key is refused", async () => {
+    const t = harness();
+    const input = press(t);
+    const first = await ask(t, input);
+    const again = await ask(t, input);
+    expect(again.url).not.toBe(first.url);
+    expect(t.stripe.accountLinks.map((l) => l.url)).toEqual([first.url, again.url]);
+    await expect(ask(t, { ...input, actor: actor() })).rejects.toMatchObject({
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
+    // A repeat is checked again as a press is: not once the 2FA is over 10 minutes old.
+    t.advance(10 * 60_000);
+    await expect(ask(t, input)).rejects.toMatchObject({ code: "TWO_FACTOR_REQUIRED" });
+    expect(t.stripe.accountLinks).toHaveLength(2);
+    expect(t.stripe.accounts).toHaveLength(1);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+  });
+
+  it("an answer stored with a link in it (before D-248) is never given out: a new link instead", async () => {
+    const t = harness();
+    t.db.seed.connect(VENDOR, "acct_fakeVENDOR01");
+    const input = press(t);
+    const stored = "https://connect.stripe.com/setup/e/acct_fakeVENDOR01/stored";
+    t.db.state.keyed.set(`createConnectOnboardingLink\u0000${input.idempotencyKey}`, {
+      requestHash: await requestHash(input),
+      response: { url: stored, expiresAt: new Date(t.now() + 60_000).toISOString() },
+    });
+    const { url } = await ask(t, input);
+    expect(url).not.toBe(stored);
+    expect(t.stripe.accountLinks).toEqual([{ accountId: "acct_fakeVENDOR01", url }]);
+  });
+
+  it("two first presses at once: one account, one row, one payout_account.changed, both links for that account", async () => {
+    const t = harness();
+    const links = await Promise.all([ask(t), ask(t)]);
+    // Both met Stripe before either wrote the row (else this proves nothing).
+    expect(t.stripe.calls.filter((c) => c === "createRecipientAccount")).toHaveLength(2);
+    expect(t.stripe.accounts).toHaveLength(1);
+    const account = t.stripe.accounts[0]?.id;
+    expect([...t.db.state.connect]).toEqual([[VENDOR, account]]);
+    expect(t.stripe.accountLinks.map((l) => l.accountId)).toEqual([account, account]);
+    expect(new Set(links.map((l) => l.url)).size).toBe(2);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+  });
+
+  it("another press wrote the store's row meanwhile: the link is for that account, never the one Stripe just answered", async () => {
+    const t: Harness = harness({
+      payoutEmail: () => {
+        t.db.seed.connect(VENDOR, "acct_fakeFIRST001");
+        return Promise.resolve(OWNER_EMAIL);
+      },
+    });
+    await ask(t);
+    expect(t.stripe.accounts.map((a) => a.id)).not.toContain("acct_fakeFIRST001");
+    expect(t.stripe.accountLinks.map((l) => l.accountId)).toEqual(["acct_fakeFIRST001"]);
+    expect([...t.db.state.connect]).toEqual([[VENDOR, "acct_fakeFIRST001"]]);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(0);
+  });
+
+  it.each(["FORBIDDEN", "UNAVAILABLE"] as const)(
+    "vendor-service's refusal (%s) is the answer, and nothing is made or kept",
+    async (code) => {
+      const t = harness({ payoutEmail: () => Promise.reject(refuse(code)) });
+      await expect(ask(t)).rejects.toMatchObject({ code });
+      nothingMade(t);
+    },
+  );
+
+  it("a store whose account exists never needs its email again: vendor-service down, still a link", async () => {
+    const t = harness({ payoutEmail: () => Promise.reject(refuse("UNAVAILABLE")) });
+    t.db.seed.connect(VENDOR, "acct_fakeVENDOR01");
+    await ask(t);
+    expect(t.stripe.accountLinks.map((l) => l.accountId)).toEqual(["acct_fakeVENDOR01"]);
+    expect(t.emailsAsked).toEqual([]);
+  });
+
+  it("Stripe refuses the account: its short code alone in the log, nothing kept, the next press works", async () => {
+    const t = harness();
+    t.stripe.failNext("createRecipientAccount", "invalid", "capability_not_available");
+    await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(warnings(t)).toEqual([
+      {
+        message: "connect_account_failed",
+        failure: "invalid",
+        reason: "capability_not_available",
+      },
+    ]);
+    nothingMade(t);
+    nothingLogged(t);
+    await ask(t);
+    expect(t.stripe.accounts).toHaveLength(1);
+  });
+
+  it("Stripe holds the store's key for another email (its answer was lost, then the owner changed address): an error line, since no press gets through for days", async () => {
+    const t = harness();
+    t.stripe.failNext("createRecipientAccount", "unavailable", "idempotency_error");
+    await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    const errors = t.logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l["level"] === "error");
+    expect(errors.map(({ message, reason }) => ({ message, reason }))).toEqual([
+      { message: "connect_account_key_taken", reason: "idempotency_error" },
+    ]);
+    nothingMade(t);
+    nothingLogged(t);
+  });
+
+  it("switched off (PAYOUT_SETUP_ENABLED): UNAVAILABLE, nobody is asked and nothing is made; who may not ask is told so as before", async () => {
+    const t = harness({ payoutSetup: false });
+    await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.emailsAsked).toEqual([]);
+    nothingMade(t);
+    await expect(ask(t, press(t, { actor: actor({ role: "manager" }) }))).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("the account's answer is lost (a timeout): nothing here; the next press finds the same account, never a second", async () => {
+    const t = harness();
+    t.stripe.loseNextAnswer("createRecipientAccount");
+    const input = press(t);
+    await expect(ask(t, input)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.stripe.accounts).toHaveLength(1);
+    expect(t.db.state.connect.size).toBe(0);
+    expect(warnings(t)).toEqual([
+      { message: "connect_account_failed", failure: "unavailable", reason: null },
+    ]);
+    // The same press again, then another.
+    await ask(t, input);
+    await ask(t);
+    expect(t.stripe.accounts).toHaveLength(1);
+    expect([...t.db.state.connect]).toEqual([[VENDOR, t.stripe.accounts[0]?.id]]);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+    nothingLogged(t);
+  });
+
+  it("Stripe refuses the link: its short code alone in the log; the account is kept and the same press again gets a link", async () => {
+    const t = harness();
+    t.stripe.failNext("createAccountLink", "invalid", "account_invalid");
+    const input = press(t);
+    await expect(ask(t, input)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(warnings(t)).toEqual([
+      { message: "connect_link_failed", failure: "invalid", reason: "account_invalid" },
+    ]);
+    nothingLogged(t);
+    await ask(t, input);
+    expect(t.stripe.accounts).toHaveLength(1);
+    expect(t.stripe.accountLinks).toHaveLength(1);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+  });
+
+  it("a failure that is not Stripe's answer (its body cut off by the time limit): UNAVAILABLE, and none of its text in the log", async () => {
+    const t = harness();
+    t.stripe.stripe.createAccountLink = ({ accountId }) =>
+      Promise.reject(new Error(`cut off: https://connect.stripe.com/setup/e/${accountId}`));
+    await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(warnings(t)).toEqual([
+      { message: "connect_link_failed", failure: "error", reason: null },
+    ]);
+    nothingLogged(t);
+  });
+
+  describe("answers inside the caller's 10 seconds", () => {
+    /** A first press where vendor-service, then Stripe's account call, each take this long. */
+    const slow = (emailMs: number, accountMs: number) => {
+      const t: Harness = harness({
+        payoutEmail: () => {
+          t.advance(emailMs);
+          return Promise.resolve(OWNER_EMAIL);
+        },
+      });
+      const { stripe } = t.stripe;
+      const answer = stripe.createRecipientAccount.bind(stripe);
+      stripe.createRecipientAccount = async (input) => {
+        const made = await answer(input);
+        t.advance(accountMs);
+        return made;
+      };
+      return t;
+    };
+
+    it("4 seconds for each of the two calls to Stripe", async () => {
+      const t = slow(0, 0);
+      await ask(t);
+      expect(t.stripe.onboardingTimeouts).toEqual([
+        { method: "createRecipientAccount", timeoutMs: 4_000 },
+        { method: "createAccountLink", timeoutMs: 4_000 },
+      ]);
+    });
+
+    it("everything as slow as it may be: the link has what is left of 8 seconds, two kept for our own database", async () => {
+      const t = slow(1_500, 4_000);
+      await ask(t);
+      expect(t.stripe.onboardingTimeouts.map((c) => c.timeoutMs)).toEqual([4_000, 2_500]);
+    });
+
+    it("no time left for the link: UNAVAILABLE, the account kept; the next press only makes the link", async () => {
+      const t = slow(0, 8_000);
+      await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      expect(t.stripe.accountLinks).toHaveLength(0);
+      expect(warnings(t)).toEqual([{ message: "connect_onboarding_out_of_time" }]);
+      await ask(t);
+      expect(t.stripe.accounts).toHaveLength(1);
+      expect(t.stripe.accountLinks).toHaveLength(1);
+      expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
+    });
   });
 });
 

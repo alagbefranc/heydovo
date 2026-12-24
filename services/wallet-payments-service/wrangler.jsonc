@@ -61,6 +61,8 @@
     "VENDOR_PORTAL_URL": "https://vendors.heydovo.com",
     // How a payment link is paid (D-152, docs/ENV.md): `checkout` until the owner flips it.
     "PAY_LINK_MODE": "checkout",
+    // A store owner's payout account set-up (D-248, docs/ENV.md): off unless it says true.
+    "PAYOUT_SETUP_ENABLED": "true",
   },
   "hyperdrive": [
     {
@@ -72,7 +74,7 @@
   ],
   // infra/bindings/allow-list.json. auth-security's WalletApi: redeemApproval and
   // redeemStaffApprovals. vendor-service's WalletApi: getVendorTimezone, the zone a store's days are
-  // cut in. The tests run on fakes (test/), never these bindings.
+  // cut in, and getPayoutContact, the owner's email for a new payout account. The tests run on fakes (test/), never these bindings.
   "services": [
     {
       "binding": "AUTH_SECURITY",
@@ -107,6 +109,8 @@
         // Our pay page with Stripe's Payment Element (D-152 rollout): the secure pages call
         // getPaymentSession since claude/d152-pay-page. Deploy this only after those pages.
         "PAY_LINK_MODE": "embedded",
+        // Off until the store portal has the page Stripe sends the owner back to (D-248).
+        "PAYOUT_SETUP_ENABLED": "false",
       },
       // heydovo-staging-wallet (the role-password job; svc_wallet_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "70fbe851f31b40ddba18268be741aa03" }],
