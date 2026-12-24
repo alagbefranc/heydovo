@@ -4,9 +4,11 @@ import { CATALOGUE_TEXT } from "../src/lib/catalogue-i18n";
 import { type Lang, fill } from "../src/lib/i18n";
 import { IMPORT_TEXT, countText, partText, problemText } from "../src/lib/import-i18n";
 import { ADD_ROWS } from "../src/lib/import-publish";
+import { money } from "../src/lib/orders";
 import { LOST, idOf, no } from "../test/fake-catalogue";
+import { xlsx, zip } from "../test/xlsx";
 import { chooseFile, duplicate, fakeStore } from "./fake-store";
-import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "./helpers";
+import { expectAccessible, expectNoBlue, expectNoCspViolations, pick, watchCsp } from "./helpers";
 
 /**
  * "Add many at once" with the store's service played by this suite, so its answers can be lost,
@@ -114,7 +116,7 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await shot(page, `0-list-${lang}`);
     await page.getByRole("link", { name: t.title }).click();
     await expect(heading(page, t.fileTitle)).toBeVisible(LONG);
-    await expect(page.getByText(t.fileExcel)).toBeVisible();
+    await expect(page.getByText(t.fileOther)).toBeVisible();
     await checks();
     await shot(page, `1-file-${lang}`);
 
@@ -240,7 +242,8 @@ test("a file that is not a list says what to do, and the next one is taken", asy
   await page.goto("/en/catalogue/import");
   await expect(heading(page, en.fileTitle)).toBeVisible(LONG);
   const cases = [
-    ["items.xlsx", Buffer.from([0x50, 0x4b, 3, 4, 20, 0]), en.file_excel],
+    ["items.xls", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1]), en.file_excel],
+    ["menu.docx", Buffer.from(zip({ "word/document.xml": "<w/>" })), en.file_notCsv],
     ["items.pdf", "%PDF-1.7", en.file_notCsv],
     ["items.csv", "Name,Price\n", en.file_empty],
     ["items.csv", 'Name,Price\n"Rice,5\nYam,6\n', fill(en.file_quote, { row: "2" })],
@@ -250,12 +253,90 @@ test("a file that is not a list says what to do, and the next one is taken", asy
   for (const [name, bytes, text] of cases) {
     await chooseFile(page, name, bytes);
     await expect(page.getByText(text).first()).toBeVisible(LONG);
-    if (name === "items.xlsx") await shot(page, "1-file-excel-en");
+    if (name === "items.xls") await shot(page, "1-file-excel-en");
   }
   await expectAccessible(page);
   await chooseFile(page, "items.csv", list(1));
   await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
 });
+
+for (const lang of ["en", "fr"] as const) {
+  test(`${lang}: an Excel file is taken as it is: its sheets, and prices a formula worked out`, async ({
+    page,
+    context,
+  }) => {
+    const t = IMPORT_TEXT[lang];
+    const csp = await watchCsp(page);
+    const fake = await fakeStore(context);
+    await page.goto(`/${lang}/catalogue/import`);
+    const names = lang === "en" ? ["Item", "Price"] : ["Article", "Prix"];
+    const long = Array.from({ length: 2_001 }, (_, i) => [`Item ${String(i)}`, 4]);
+    const book = xlsx(
+      { name: "Notes", rows: [["Call the supplier"], ["Before Friday"]] },
+      { name: "2025", rows: [names, ["Jollof rice", 9]], isHidden: true },
+      {
+        name: "Menu",
+        rows: {
+          3: names,
+          4: ["Jollof rice", { formula: "12.99*1.1", value: 14.289 }],
+          6: ["Egusi soup", 15],
+        },
+      },
+      { name: "Drinks", rows: [names, ["Ginger beer", 3.5]] },
+      { name: "All", rows: [names, ...long] },
+    );
+    await chooseFile(page, "menu.xlsx", Buffer.from(book));
+    await expect(heading(page, t.matchTitle)).toBeFocused(LONG);
+    // The sheet with a name and a price, not the first one.
+    const sheet = page.getByRole("combobox", { name: t.sheetLabel });
+    await expect(sheet).toContainText("Menu");
+    const box = await page.locator(".astryx-selector").filter({ has: sheet }).boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(48);
+    await expect(page.getByText(countText(lang, "match", 2))).toBeVisible();
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    await expectNoSidewaysScroll(page);
+    await shot(page, `2-sheets-${lang}`);
+
+    const choose = (name: string): Promise<void> => pick(sheet, name);
+    // The hidden one, last year's prices, is not offered.
+    await sheet.click();
+    await expect(page.getByRole("option")).toHaveText(["Notes", "Menu", "Drinks", "All"]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("option")).toHaveCount(0);
+    // Too long to take: it says so, and stays on the one before.
+    await choose("All");
+    await expect(page.getByRole("alert").filter({ hasText: t.file_tooManyRows })).toBeVisible();
+    await expect(sheet).toContainText("Menu");
+    await choose("Drinks");
+    await expect(page.getByText(countText(lang, "match", 1))).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: t.file_tooManyRows })).toHaveCount(0);
+    await expect(sheet).toBeFocused();
+    await choose("Menu");
+    await toCheck(page, lang);
+    const ready = page.getByRole("region", { name: t.readyTitle });
+    await expect(row(ready, "Jollof rice")).toBeVisible();
+    // Back, and another sheet with the same columns: its items are checked, not the first one's.
+    await press(page, t.toColumns);
+    await choose("Drinks");
+    await toCheck(page, lang);
+    await expect(row(ready, "Ginger beer")).toContainText(money(350, lang));
+    await expect(page.getByText("Jollof rice")).toHaveCount(0);
+    await press(page, t.toColumns);
+    await choose("Menu");
+    await toCheck(page, lang);
+    await expect(page.getByText("Ginger beer")).toHaveCount(0);
+    await expect(row(ready, "Jollof rice")).toContainText(money(1429, lang));
+    await expect(row(ready, "Egusi soup")).toContainText(money(1500, lang));
+    await press(page, countText(lang, "publish", 2));
+    await expect(heading(page, countText(lang, "done", 2))).toBeVisible(LONG);
+    expect(fake.rows.map(({ name, priceCents }) => [name, priceCents]).sort()).toEqual([
+      ["Egusi soup", 1500],
+      ["Jollof rice", 1429],
+    ]);
+    await expectNoCspViolations(page, csp);
+  });
+}
 
 test("the columns wait for a name and a price, and one thing comes from one column", async ({
   page,
@@ -270,8 +351,7 @@ test("the columns wait for a name and a price, and one thing comes from one colu
     en.needPrice,
   );
   const choose = async (column: string, what: string): Promise<void> => {
-    await page.getByRole("combobox", { name: fill(en.columnIs, { column }) }).click();
-    await page.getByRole("option", { name: what, exact: true }).click();
+    await pick(page.getByRole("combobox", { name: fill(en.columnIs, { column }) }), what);
   };
   await choose("Artikel", en.field_name);
   await choose("Betrag", en.field_price);
@@ -557,8 +637,7 @@ test("prices that may be cents are asked about, and a first row can be an item",
   expect((await page.locator(".vp-imp").textContent())?.length).toBeLessThan(4000);
   const choose = async (n: number, what: string): Promise<void> => {
     const column = fill(en.column, { n: String(n) });
-    await page.getByRole("combobox", { name: fill(en.columnIs, { column }) }).click();
-    await page.getByRole("option", { name: what, exact: true }).click();
+    await pick(page.getByRole("combobox", { name: fill(en.columnIs, { column }) }), what);
   };
   await choose(1, en.field_name);
   await choose(2, en.field_price);

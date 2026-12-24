@@ -20,7 +20,7 @@ import { type Lang, fill } from "../lib/i18n";
 import { outcomeOf } from "../lib/import-draft";
 import { IMPORT_TEXT, columnName, countText, partText } from "../lib/import-i18n";
 import { type Item, short } from "../lib/import-items";
-import { type Choice, FIELDS, examplesOf } from "../lib/import-sheet";
+import { type Choice, FIELDS, examplesOf, listSheets } from "../lib/import-sheet";
 import { money } from "../lib/orders";
 import { StudioObject } from "./PhotoSlot";
 import type { FileProblem, Import, View } from "./useImport";
@@ -68,7 +68,7 @@ export function FileStep({
           label={t.fileLabel}
           description={t.fileHint}
           placeholder={view.isReading === true ? t.fileReading : t.filePick}
-          // No `accept`: phones and tills name a CSV's type in many ways, and the reader looks at
+          // No `accept`: phones and tills name a list's type in many ways, and the reader looks at
           // what is in the file and says what to do with any other.
           value={null}
           isLoading={view.isReading === true}
@@ -82,17 +82,22 @@ export function FileStep({
                 status: { type: "error" as const, message: fileProblemText(lang, view.problem) },
               })}
         />
-        {view.problem?.kind === "excel" ? null : (
-          <Text as="p" color="secondary" className="vp-imp__excel">
-            {t.fileExcel}
-          </Text>
-        )}
+        <Text as="p" color="secondary" className="vp-imp__other">
+          {t.fileOther}
+        </Text>
       </div>
     </Card>
   );
 }
 
 // --- 2. The columns ------------------------------------------------------------------------------
+
+/** The columns nothing was found for, folded away when the two it needs were. */
+function unusedOf(choices: readonly Choice[]): ReadonlySet<number> {
+  const none = choices.flatMap((choice, i) => (choice === "none" ? [i] : []));
+  const hasBoth = choices.includes("name") && choices.includes("price");
+  return new Set(hasBoth && none.length > 1 ? none : []);
+}
 
 export function MatchStep({
   lang,
@@ -107,16 +112,19 @@ export function MatchStep({
   const t = IMPORT_TEXT[lang];
   const c = CATALOGUE_TEXT[lang];
   const { match } = list;
-  /** The columns nothing was found for, folded away when the two it needs were. */
-  const [folded] = useState<ReadonlySet<number>>(() => {
-    const choices = match?.choices ?? [];
-    const none = choices.flatMap((choice, i) => (choice === "none" ? [i] : []));
-    const hasBoth = choices.includes("name") && choices.includes("price");
-    return new Set(hasBoth && none.length > 1 ? none : []);
-  });
+  const [sheetAt, setSheetAt] = useState(match?.at);
+  const [folded, setFolded] = useState(() => unusedOf(match?.choices ?? []));
   const [isAsked, setAsked] = useState(false);
   const [isUnitTried, setUnitTried] = useState(false);
   const [moved, setMoved] = useState<string | undefined>(undefined);
+  // Another sheet has other columns, and nothing was asked about them yet.
+  if (match !== undefined && match.at !== sheetAt) {
+    setSheetAt(match.at);
+    setFolded(unusedOf(match.choices));
+    setAsked(false);
+    setUnitTried(false);
+    setMoved(undefined);
+  }
   /** Dollars or cents is asked once the list is compared: it comes up where the store is looking. */
   const usual = match?.usual;
   useEffect(() => {
@@ -124,6 +132,7 @@ export function MatchStep({
   }, [usual]);
   if (match === undefined) return null;
   const { sheet, choices } = match;
+  const choosable = listSheets(match.sheets);
   const isUnitMissing = usual !== undefined && match.unit === undefined;
   const busy = view.isComparing === true;
 
@@ -209,9 +218,34 @@ export function MatchStep({
     >
       <Card className="vp-card">
         <StepTitle title={title}>{t.matchTitle}</StepTitle>
-        <Text as="p" color="secondary" className="vp-card__body">
+        <Text as="p" role="status" color="secondary" className="vp-card__body">
           {countText(lang, "match", sheet.rows.length)}
         </Text>
+        {choosable.length < 2 ? null : (
+          <div className="vp-sheet__body vp-imp__sheet">
+            <Selector
+              label={t.sheetLabel}
+              options={choosable.map((i) => ({
+                value: String(i),
+                label: short(match.sheets[i]?.name ?? ""),
+              }))}
+              value={String(match.at)}
+              isDisabled={busy}
+              onChange={(value) => {
+                list.setSheet(Number(value));
+              }}
+              size="lg"
+            />
+            {view.problem === undefined ? null : (
+              <Banner
+                className="vp-notice"
+                role="alert"
+                status="error"
+                title={fileProblemText(lang, view.problem)}
+              />
+            )}
+          </div>
+        )}
         {sheet.isSupposed === true || match.isFirstItem ? (
           <div className="vp-imp__first">
             <CheckboxInput

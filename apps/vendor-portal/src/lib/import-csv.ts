@@ -1,25 +1,35 @@
 /**
  * "Add many at once": a CSV file as a table of text, read in the browser. Only this file knows CSV:
- * what the columns mean and which row holds their names is import-sheet.ts's, so another kind of
- * file needs only its own reader that answers the same records. Pure, and it keeps nothing: the
+ * what the columns mean and which row holds their names is import-sheet.ts's, and an Excel file has
+ * its own reader (import-xlsx.ts) that answers the same records. Pure, and it keeps nothing: the
  * bytes and the text are never logged.
  */
 
 /** Enough for a few thousand items with descriptions; it is all held in the page at once. */
 export const MAX_BYTES = 3_000_000;
 
-export type ReadProblem = "empty" | "excel" | "notCsv" | "tooBig" | "quote";
+export type ReadProblem =
+  | "empty"
+  /** An Excel file from before 2007, or a locked one. */
+  | "excel"
+  | "notCsv"
+  | "tooBig"
+  /** Over 20 MB, or an Excel file that unpacks to more than a phone can hold. */
+  | "heavy"
+  | "quote";
 
 /** One row of the file, by its number in a spreadsheet (a cell can hold several lines). */
 export interface FileRow {
   line: number;
   cells: string[];
+  /** The cells an Excel file holds as a number with three decimals: 1.299 is no thousand there. */
+  numbers?: ReadonlySet<string>;
 }
 
 export type FileRead =
   { ok: true; records: FileRow[] } | { ok: false; problem: ReadProblem; line?: number };
 
-const starts = (bytes: Uint8Array, ...magic: number[]): boolean =>
+export const starts = (bytes: Uint8Array, ...magic: number[]): boolean =>
   magic.every((byte, i) => bytes[i] === byte);
 
 /** UTF-16 by its mark (Excel's "Unicode text"), UTF-8, or else an older till's Windows-1252. */
@@ -79,7 +89,7 @@ function split(
   return { records, open: undefined };
 }
 
-const isBlank = ({ cells }: FileRow): boolean => cells.every((cell) => cell.trim() === "");
+export const isBlank = ({ cells }: FileRow): boolean => cells.every((cell) => cell.trim() === "");
 
 /**
  * The separator found in the most rows, then the one that splits the most of them alike (a French
@@ -104,8 +114,7 @@ function separatorOf(text: string): string | undefined {
 
 export function readCsv(bytes: Uint8Array): FileRead {
   if (bytes.length > MAX_BYTES) return { ok: false, problem: "tooBig" };
-  if (starts(bytes, 0x50, 0x4b, 0x03, 0x04) || starts(bytes, 0xd0, 0xcf, 0x11, 0xe0))
-    return { ok: false, problem: "excel" };
+  if (starts(bytes, 0xd0, 0xcf, 0x11, 0xe0)) return { ok: false, problem: "excel" };
   let text = textOf(bytes);
   // A PDF, a web page saved as a spreadsheet, a picture.
   if (/^\s*<|^%PDF-/.test(text) || text.includes("\0")) return { ok: false, problem: "notCsv" };
