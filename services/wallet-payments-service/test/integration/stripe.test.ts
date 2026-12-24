@@ -14,6 +14,7 @@ import type { Splits } from "../../src/ledger";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import { STRIPE_V2_API_VERSION, stripeOverFetch } from "../../src/stripe-fetch";
+import { vendorTimezoneFrom } from "../../src/vendor-service";
 import { handleStripeWebhook } from "../../src/webhook";
 import type { Integration } from "./global-setup";
 import {
@@ -51,6 +52,7 @@ import {
  */
 
 const setup: Integration = inject("integration");
+const skip = setup.skip ?? setup.stripeSkip;
 
 const SECRET = `whsec_${"it".repeat(16)}`;
 const CONNECT_SECRET = `whsec_${"ic".repeat(16)}`;
@@ -58,38 +60,41 @@ const meta = () => ({ correlationId: uuidv7() });
 const key = () => `it-${uuidv7()}`;
 
 // Reported as not run, with the reason (D-126 item 1: skipped, never faked).
-if (setup.skip !== undefined) {
+if (skip !== undefined) {
   describe("wallet against Stripe test mode", () => {
-    it.skip(`not run: ${setup.skip}`, () => undefined);
+    it.skip(`not run: ${skip}`, () => undefined);
   });
 }
 
-describe.skipIf(setup.skip !== undefined)(
-  `wallet against Stripe test mode${setup.skip === undefined ? "" : ` (skipped: ${setup.skip})`}`,
+describe.skipIf(skip !== undefined)(
+  `wallet against Stripe test mode${skip === undefined ? "" : ` (skipped: ${skip})`}`,
   () => {
-    if (setup.skip !== undefined) return;
+    if (setup.skip !== undefined || setup.stripeKey === undefined) return;
     const stripeKey = setup.stripeKey;
     const api = stripeApi(stripeKey);
     const logs: string[] = [];
     const bindings = env as unknown as {
       HYPERDRIVE: Hyperdrive;
       AUTH_SECURITY: unknown;
+      VENDOR_SERVICE: unknown;
       WALLET_IT: Fetcher;
       WALLET_IT_RK: Fetcher;
       /** auth-security's real SecurePagesApi (test only): resolves our pay_link as the gateway does. */
       AUTH_PAGES: { resolveLink(input: unknown, meta: unknown): Promise<unknown> };
     };
+    const logger = (correlationId: string) =>
+      createLogger({
+        service: "wallet-payments-service",
+        correlationId,
+        sink: (line) => logs.push(line),
+      });
     const depsAt = (now: () => number): Deps => ({
       store: postgresStore(hyperdriveConnect(bindings.HYPERDRIVE)),
       stripe: stripeOverFetch({ secretKey: stripeKey, fetch: (i, init) => fetch(i, init) }),
       auth: authSecurityFrom(bindings.AUTH_SECURITY as RpcStub),
+      vendorTimezone: vendorTimezoneFrom(bindings.VENDOR_SERVICE as RpcStub, logger),
       now,
-      logger: (correlationId) =>
-        createLogger({
-          service: "wallet-payments-service",
-          correlationId,
-          sink: (line) => logs.push(line),
-        }),
+      logger,
       urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
       payLinkMode: "checkout",
       livemode: false,

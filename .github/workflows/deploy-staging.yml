@@ -275,10 +275,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
-      # Binds auth-security's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
+      # Binds auth-security's and vendor-service's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
       - name: Deploy wallet-payments-service
         id: wallet-payments-service
-        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.vendor-service.outcome == 'success' }}
         working-directory: services/wallet-payments-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

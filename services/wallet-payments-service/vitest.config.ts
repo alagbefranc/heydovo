@@ -18,10 +18,12 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
-        // auth-security does not run in these tests: its binding is a stub that answers nothing
-        // over RPC, so the real configuration fails closed; the tests that need answers use fakes.
+        // auth-security and vendor-service do not run in these tests: each binding is a stub that
+        // answers nothing over RPC, so the real configuration fails closed; the tests that need
+        // answers use fakes.
         serviceBindings: {
           AUTH_SECURITY: () => new Response("not running in tests", { status: 503 }),
+          VENDOR_SERVICE: () => new Response("not running in tests", { status: 503 }),
         },
         bindings: {
           STRIPE_SECRET_KEY: FAKE_STRIPE_SECRET_KEY,

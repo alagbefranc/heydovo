@@ -268,6 +268,8 @@ export interface Tx {
   ): Promise<LedgerEntryView[]>;
   /** The account's balance (debits positive) from entries created at or before `at`. */
   balance(account: string, at?: Date): Promise<number>;
+  /** What refunds posted from `from` to `to` took off the vendor's payable, for every reason (§12). */
+  vendorRefundCents(vendorId: string, from: Date, to: Date): Promise<number>;
   /** Vendors with a payable that may be due, ids after `after` ("" for the first), at most `limit`. */
   vendorsWithPayable(after: string, limit: number): Promise<string[]>;
   /**

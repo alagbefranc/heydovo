@@ -559,6 +559,13 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
       invalid: [{}, { email: "not an email" }, { email: "a@b.ca, c@d.ca" }],
     },
   },
+  getVendorTimezone: {
+    input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "v1" }] },
+    output: {
+      valid: [{ timezone: "America/Toronto" }, { timezone: "America/St_Johns" }],
+      invalid: [{}, { timezone: "" }, { timezone: "-05:00" }],
+    },
+  },
   getPayoutAccount: {
     input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "acct_1" }] },
     output: {

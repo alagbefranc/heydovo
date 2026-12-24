@@ -2601,3 +2601,21 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Decision (C):** the two tests are a known gap only where supautils is older than 4.0.1, and only on the throwaway test database. On a database of ours (`db-test.sh --existing`: staging, later production or a restored copy) an open gap fails the run, whatever the version. The image is raised when staging reports a newer one, so that CI keeps testing the Postgres staging has.
 - **Changes D-059 item 4 in one point, for the owner to see:** the Supabase support ticket is no longer asked for now, since staging refuses it already; it is needed only if production's project is created with an older version. The other mitigations stay (single parameterised statements, the daily check of the extension list, point-in-time recovery).
 - **Files:** scripts/db-test.sh, infra/db/tests/01_roles_and_schemas.sql, infra/CLAUDE.md, .github/workflows/infra.yml, docs (SECURITY, OPEN_ITEMS, THREAT_MODEL, TESTING, LAUNCH, PENDING).
+
+### D-220 A store's days end at midnight in its own timezone; statements and payouts for the owner alone (2026-12-23)
+- **Who decided:** the owner, 2026-12-23. The choices marked (C) are Claude's.
+- **Decision:**
+  1. The days of `getVendorEarnings` and `getVendorStatement` run from midnight to midnight in the store's own timezone, 23 or 25 hours on the days the clocks change. The answer says which timezone was used.
+  2. The refund figure on statements and earnings is what refunds took off the store's credit in the ledger, for every reason and every refund, in the month they were made on the store's calendar. Reporting only: payouts, balances and refunds are unchanged.
+  3. Statements and payouts are read by the store's owner alone: at api-gateway, in the wallet and, for payouts, in the database. Managers keep the week's sales, fee and earnings on Home, and the wallet refuses them any other period. Staff read none of it.
+- **Choices (C):**
+  - (C1) A store with locations in different timezones is cut in its first location's, the oldest one, for the whole store: a sale does not record its location in the wallet, and adding a location then never moves a past month. Today every store has one location.
+  - (C2) The wallet reads the timezone from vendor-service on each call and keeps no copy. If it cannot, the answer is `UNAVAILABLE`; it never falls back to UTC.
+  - (C3) A manager's earnings leave out `paidCents`, the total of payouts sent.
+  - (C4) The payout run and finance's ledger still cut UTC days: changing them changes when money is paid.
+  - (C5) "This week" for a manager is, on the store's calendar, 7 days back at most to tomorrow at most: what Home can send, with nothing of a past month beyond that.
+  - (C6) The wallet waits 1.5 seconds for vendor-service's answer and asks once: api-gateway gives the whole read 3 seconds and asks again itself.
+- **Consequences:** wallet-payments-service binds vendor-service's `WalletApi` (new `getVendorTimezone`); migration 0051 narrows the select policy on `wallet.payouts`. This replaces D-167 question 3's "owner and manager" for statements and payouts, and closes D-208's limit on UTC days. A payout's own dates are still UTC days, so its first and last hours can differ from the statement's month.
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium in the code (a manager could read any past month through the earnings), the rest Low. All fixed. Four questions for the owner are in docs/PENDING.md.
+- **Docs aligned under D-052:** docs/AUTH.md §7, docs/RLS_POLICIES.md, docs/ENV.md, docs/ALGORITHMS.md §12 and §13.
+- **Files:** packages/contracts, services/wallet-payments-service, services/vendor-service, services/api-gateway tests, infra/db/migrations/0051_wallet_payouts_owner.sql, infra/db/tests/28_wallet.sql, .github/workflows/deploy-staging.yml, docs.

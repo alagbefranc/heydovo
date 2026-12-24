@@ -98,7 +98,8 @@ OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page
 | Vendor profile, hours, areas | — | ✓ | ✓ | view | view | — | ✓ | ✓ |
 | Catalogue, services, prices | view | ✓ | ✓ | stock only | view | — | ✓ | ✓ |
 | Order inbox: accept, ready, pickup code | — | ✓ | ✓ | ✓ | view | — | act | act |
-| Earnings, statements, payout account | — | ✓ | view | — | — | view | — | view |
+| Earnings (sales, fee and refunds; D-220) | — | ✓ | view, this week only | — | — | view | — | view |
+| Statements, payouts, payout account (D-220) | — | ✓ | — | — | — | view | — | view |
 | Team management | — | ✓ | — | — | — | — | — | ✓ |
 | Conversations + human takeover | own | — | — | — | ✓ | — | ✓ | ✓ |
 | Request refund | own (via chat) | — | — | — | ✓ | ✓ | — | ✓ |

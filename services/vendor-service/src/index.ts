@@ -30,7 +30,7 @@ import { notActedOn, phoneRegistry, systemDb } from "./system";
  * - AdminApi (admin-service): getVendor, reviewDocument, setStatus
  * - AgentApi (agent-orchestrator): getStaffByPhone, pauseLocation, resumeLocation,
  *   getPickupLocation, getAvailability
- * - WalletApi (wallet-payments-service): getPayoutAccount, getPayoutContact
+ * - WalletApi (wallet-payments-service): getPayoutAccount, getPayoutContact, getVendorTimezone
  * - NotificationApi (notification-service): getAlertRecipients
  * vendor-service is guarded (infra/bindings/allow-list.json, D-126 item 4): each caller binds only
  * its own entrypoint's row. The default export answers `GET /health`, runs the daily job and
@@ -236,6 +236,9 @@ export class WalletApi extends WorkerEntrypoint<Env> {
   }
   getPayoutContact(input: unknown, meta: unknown) {
     return via(this.env, "getPayoutContact")(input, meta);
+  }
+  getVendorTimezone(input: unknown, meta: unknown) {
+    return via(this.env, "getVendorTimezone")(input, meta);
   }
 }
 

@@ -17,6 +17,7 @@ import {
   SignedCents,
   SummaryHash,
   text,
+  Timezone,
   Uuid,
 } from "../common/primitives";
 import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
@@ -192,6 +193,11 @@ const LedgerEntry = z.object({
   createdAt: IsoUtc,
 });
 
+/**
+ * One period of a store's money. `refundsCents`: what refunds made in the period took off the
+ * store's credit in the ledger, for every reason, never what the customer got back (the owner,
+ * 2026-12-23); getVendorEarnings' is the same figure.
+ */
 const StatementLine = z.object({
   period: Period,
   salesCents: Cents,
@@ -606,22 +612,31 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   getVendorStatement: {
     kind: "read",
     callers: [],
-    // Owner and manager read earnings (AUTH.md §7); the scope comes from the verified actor.
-    web: viaVendorSession(["owner", "manager"], {
+    // The store's owner alone (the owner, 2026-12-23; AUTH.md §7); the scope comes from the verified actor.
+    web: viaVendorSession(["owner"], {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /** `period`: the store's own calendar days, midnight to midnight in its timezone. */
     input: z.strictObject({ actor: VendorActor, period: Period, format: z.enum(["json", "csv"]) }),
+    /** `timezone`: the one the days were cut in, so the page can name it. */
     output: z.union([
       z.object({
         format: z.literal("json"),
+        timezone: Timezone.optional(),
         lines: z.array(StatementLine).max(100),
         totalPaidCents: Cents,
       }),
-      z.object({ format: z.literal("csv"), filename: text(120), csv: z.string().max(2_000_000) }),
+      z.object({
+        format: z.literal("csv"),
+        timezone: Timezone.optional(),
+        filename: text(120),
+        csv: z.string().max(2_000_000),
+      }),
     ]),
     errors: ["FORBIDDEN"],
     shape: "mixed",
+    note: "The owner, 2026-12-23: the owner role only, and the days are the store's own. The wallet reads the timezone from vendor-service (getVendorTimezone), never from the page; when it cannot, UNAVAILABLE, never another timezone's figures. `refundsCents` is what refunds made in the period took off the store's credit in the ledger, for every reason.",
   },
 
   getCheckoutUrl: {
@@ -666,10 +681,12 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   listVendorPayouts: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], {
+    // The store's owner alone (the owner, 2026-12-23; AUTH.md §7).
+    web: viaVendorSession(["owner"], {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /** `period`: payouts whose own dates overlap it, compared as dates: no day is cut in a timezone. */
     input: z.strictObject({
       actor: VendorActor,
       status: z
@@ -700,21 +717,32 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       supplied: ["actor"],
       vendorStatus: "approved_or_inactive",
     }),
+    /**
+     * `period`: the store's own calendar days, midnight to midnight in its timezone. A manager's
+     * may only be this week's: from 7 days before the store's today, at most, to its tomorrow, at
+     * most; any other is FORBIDDEN.
+     */
     input: z.strictObject({ actor: VendorActor, period: Period }),
-    /** The Earnings page: what was sold, kept, refunded and paid, and what is still held. */
+    /**
+     * The Earnings page: what was sold, kept, refunded and paid, and what is still held.
+     * `timezone`: the one the days were cut in, so the page can name it. `paidCents` is the
+     * payouts' total, so it is left out for a manager, who never sees payouts.
+     */
     output: z.object({
       period: Period,
+      timezone: Timezone.optional(),
       salesCents: Cents,
       commissionCents: Cents,
       refundsCents: Cents,
       taxCollectedCents: Cents,
-      paidCents: Cents,
+      paidCents: Cents.optional(),
       heldCents: Cents,
       inDisputeCents: Cents,
       nextPayout: z.object({ amountCents: Cents, expectedOn: z.iso.date() }).optional(),
     }),
     errors: ["FORBIDDEN"],
     shape: "designed",
+    note: "The owner, 2026-12-23: the days are the store's own. The wallet reads the timezone from vendor-service (getVendorTimezone), never from the page; when it cannot, UNAVAILABLE, never another timezone's figures. `refundsCents` is what refunds made in the period took off the store's credit in the ledger, for every reason. A manager may ask for this week alone (from 7 days back at most to tomorrow at most, on the store's calendar); any other period is FORBIDDEN.",
   },
 
   getChargebackCase: {

@@ -419,6 +419,22 @@ export async function getPayoutAccount(deps: Deps, input: { vendorId: string }):
 }
 
 /**
+ * The zone a store's days and months are cut in, for the wallet's earnings and statements: its
+ * first location's (the oldest, as the profile lists them), whatever the store's status, because a
+ * paused or closed store still reads the money owed to it (D-047).
+ */
+export async function getVendorTimezone(
+  deps: Deps,
+  input: { vendorId: string },
+): Promise<{ timezone: string }> {
+  return deps.store.tx(SYSTEM, async (tx) => {
+    const [first] = await tx.locations(input.vendorId);
+    if (first === undefined) throw refuse("NOT_FOUND");
+    return { timezone: first.timezone };
+  });
+}
+
+/**
  * Where a courier or a customer picks up (D-128 items 1 and 2): the location's address, the store's
  * display name and its public phone (never a staff member's). An approved vendor's location, or a
  * vendor paused by Hey Dovo staff (its in-flight orders go on, D-047); any other status, or an

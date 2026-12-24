@@ -343,6 +343,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
           'R3C 1A6', null, 'America/Winnipeg', false, false, 0),
         ('${ids.setupTradeLocationId}', '${ids.setupTradeVendorId}', '7 Main St', null, 'Winnipeg', 'MB',
           'R3C 1A7', null, 'America/Winnipeg', false, false, 0);
+      -- The closed store has two, in two timezones: the older one, whose id sorts last, is its first.
+      insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
+        geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m, created_at) values
+        ('00000000-0000-7000-8000-0000000000c1', '${ids.closedVendorId}', '8 Main St', null, 'Winnipeg', 'MB',
+          'R3C 1A8', null, 'America/Winnipeg', false, false, 0, now()),
+        ('ffffffff-ffff-7fff-bfff-ffffffffffc2', '${ids.closedVendorId}', '9 Main St', null, 'Halifax', 'NS',
+          'B3J 1A1', null, 'America/Halifax', false, false, 0, now() - interval '1 day');
       insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids, phone_e164,
         phone_verified_at) values
         ('${ids.storeOwnerStaffId}', '${ids.storeVendorId}', '${owner}', 'owner', '{}', '${ids.storeOwnerPhone}', now()),
