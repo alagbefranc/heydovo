@@ -2961,6 +2961,20 @@ each service's name, how many events wait and since when, and emails staff when 
   hold each outbox until the end, and must not hold up the services behind them.
 - **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
 
+### D-243 The wallet never refunds twice, reads stuck links less often, and one failing points expiry stops nobody (2026-12-24)
+
+- **Owner (item 31 (a) to (c), "yes to all six open questions", 2026-12-24):** a refund retried after 24 hours first asks Stripe whether it was already made (audit finding DEDUP L4); an unsettled link payment is read less often after an hour (LOOPS L2); one failed points expiry never stops the others (LOOPS L3).
+- **Built:** (a) before it gives back any part of a card or link payment, the wallet asks Stripe which refunds the payment has, and finds its own by the `refund_id` it put on it. One already made is recorded, not sent; one that failed or was cancelled is sent again; no answer sends nothing and is tried again. (b) A pay-page link still unsettled an hour past its expiry is read every 15 minutes, 96 times a day instead of 1,440. (c) In the daily points expiry each person is on their own: a failure is logged, the others go on, the run shows as failed, and the person is tried again the next day. No migration, no contract change.
+- **Readings (Claude):**
+  1. (C) Stripe is asked before every refund, not only late ones: a failed first try leaves nothing in our records, so a late retry cannot be told from a first one without a new table. The cost is one more read at Stripe per refund.
+  2. (C) A refund Stripe shows as failed or cancelled is sent again under a key of its own, also within the 24 hours.
+  3. (C) A refund found for another amount is refused for good (CONFLICT) and staff are told: nothing is topped up, and order-booking does not ask for ever.
+  4. (C) The same look covers what a charge leaves of a link payment, a link payment's release, and a Checkout payment sent back.
+  5. (C) Those first two now carry the id of their own ledger entry at Stripe. Before, every part of a payment carried the same id, so two parts could not be told apart. A refund from before this change with the same amount may be either, so nothing is sent and staff are told.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: 5's second half (a refund begun by the version before, retried by this one a day later, would have gone out twice); 3 answered "try again" without end; Stripe refusing to list refunds looked like an outage. Accepted and written down: a person whose expiry always fails keeps one of the 200 daily places.
+- **Before a rollback:** the version before this one does not look at Stripe first. Make sure no link release or charge is waiting for an answer.
+- **Status:** applied. Open: docs/PENDING.md "Step 12".
+
 ### D-244 One person's two first applications make one store (vendor-service) (2026-12-24)
 
 - **Owner (item 31 (e), "yes to all six open questions", 2026-12-24):** two first applications at the same instant make one vendor (audit finding DEDUP L1).

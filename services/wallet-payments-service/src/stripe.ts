@@ -104,6 +104,12 @@ export interface Stripe {
     refundId: string;
   }): Promise<{ id: string }>;
   /**
+   * Every refund Stripe has for a payment, the failed and cancelled ones included: asked before
+   * one is sent, since Stripe forgets an idempotency key after 24 hours (D-243). All of them or a
+   * StripeError, never a part of the list.
+   */
+  refundsOn(paymentIntentId: string): Promise<StripeRefund[]>;
+  /**
    * A payment link's PaymentIntent (D-152), left unconfirmed for the pay page's Payment Element:
    * CAD, cards only (Apple and Google Pay ride on card), no customer, `capture: "manual"` (an
    * authorisation captured at fulfilment) or `"automatic"` (a trades booking charged at once).
@@ -170,6 +176,15 @@ export interface Stripe {
     evidence: Record<string, string>;
     idempotencyKey: string;
   }): Promise<void>;
+}
+
+export interface StripeRefund {
+  id: string;
+  /** metadata.refund_id, as the wallet set it; none on a refund made in Stripe's dashboard. */
+  refundId: string | undefined;
+  amountCents: number;
+  /** Stripe's: `failed` and `canceled` gave nothing back, any other did or will. */
+  status: string | undefined;
 }
 
 export interface LinkIntent {

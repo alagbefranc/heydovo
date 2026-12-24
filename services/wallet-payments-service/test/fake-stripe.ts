@@ -28,7 +28,14 @@ export function fakeStripe() {
   const next = (prefix: string) => `${prefix}_fake${String(++n).padStart(8, "0")}`;
   const keys = new Map<string, unknown>();
   const intents = new Map<string, Pi>();
-  const refunds: { id: string; pi: string; amount: number }[] = [];
+  const refunds: {
+    id: string;
+    pi: string;
+    amount: number;
+    /** metadata.refund_id, as the wallet sent it. */
+    refundId: string | undefined;
+    status: "succeeded" | "failed" | "canceled";
+  }[] = [];
   const transfers: { id: string; destination: string; amount: number; group: string }[] = [];
   const sessions: {
     id: string;
@@ -236,29 +243,54 @@ export function fakeStripe() {
           cancellationReason: pi.cancellationReason,
         };
       }),
-    createRefund: ({ paymentIntentId, amountCents, idempotencyKey }) => {
+    createRefund: ({ paymentIntentId, amountCents, idempotencyKey, refundId }) => {
       failIfScripted("createRefund");
-      return once(idempotencyKey, () => {
-        const link = linkIntents.get(paymentIntentId);
-        if (link !== undefined) {
-          // As at Stripe: a refund changes the charge, never the PaymentIntent's `succeeded`.
-          if (link.amountRefundedCents + amountCents > link.amountReceivedCents)
+      return once(
+        idempotencyKey,
+        () => {
+          const made = () => {
+            const r = {
+              id: next("re"),
+              pi: paymentIntentId,
+              amount: amountCents,
+              refundId,
+              status: "succeeded" as const,
+            };
+            refunds.push(r);
+            return { id: r.id };
+          };
+          const link = linkIntents.get(paymentIntentId);
+          if (link !== undefined) {
+            // As at Stripe: a refund changes the charge, never the PaymentIntent's `succeeded`.
+            if (link.amountRefundedCents + amountCents > link.amountReceivedCents)
+              throw new StripeError("invalid", "charge_already_refunded");
+            link.amountRefundedCents += amountCents;
+            return made();
+          }
+          const pi = intents.get(paymentIntentId);
+          if (pi === undefined) throw new StripeError("invalid", "resource_missing");
+          if (pi.refunded + amountCents > pi.captured)
             throw new StripeError("invalid", "charge_already_refunded");
-          link.amountRefundedCents += amountCents;
-          const r = { id: next("re"), pi: paymentIntentId, amount: amountCents };
-          refunds.push(r);
-          return { id: r.id };
-        }
-        const pi = intents.get(paymentIntentId);
-        if (pi === undefined) throw new StripeError("invalid", "resource_missing");
-        if (pi.refunded + amountCents > pi.captured)
-          throw new StripeError("invalid", "charge_already_refunded");
-        pi.refunded += amountCents;
-        const r = { id: next("re"), pi: paymentIntentId, amount: amountCents };
-        refunds.push(r);
-        return { id: r.id };
-      });
+          pi.refunded += amountCents;
+          return made();
+        },
+        "createRefund",
+      );
     },
+    refundsOn: (paymentIntentId) =>
+      Promise.resolve().then(() => {
+        failIfScripted("refundsOn");
+        // As at Stripe: the newest first, the failed and cancelled ones among them.
+        return refunds
+          .filter((r) => r.pi === paymentIntentId)
+          .reverse()
+          .map((r) => ({
+            id: r.id,
+            refundId: r.refundId,
+            amountCents: r.amount,
+            status: r.status,
+          }));
+      }),
     createCheckoutSession: (input) => {
       failIfScripted("createCheckoutSession");
       // As Stripe: a key used again with other parameters is refused (idempotency_error).
@@ -385,6 +417,10 @@ export function fakeStripe() {
     failNext(method: string, failure: StripeFailure, code?: string) {
       failures.push({ method, failure, ...(code === undefined ? {} : { code }) });
     },
+    /** Stripe answers again: no failure scripted before is left. */
+    clearFailures() {
+      failures.length = 0;
+    },
     answerNext(method: string, status: HoldStatus) {
       answers.push({ method, status });
     },
@@ -407,6 +443,32 @@ export function fakeStripe() {
       if (pi === undefined) throw new Error("no such PaymentIntent");
       pi.status = "canceled";
       pi.cancellationReason = "automatic";
+    },
+    /**
+     * The bank refuses a refund Stripe already made, or it is cancelled: the money is back with us,
+     * not with the customer, and the refund stays in Stripe's list with that status.
+     */
+    undoRefund(id: string, status: "failed" | "canceled") {
+      const r = refunds.find((x) => x.id === id);
+      if (r === undefined) throw new Error("no such refund");
+      r.status = status;
+      const link = linkIntents.get(r.pi);
+      if (link !== undefined) link.amountRefundedCents -= r.amount;
+      const pi = intents.get(r.pi);
+      if (pi !== undefined) pi.refunded -= r.amount;
+    },
+    /** A refund made in Stripe's dashboard: no id of ours on it. */
+    dashboardRefund(paymentIntentId: string, amount: number) {
+      const pi = intents.get(paymentIntentId);
+      if (pi === undefined) throw new Error("no such PaymentIntent");
+      pi.refunded += amount;
+      refunds.push({
+        id: next("re"),
+        pi: paymentIntentId,
+        amount,
+        refundId: undefined,
+        status: "succeeded",
+      });
     },
     /** The next call of `method` happens at Stripe, but its answer is lost (a timeout). */
     loseNextAnswer(method: string) {

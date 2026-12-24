@@ -4,6 +4,7 @@ import { isBalanced } from "../src/ledger";
 import { userServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 
+import { SYSTEM } from "../src/deps";
 import { uuidv7 } from "../src/lib/ids";
 import { refuse } from "../src/refuse";
 import { StripeError } from "../src/stripe";
@@ -931,5 +932,75 @@ describe("erasure and points expiry (§22, D-089 item 7, D-091)", () => {
     await t.h.runDaily(uuidv7());
     await t.h.runDaily(uuidv7());
     expect(await t.h.pointsOf(USER)).toEqual({ available: 0, arriving: 0 });
+  });
+
+  it("one person whose points cannot expire never stops the others: staff see it, and the next day takes them again (D-243, item 31 (c))", async () => {
+    const t = harness();
+    const people = [USER, uuidv7(), uuidv7()];
+    for (const userId of people) {
+      t.db.seed.points({
+        id: uuidv7(),
+        userId,
+        kind: "earn",
+        points: 2,
+        entryKey: `seed:${userId}`,
+        availableAt: new Date(NOW),
+        createdAt: new Date(NOW),
+      });
+      await t.db.store.tx(
+        SYSTEM,
+        (tx) =>
+          tx.saveProgress({
+            userId,
+            carryCents: 0,
+            completedOrders: 1,
+            lastCompletedAt: new Date(NOW),
+          }),
+        "write",
+      );
+    }
+    t.advance(370 * DAY);
+    const left = async () =>
+      Promise.all(people.map(async (id) => (await t.h.pointsOf(id)).available));
+    // The first of them fails every time (a row the database refuses).
+    const original = t.db.store.tx.bind(t.db.store);
+    t.db.store.tx = (actor, work, access) =>
+      original(
+        actor,
+        (tx) =>
+          work({
+            ...tx,
+            insertPoints: (entry) =>
+              entry.userId === USER
+                ? Promise.reject(Object.assign(new Error("refused"), { code: "23514" }))
+                : tx.insertPoints(entry),
+          }),
+        access,
+      );
+    // The run fails as a whole, so Cloudflare shows it, after everyone was tried.
+    await expect(t.h.runDaily(uuidv7())).rejects.toThrow("daily job failed: points_expiry");
+    expect(await left()).toEqual([2, 0, 0]);
+    const lines = t.logs.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.filter((l) => l["level"] === "error")).toEqual([
+      expect.objectContaining({
+        message: "points_expiry_failed",
+        errorType: "Error",
+        sqlState: "23514",
+      }) as unknown,
+      expect.objectContaining({
+        message: "daily_job_failed",
+        step: "points_expiry",
+        failed: 1,
+      }) as unknown,
+    ]);
+    expect(lines.find((l) => l["message"] === "daily")).toMatchObject({ users: 3, expired: 4 });
+    // No line names the person.
+    expect(t.logs.join("\n")).not.toContain(USER);
+
+    t.db.store.tx = original;
+    t.advance(DAY);
+    expect(await t.h.runDaily(uuidv7())).toEqual({ users: 1, expired: 2 });
+    expect(await left()).toEqual([0, 0, 0]);
+    expect(t.db.state.points.filter((p) => p.kind === "expire")).toHaveLength(3);
   });
 });

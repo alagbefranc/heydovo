@@ -11,9 +11,10 @@ import type { Deps } from "./deps";
 import { ACCOUNT, linkReturnedLines, refundLines } from "./ledger";
 import type { Line } from "./ledger";
 import { POINT_CENTS, pointsBackBeforeCharge, pointsBackOnRefund } from "./points";
-import { clawbackAt, returnPoints, voidAuthorisation } from "./payments";
+import { clawbackAt, refundOnce, returnPoints, voidAuthorisation } from "./payments";
 import { refuse } from "./refuse";
 import type { HoldRow, Part } from "./store";
+import { StripeError } from "./stripe";
 
 /**
  * Refunds (docs/ALGORITHMS.md §12, §20; D-026, D-038, D-089 item 6). Money goes back only to the
@@ -189,12 +190,17 @@ export async function refund(
         rest -= cents;
         try {
           if (h.status === "captured" || h.kind === "link") {
-            await deps.stripe.createRefund({
-              paymentIntentId: h.stripePaymentIntentId ?? "",
-              amountCents: cents,
-              idempotencyKey: `wallet:refund:${refundId}:${h.id}`,
-              refundId,
-            });
+            await refundOnce(
+              deps,
+              {
+                paymentIntentId: h.stripePaymentIntentId ?? "",
+                amountCents: cents,
+                idempotencyKey: `wallet:refund:${refundId}:${h.id}`,
+                refundId,
+                holdId: h.id,
+              },
+              correlationId,
+            );
           } else if (cents === h.amountCents && h.kind === "link_auth") {
             // order-booking gives a link-paid order back by refund, before the charge too: a link
             // authorisation Stripe already let lapse is recorded as voided (D-152 amendment).
@@ -205,9 +211,13 @@ export async function refund(
               `wallet:refund-cancel:${h.id}`,
             );
           }
-        } catch {
-          // A refund Stripe refuses is ours to look at, never the customer's: nothing recorded,
-          // a retry with the same key asks Stripe again under the same keys.
+        } catch (error) {
+          // Made for another amount: no later try can put that right, so it is refused for good and
+          // staff look (`refundOnce` logged it).
+          if (error instanceof StripeError && error.stripeCode === "refund_amount_differs")
+            throw refuse("CONFLICT");
+          // A refund Stripe refuses is ours to look at, never the customer's: nothing recorded. A
+          // retry with the same key first asks Stripe whether it was made (`refundOnce`).
           throw refuse("UNAVAILABLE");
         }
         pieces.push({ holdId: h.id, cents, status: h.status, left: leftOn(h) });
