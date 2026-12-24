@@ -2660,6 +2660,20 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High. Its two Medium points are the last two limits above: no embedder exists, so its errors cannot be told apart yet.
 - **Files:** services/catalogue-quotes-service, infra/db/tests/27_catalogue.sql, docs. No migration, no contract change.
 
+### D-223 Two refunds on one order are two refunds, and two payout runs pay a store once (2026-12-24)
+- **Found** (the duplicate audit the owner asked for, 2026-12-23): on an order paid by link, a second refund with the same reason was taken for a repeat of the first and moved nothing: a second item out of stock, or the courier extra beside the order's own refund. order-booking never named the item, and nothing told the extra's refund apart. It cannot happen yet: the two flows that lead to it are not built. And two payout runs at the same moment could pay a store twice when what it was owed changed between them, the second payment recorded nowhere. Nothing starts a payout run yet.
+- **Decision** (the owner, 2026-12-24, "yes to all"): (1) the refund: fix it in order-booking and the wallet, with a small additive field in the contract; (2) the payout: fix it in the wallet.
+- **How (C):**
+  1. `refund` takes an optional `part`, the names holds and links already use. A refund is one per order, reason, item and part, and a named part uses only that part's money.
+  2. An earlier refund with the same reason, item and part but another amount is refused (CONFLICT) and logged as an error, so it can be put right instead of the customer losing the money. One for the same amount under a new key still answers the first and moves nothing, because the wallet cannot tell a repeat from a second refund that names no item and no part; it now leaves a warning in the log (`refund_repeated`).
+  3. A payout run writes on the payout that it is paying it, when and how much. For 10 minutes no other run may send another amount for it. After a timeout, when nobody knows whether the money left, only the same amount is asked for again meanwhile (Stripe answers the same transfer).
+  4. A payout run asked again with the key of a run that has ended runs nothing; while that run is still going, the claim keeps them apart. A second transfer that happens all the same is logged as an error.
+  5. Only Stripe's refusal of the transfer itself frees a payout at once. When Stripe refuses anything else, an earlier run's transfer may still be on its way, so the 10 minutes stand.
+- **Order of the changes:** this one (contract, wallet, migration 0052); then order-booking names the item and the part. Until then a second refund that names no item and no part still moves nothing: refused and logged as an error with another amount, answered with the first and logged as a warning with the same one. Before, both were silent. The migration is run as soon as the change is merged, before the new Worker is deployed: the new code reads the new columns, and the old code runs on them.
+- **Not yet:** those lines reach Workers Logs only; the staff alert is its own change.
+- **Independent review (general and security, before the commit):** nothing Critical or High; three Medium, five Low. Fixed: the wording of 2 and its warning, the freed claim of 5 (seen failing first: two transfers of different amounts), the missing tests, a stale count. The order with the migration is kept as written above. One cannot happen: a second dispute refund on one order, since an order has one dispute (`disputes_one_per_ref`). One is older than this change and in docs/PENDING.md.
+- **Files:** packages/contracts, services/wallet-payments-service, infra/db (0052), docs (CONTRACTS, ALGORITHMS §13 and §20, RLS_POLICIES).
+
 ### D-224 Add many at once: a store's list from a CSV file (2026-12-23)
 - **Who decided:** the owner does not want stores to type their items in by hand; this is the first piece of the plan. Where nothing was said, Claude chose; those points are marked (C) and can be changed.
 - **Decision:**

@@ -13,7 +13,7 @@ import type { Line } from "./ledger";
 import { POINT_CENTS, pointsBackBeforeCharge, pointsBackOnRefund } from "./points";
 import { clawbackAt, returnPoints, voidAuthorisation } from "./payments";
 import { refuse } from "./refuse";
-import type { HoldRow } from "./store";
+import type { HoldRow, Part } from "./store";
 
 /**
  * Refunds (docs/ALGORITHMS.md §12, §20; D-026, D-038, D-089 item 6). Money goes back only to the
@@ -32,6 +32,8 @@ export interface RefundInput {
   reasonKind: Reason;
   reason: string;
   itemId?: string | undefined;
+  /** Only this payment is given back (D-223); absent: the whole ref, whichever part paid. */
+  part?: Part | undefined;
   evidenceKeys?: string[] | undefined;
   approvalIds?: string[] | undefined;
   idempotencyKey: string;
@@ -81,7 +83,9 @@ export async function refund(
     prepare: async () => {
       const now = new Date(deps.now());
       const pre = await deps.store.tx(SYSTEM, async (tx) => {
-        const holds = await tx.holdsFor(input.refType, input.refId);
+        const holds = (await tx.holdsFor(input.refType, input.refId)).filter(
+          (h) => input.part === undefined || h.part === input.part,
+        );
         const userId = holds[0]?.userId;
         return {
           holds,
@@ -91,7 +95,8 @@ export async function refund(
             : (await tx.refundsFor(input.refType, input.refId)).find(
                 (r) =>
                   r.reasonKind === input.reasonKind &&
-                  (r.itemId ?? null) === (input.itemId ?? null),
+                  (r.itemId ?? null) === (input.itemId ?? null) &&
+                  (r.part ?? null) === (input.part ?? null),
               ),
           window:
             userId === undefined || input.reasonKind !== "item_issue"
@@ -99,15 +104,32 @@ export async function refund(
               : await tx.photoRefundsSince(userId, new Date(+now - photo.windowDays * DAY_MS)),
         };
       });
-      // Idempotent per (ref, reason, item) (§20): the same refund asked again under a new key
-      // answers the first one and moves nothing.
-      if (pre.earlier !== undefined)
+      // Idempotent per (ref, reason, item, part) (§20): the same refund asked again under a new key
+      // answers the first one and moves nothing. Another amount is another refund: never answered
+      // with the first one, which would leave the customer short without a word (D-223).
+      if (pre.earlier !== undefined && pre.earlier.amountCents !== input.amountCents) {
+        deps.logger(correlationId).error("refund_conflict", {
+          refType: input.refType,
+          refId: input.refId,
+          reason: input.reasonKind,
+        });
+        throw refuse("CONFLICT");
+      }
+      if (pre.earlier !== undefined) {
+        // The same amount under a new key: a repeat, or a second refund the caller did not tell
+        // apart (no item, no part). Nothing moves either way, so it is never silent.
+        deps.logger(correlationId).warn("refund_repeated", {
+          refType: input.refType,
+          refId: input.refId,
+          reason: input.reasonKind,
+        });
         return {
           earlier: pre.earlier.id,
           pieces: [] as Piece[],
           userId: pre.earlier.userId,
           refundId: pre.earlier.id,
         };
+      }
       const live = pre.holds.filter((h) => h.status !== "released");
       const first = pre.holds[0];
       if (first === undefined) throw refuse("NOT_FOUND");
@@ -309,6 +331,7 @@ export async function refund(
         refType: input.refType,
         refId: input.refId,
         itemId: input.itemId,
+        part: input.part,
         reasonKind: input.reasonKind,
         amountCents: input.amountCents,
         pointsReturned: pointsBack,

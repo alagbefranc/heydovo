@@ -168,6 +168,104 @@ describe("refunds: only to the card that paid, never above what was paid (§12, 
   });
 });
 
+describe("two refunds on one order are two refunds (D-223)", () => {
+  const extra = { part: "delivery_extra" };
+  const amounts = (t: Harness) => t.db.state.refunds.map((r) => r.amountCents);
+  /** An order's hold and the courier extra's, both still held. */
+  async function withExtra(t: Harness) {
+    const { refId } = await placeHold(t);
+    await placeHold(t, { refId, amountCents: 300, part: "delivery_extra" });
+    return refId;
+  }
+
+  it("the order's own and the courier extra's, for one reason: each gives back its own money, once", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = await withExtra(t);
+    await t.h.refund(system(refId, 5182, "customer_cancelled"), meta());
+    const first = await t.h.refund(system(refId, 300, "customer_cancelled", extra), meta());
+    expect(amounts(t)).toEqual([5182, 300]);
+    expect(t.db.state.holds.map((h) => h.status)).toEqual(["released", "released"]);
+    expect([...t.stripe.intents.values()].map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    const again = await t.h.refund(system(refId, 300, "customer_cancelled", extra), meta());
+    expect(again).toEqual(first);
+    expect(amounts(t)).toEqual([5182, 300]);
+  });
+
+  it("the extra's refund uses the extra's money alone, though the order has more", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = await withExtra(t);
+    await expect(
+      t.h.refund(system(refId, 301, "customer_cancelled", extra), meta()),
+    ).rejects.toMatchObject({ code: "REFUND_EXCEEDS_PAID" });
+    await t.h.refund(system(refId, 300, "customer_cancelled", extra), meta());
+    expect(t.db.state.holds.map((h) => [h.part, h.status, h.amountCents])).toEqual([
+      ["order", "held", 5182],
+      ["delivery_extra", "released", 0],
+    ]);
+  });
+
+  it("the same refund under a new key moves nothing, and leaves a line in the log", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await charged(t);
+    const once = system(refId, 500, "vendor_declined");
+    const first = await t.h.refund(once, meta());
+    await t.h.refund(once, meta());
+    expect(t.logs.filter((l) => l.includes("refund_repeated"))).toEqual([]);
+    expect(await t.h.refund(system(refId, 500, "vendor_declined"), meta())).toEqual(first);
+    expect(t.stripe.refunds.map((r) => r.amount)).toEqual([500]);
+    const line = t.logs.find((l) => l.includes("refund_repeated"));
+    expect(line).toContain('"level":"warn"');
+  });
+
+  it("a refund sent without its part, then with it, is two refunds: a caller never does that", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = await withExtra(t);
+    await t.h.refund(system(refId, 300, "customer_cancelled"), meta());
+    await t.h.refund(system(refId, 300, "customer_cancelled", extra), meta());
+    expect(amounts(t)).toEqual([300, 300]);
+  });
+
+  it("a part that was never paid has nothing to give back", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await placeHold(t);
+    await expect(
+      t.h.refund(system(refId, 300, "customer_cancelled", extra), meta()),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(amounts(t)).toEqual([]);
+  });
+
+  it("two items out of stock: each item's money goes back", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await charged(t);
+    await t.h.refund(system(refId, 500, "vendor_declined", { itemId: uuidv7() }), meta());
+    await t.h.refund(system(refId, 700, "vendor_declined", { itemId: uuidv7() }), meta());
+    expect(t.stripe.refunds.map((r) => r.amount)).toEqual([500, 700]);
+  });
+
+  it("another amount for the same refund is refused and logged, never answered with the first", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await charged(t);
+    const first = await t.h.refund(system(refId, 500, "vendor_declined"), meta());
+    await expect(t.h.refund(system(refId, 700, "vendor_declined"), meta())).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(t.stripe.refunds.map((r) => r.amount)).toEqual([500]);
+    const line = t.logs.find((l) => l.includes("refund_conflict"));
+    expect(line).toContain('"level":"error"');
+    expect(line).toContain(refId);
+    // The same amount is the same refund asked again.
+    expect(await t.h.refund(system(refId, 500, "vendor_declined"), meta())).toEqual(first);
+    expect(t.stripe.refunds).toHaveLength(1);
+  });
+});
+
 describe("refund doors and staff approvals (§20, D-026)", () => {
   it("each door refuses the other's reasons", async () => {
     const t = harness();

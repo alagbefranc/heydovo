@@ -465,8 +465,17 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
         amountCents: PositiveCents,
         reasonKind: RefundReasonKind,
         reason: text(300),
-        /** The order line, when the refund is for one item (idempotent per ref, reason and item). */
+        /**
+         * The order line, when the refund is for one item. A refund is idempotent per ref, reason,
+         * item and `part`: every item's refund must name its item, or the second one is refused.
+         */
         itemId: Uuid.optional(),
+        /**
+         * Which payment is given back, as on `hold` and `createPaymentLink`: named, only that
+         * part's money is used, and it is a refund of its own beside the order's with the same
+         * reason (D-223). Absent, as before: the whole order or booking, whichever part paid.
+         */
+        part: PaymentPart.optional(),
         /** Photos of the problem, required for `item_issue` (keys in the private bucket). */
         evidenceKeys: z.array(text(300)).min(1).max(10).optional(),
         /** Staff approval ids: required when a person decided the refund (§20, D-026). */
@@ -493,7 +502,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
           !(SYSTEM_REFUNDS as readonly string[]).includes(input.reasonKind) ||
           input.approvalIds === undefined,
         { message: "A system refund carries no staff approvals", path: ["approvalIds"] },
-      ),
+      )
+      .refine(finalExtraOnBooking, FINAL_EXTRA_ON_BOOKING),
     output: z.object({ refundId: Uuid, refundedCents: Cents, destination: RefundDestination }),
     errors: [
       "REFUND_EXCEEDS_PAID",
@@ -501,10 +511,11 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       "APPROVAL_INVALID",
       "REVIEW_REQUIRED",
       "NOT_FOUND",
+      "CONFLICT",
     ],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038).",
+    note: "Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038). CONFLICT (D-223): an earlier refund has the same ref, reason, item and part but another amount, so this is not that refund asked again; nothing moves, and it is never answered with the earlier one. The same amount answers the earlier refund, as before.",
   },
 
   compensateVendor: {

@@ -294,6 +294,9 @@ export async function createConnectOnboardingLink(
  * One payout per vendor and period (its id derives from them). A vendor never has two payouts in
  * flight: an earlier payout left `pending` or `failed` is settled first, so a later period never
  * counts money that one may already have sent (src/vendors.ts `payVendor`).
+ * Asked again with the key of a run that has ended, it runs nothing and answers the same; while that
+ * run is still going, the claims below keep the two apart. To pay what a run could not, start a new
+ * run with a new key.
  * shortcut: runs inline, no Workflow binding yet; the answer names the run.
  */
 export async function runPayouts(
@@ -301,6 +304,15 @@ export async function runPayouts(
   input: { period: Period; idempotencyKey: string },
   correlationId: string,
 ) {
+  return keyedWrite(deps, {
+    method: "runPayouts",
+    input: { ...input },
+    prepare: () => payEveryVendor(deps, input, correlationId),
+    work: (_tx, out) => Promise.resolve(out),
+  });
+}
+
+async function payEveryVendor(deps: Deps, input: { period: Period }, correlationId: string) {
   const log = deps.logger(correlationId);
   const bufferDays = SETTINGS_DEFAULTS.payoutDisputeBufferDays;
   // A period is paid once it is over; within it, only orders completed more than the buffer ago.
@@ -330,6 +342,11 @@ export async function runPayouts(
 
 const VENDORS_PER_PAGE = 500;
 const UNSETTLED: PayoutRow["status"][] = ["pending", "failed"];
+/**
+ * How long a run that took a payout may still be sending it: far past two Stripe calls (10 seconds
+ * each, src/stripe-fetch.ts) and the time a transfer whose answer was lost takes to be listed.
+ */
+const PAYOUT_CLAIM_MS = 10 * 60_000;
 
 /**
  * One vendor's payout. Under a lock on the vendor: an unsettled payout (any period) is the one paid
@@ -337,6 +354,13 @@ const UNSETTLED: PayoutRow["status"][] = ["pending", "failed"];
  * Stripe is asked whether its transfer exists (Stripe forgets an idempotency key after 24 hours);
  * if not, it is sent for what is due now (never a stale amount), under a key naming that amount.
  * Only a sent payout is posted to the ledger, so `due` counts nothing that has not left.
+ *
+ * The lock ends before Stripe is asked, so the row says who is paying (D-223): a run claims it with
+ * the time and the amount. For 10 minutes another run leaves a claimed payout alone, for another
+ * amount is another key at Stripe, a second transfer. After a failure whose outcome is unknown (a
+ * timeout) the claim stays, and only the same amount, the same key, is asked again meanwhile. Only
+ * Stripe's refusal of the transfer itself frees the payout at once: refused anything else, an
+ * earlier run's transfer may still be on its way.
  */
 async function payVendor(
   deps: Deps,
@@ -356,7 +380,20 @@ async function payVendor(
       if (account === undefined) return undefined;
       const due =
         (await tx.vendorPayableDue(vendorId, cutoff)) - (await tx.openChargebackCents(vendorId));
-      if (prior !== undefined) return { account, due, row: prior, retry: true };
+      const claimedAt = new Date(deps.now());
+      if (prior !== undefined) {
+        const claimed =
+          prior.claimedAt !== undefined && +claimedAt - +prior.claimedAt < PAYOUT_CLAIM_MS;
+        if (claimed && (prior.status === "pending" || prior.amountCents !== due)) return undefined;
+        // Nothing due any more: Stripe is still asked whether the earlier transfer left.
+        const row: PayoutRow = {
+          ...prior,
+          claimedAt,
+          ...(due > 0 ? { status: "pending" as const, amountCents: due } : {}),
+        };
+        await tx.savePayout(row);
+        return { account, due, row, retry: true };
+      }
       if (due <= 0) return undefined;
       const row: PayoutRow = {
         id: await stableId(`payout:${vendorId}:${period.from}:${period.to}`),
@@ -365,7 +402,8 @@ async function payVendor(
         periodTo: period.to,
         amountCents: due,
         status: "pending",
-        createdAt: new Date(deps.now()),
+        createdAt: claimedAt,
+        claimedAt,
       };
       await tx.insertPayout(row);
       return { account, due, row, retry: false };
@@ -376,12 +414,14 @@ async function payVendor(
   const payoutId = plan.row.id;
   const group = `payout:${payoutId}`;
   let sent: { id: string; amountCents: number } | undefined;
+  let asked = false;
   try {
     if (plan.retry) sent = await deps.stripe.transferInGroup(group);
     if (sent === undefined) {
       // Nothing left Stripe for this payout: what is due now, or nothing if nothing is.
       if (plan.due <= 0) return;
       const amountCents = plan.due;
+      asked = true;
       const transfer = await deps.stripe.createTransfer({
         destination: plan.account,
         amountCents,
@@ -404,9 +444,17 @@ async function payVendor(
       async (tx) => {
         await tx.lockKey("payout", vendorId);
         const now = await tx.payoutFor(vendorId, plan.row.periodFrom, plan.row.periodTo);
-        // Another run may have sent it meanwhile: a sent payout is never marked failed.
+        // Another run may have sent it, or taken it over, meanwhile: never marked failed under it.
         if (now === undefined || now.status === "sent") return;
-        await tx.savePayout({ ...now, status: "failed" });
+        if (+(now.claimedAt ?? 0) !== +(plan.row.claimedAt ?? 0)) return;
+        // Stripe refused the transfer: nothing left, so it is free at once. Any other failure, or a
+        // refusal of the question before it, may leave money on its way: the claim stays.
+        const refused = asked && error instanceof StripeError && error.failure !== "unavailable";
+        await tx.savePayout({
+          ...now,
+          status: "failed",
+          ...(refused ? { claimedAt: undefined } : {}),
+        });
         await emit(tx, deps.now, walletPaymentsEvents["payout.failed"], {
           data: { payoutId, vendorId, amountCents: now.amountCents, period, reasonCode },
           correlationId,
@@ -430,7 +478,17 @@ async function payVendor(
         lines: payoutLines(vendorId, done.amountCents),
         createdAt: now,
       });
-      if (!posted) return;
+      if (!posted) {
+        // Another run recorded this payout first. The same transfer is only the same answer; another
+        // one is money the ledger does not have: staff take it back at Stripe.
+        const kept = await tx.payoutFor(vendorId, plan.row.periodFrom, plan.row.periodTo);
+        if (kept?.transferId !== done.id)
+          deps.logger(correlationId).error("payout_sent_twice", {
+            payoutId,
+            amountCents: done.amountCents,
+          });
+        return;
+      }
       await tx.savePayout({
         ...plan.row,
         amountCents: done.amountCents,
