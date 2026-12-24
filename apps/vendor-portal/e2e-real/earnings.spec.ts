@@ -189,6 +189,10 @@ const EXPECTED = {
   },
 } as const;
 
+/** The payouts themselves: the last row, a link, is the way to the bank page. */
+const payoutRows = (card: Locator) =>
+  card.getByRole("listitem").filter({ hasNot: card.page().getByRole("link") });
+
 for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
   const t = EARNINGS_TEXT[lang];
   const want = EXPECTED[lang];
@@ -237,7 +241,7 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     const payouts = card(page, t.payouts);
     await expect(payouts).toContainText(want.held);
     await expect(payouts).toContainText(fill(t.dispute, { amount: want.dispute }));
-    const rows = payouts.getByRole("listitem");
+    const rows = payoutRows(payouts);
     await expect(rows).toHaveCount(3);
     // Newest first; the one that failed says its money is in the balance above, and weighs less.
     await expect(rows.nth(0)).toContainText(want.payouts[0]);
@@ -256,6 +260,11 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await expect(rows.nth(1)).toContainText(sentDay.format(new Date(on(before, "23"))));
     await expect(rows.nth(2)).toContainText(sentDay.format(new Date(on(before, "16"))));
     await expect(payouts.getByRole("button", { name: t.more })).toHaveCount(0);
+    // Under them, quietly, the way to the bank page (D-255).
+    await expect(payouts.getByRole("link", { name: MESSAGES[lang].bankTitle })).toHaveAttribute(
+      "href",
+      `/${lang}/settings/payouts`,
+    );
 
     // The store's months: a list under the button, a sheet from the bottom on a phone.
     await page.getByRole("combobox", { name: t.month }).click();
@@ -385,11 +394,11 @@ test("older payouts are one press away, eight at a time", async ({ page, context
   }
   await page.goto("/en/earnings");
   const payouts = card(page, en.payouts);
-  await expect(payouts.getByRole("listitem")).toHaveCount(8, LONG);
-  await expect(payouts.getByRole("listitem").first()).toContainText("$11.00");
+  await expect(payoutRows(payouts)).toHaveCount(8, LONG);
+  await expect(payoutRows(payouts).first()).toContainText("$11.00");
   await payouts.getByRole("button", { name: en.more }).click();
-  await expect(payouts.getByRole("listitem")).toHaveCount(11, LONG);
-  await expect(payouts.getByRole("listitem").last()).toContainText("$1.00");
+  await expect(payoutRows(payouts)).toHaveCount(11, LONG);
+  await expect(payoutRows(payouts).last()).toContainText("$1.00");
   await expect(payouts.getByRole("button", { name: en.more })).toHaveCount(0);
 });
 

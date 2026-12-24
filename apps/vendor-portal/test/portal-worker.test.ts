@@ -38,7 +38,11 @@ const env: PortalEnv = {
   VP_AUTH_ACCOUNT_LIMIT: open,
   VP_AUTH_CODE_LIMIT: open,
 };
-const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
+const worker = portalWorker(inner, {
+  buildEnvironment: "local",
+  earningsEnabled: true,
+  payoutsEnabled: true,
+});
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -107,6 +111,8 @@ describe("/api: the allow-list and the session", () => {
       // The Earnings page: the month's statement and the payouts, the store's owner only.
       "/api/wallet-payments-service/getVendorStatement",
       "/api/wallet-payments-service/listVendorPayouts",
+      // The bank account (D-255): a page of Stripe's to set it up on, the store's owner only.
+      "/api/wallet-payments-service/createConnectOnboardingLink",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",
@@ -223,6 +229,32 @@ describe("pages", () => {
   it("sends / to the browser's language", async () => {
     expect((await run(req("/", { lang: "fr-CA,fr;q=0.9" }))).headers.get("location")).toBe("/fr");
     expect((await run(req("/"))).headers.get("location")).toBe("/en");
+  });
+
+  it("sends the way back from Stripe to the bank page, in the language it was left in", async () => {
+    const to = async (path: string, init: { cookie?: string; lang?: string } = {}) => {
+      const res = await run(req(path, init));
+      expect(res.status, path).toBe(303);
+      expect(res.headers.getSetCookie()).toEqual([]);
+      return res.headers.get("location");
+    };
+    const fr = { cookie: "__Host-vp-lang=fr", lang: "en-CA" };
+    expect(await to("/settings/payouts?done=1", fr)).toBe("/fr/settings/payouts?done=1");
+    expect(await to("/settings/payouts/?refresh=1", fr)).toBe("/fr/settings/payouts?refresh=1");
+    expect(await to("/settings/payouts", fr)).toBe("/fr/settings/payouts");
+    // No language kept, or none of ours: the browser's.
+    expect(await to("/settings/payouts?done=1", { lang: "fr-CA" })).toBe(
+      "/fr/settings/payouts?done=1",
+    );
+    const other = { cookie: "__Host-vp-lang=//evil.example" };
+    expect(await to("/settings/payouts?done=1", other)).toBe("/en/settings/payouts?done=1");
+    // Only the two answers the wallet asks Stripe for go on.
+    for (const query of ["?done=2", "?done=1%26x", "?next=//evil.example", "?done="]) {
+      expect(await to(`/settings/payouts${query}`, fr), query).toBe("/fr/settings/payouts");
+    }
+    expect(await to("/settings/payouts?x=1&done=1&refresh=1", fr)).toBe(
+      "/fr/settings/payouts?done=1",
+    );
   });
 
   it("sends a signed-out visit to sign-in, saying why when a session lapsed here", async () => {

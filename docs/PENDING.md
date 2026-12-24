@@ -253,7 +253,7 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 
 **The bank set-up link (D-248), what is left:**
 - [ ] Owner, on staging: vendor-service's Supabase key (pull requests 181 and 182, above). Without it every first press answers UNAVAILABLE, and the wallet's log says `no_answer`.
-- [ ] Claude, vendor-portal, then the wallet: the page `/settings/payouts` that Stripe sends the owner back to, with the fresh two-step code (D-249); then `PAYOUT_SETUP_ENABLED` to `"true"` in the wallet's staging block. A new idempotency key for each press, the same one only to repeat a press that got no answer.
+- [ ] The page `/settings/payouts` that Stripe sends the owner back to is built, off on staging (D-255). What opening it needs is under "The bank page" below.
 - [ ] Claude, the daily check of the payout plan: Stripe's answer was lost and nobody pressed again for 30 days: the next press makes a second account, and the first stays unused (no row, no link, no money). The check should look for accounts at Stripe whose `vendor_id` has no row here, or another one.
 - [ ] Claude, the same check: Stripe's answer was lost, then the owner's email changed: Stripe refuses the store's key for up to 30 days. The log says `connect_account_key_taken` at error level; staff find the account at Stripe by its `vendor_id` and its row is written by hand. An email to staff waits for the wallet's right to write alerts.
 - [ ] Claude, wallet: when a time limit ends a call to Stripe while its answer is being read, the error is a plain TimeoutError, not "Stripe unavailable" (`src/stripe-fetch.ts`, there before D-248). The onboarding treats it as a failure. Check how each method that moves money treats it.
@@ -714,11 +714,16 @@ For Claude (before slice 2, the orders queue):
 **A fresh code while signed in (D-249, 2026-12-24), what is left:**
 - [ ] **Owner, before the bank page opens to stores:** wrong codes from someone already signed in. Today 5 tries a minute and nobody is signed out, so whoever holds an open session could keep guessing (about 2% a day to hit one). Recommended: after 10 wrong codes in an hour, no more codes for that session for an hour, still signed in. The same code works twice while it is valid (about a minute), as Supabase allows: recommended to leave it, and ask Supabase.
 - [ ] Claude, auth-security-service, its own session: the seconds after applying. The new token names the store before auth-security knows it, and the vendor and applicant routes both refuse meanwhile. The portal asks again for a minute, then says "We can't reach your store right now" with Try again. Better at the source: such a token may use the applicant routes, or gets `UNAVAILABLE` rather than `FORBIDDEN`.
-- [ ] Claude, with the bank page: move `e2e/step-up.spec.ts` and `e2e-real/step-up.spec.ts` onto it, delete `src/app/[lang]/e2e/` and `VP_TEST_PAGES`, add `createConnectOnboardingLink` to the Worker's `API_ROUTES`, and send the bank call again once, under the same key, after "done".
-- [ ] Claude, on staging before the bank page opens: one fresh code (that project's refresh-token reuse interval and limits may differ from the local one), and the dialog on a real iPhone (keyboard, code autofill, a second tab).
+- [ ] Claude, on staging before the bank page opens (D-255): one fresh code (that project's refresh-token reuse interval and limits may differ from the local one), and the dialog on a real iPhone (keyboard, code autofill, a second tab).
 - [ ] Claude (Low, from the review): a sign-out in another tab that waits past its 5 seconds, while Supabase is slow with a code, can be undone by the code's late answer. The other tab should hear of the sign-out and drop its call.
 - [ ] Claude: `e2e-real/earnings.spec.ts` `pickMonth` clicks a list that still moves and failed once; it should call `pick` (`e2e/helpers.ts`).
 - [ ] A native speaker's look at the dialog's French.
+
+**The bank page (D-255, 2026-12-24), what is left:**
+- [ ] **Owner, then packages/contracts, the wallet and this page:** a read-only `getPayoutSetup` (whether Stripe has all it needs for this store). Until then the page only says "You're back from Stripe", Get started's step 4 stays the next step after it is finished, and nothing tells an owner that Stripe wants more. Recommended: yes, before stores use it.
+- [ ] To open it on staging, in this order: the wallet can read the owner's email (vendor-service's Supabase key, pull requests 181 and 182), the wrong-codes question above, then one change with `PAYOUT_SETUP_ENABLED` `"true"` in the wallet's staging block and `NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true"` in deploy-staging.yml (`test/wrangler-config.test.ts` holds them equal).
+- [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
+- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp` in `src/lib/i18n.ts`).
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

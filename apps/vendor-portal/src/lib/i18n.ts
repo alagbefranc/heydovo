@@ -407,6 +407,27 @@ const en = {
   payoutsSoonBody:
     "We'll tell you here when you can connect your bank. Finish the other steps now.",
   payoutsButton: "Continue to Stripe",
+  // The bank page (D-255): what the page knows is only that the person came back, never more.
+  bankTitle: "Bank account",
+  bankLead: "Where we send the money you earn.",
+  payoutsSetUp: "Set it up on Stripe",
+  payoutsStripeOnly: "You give them to Stripe, not to us.",
+  payoutsBackTitle: "You're back from Stripe",
+  payoutsBackBody:
+    "If Stripe still needs something from you, its page says so. You can open it again to finish.",
+  payoutsAgain: "Open Stripe again",
+  payoutsExpiredTitle: "That Stripe page has expired",
+  payoutsExpiredBody: "Open a new one to carry on.",
+  payoutsOwnerTitle: "Only the store's owner can set this up",
+  payoutsOwnerBody: "Ask them to sign in and open this page.",
+  payoutsClosedTitle: "This store is closed",
+  payoutsClosedBody:
+    "The store's bank account can't be changed here. Write to {email} if you have questions.",
+  payoutsOpening: "Loading your bank account page",
+  errPayoutsOwner: "This sign-in can't change where the store is paid. Only the store's owner can.",
+  errPayoutsOpen: "We couldn't open Stripe right now. Try again in a minute.",
+  errPayoutsRefused: "We can't open Stripe for this store right now.",
+  errPayoutsHelp: "If it keeps happening, write to {email} and give us this reference:",
   licenceTitle: "Send your licence",
   licenceLede:
     "A photo or PDF of your liability insurance, and of any licence or certificate you hold. We look at them when we review your business.",
@@ -850,6 +871,27 @@ const fr: Messages = {
   payoutsSoonBody:
     "Nous vous le dirons ici quand vous pourrez relier votre banque. Terminez les autres étapes dès maintenant.",
   payoutsButton: "Continuer vers Stripe",
+  bankTitle: "Compte bancaire",
+  bankLead: "Où nous versons l'argent que vous gagnez.",
+  payoutsSetUp: "Configurez-le sur Stripe",
+  payoutsStripeOnly: "Vous les donnez à Stripe, pas à nous.",
+  payoutsBackTitle: "Vous êtes de retour de Stripe",
+  payoutsBackBody:
+    "S'il manque encore quelque chose à Stripe, sa page vous le dit. Vous pouvez la rouvrir pour terminer.",
+  payoutsAgain: "Rouvrir Stripe",
+  payoutsExpiredTitle: "Cette page de Stripe a expiré",
+  payoutsExpiredBody: "Ouvrez-en une nouvelle pour continuer.",
+  payoutsOwnerTitle: "Seul le propriétaire du commerce peut configurer les versements",
+  payoutsOwnerBody: "Demandez-lui de se connecter et d'ouvrir cette page.",
+  payoutsClosedTitle: "Ce commerce est fermé",
+  payoutsClosedBody:
+    "Le compte bancaire du commerce ne peut pas être modifié ici. Écrivez à {email} si vous avez des questions.",
+  payoutsOpening: "Chargement de la page du compte bancaire",
+  errPayoutsOwner:
+    "Cette connexion ne permet pas de changer où le commerce est payé. Seul le propriétaire du commerce peut le faire.",
+  errPayoutsOpen: "Impossible d'ouvrir Stripe pour le moment. Réessayez dans une minute.",
+  errPayoutsRefused: "Impossible d'ouvrir Stripe pour ce commerce pour le moment.",
+  errPayoutsHelp: `Si cela se reproduit, écrivez à {email} et donnez-nous cette référence${NBSP}:`,
   licenceTitle: "Envoyez votre permis",
   licenceLede:
     "Une photo ou un PDF de votre assurance responsabilité, et de tout permis ou certificat que vous détenez. Nous les regardons quand nous examinons votre entreprise.",

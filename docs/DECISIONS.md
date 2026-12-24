@@ -3070,3 +3070,21 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** apps/vendor-portal; docs/PENDING.md; docs/AUTH.md, docs/THREAT_MODEL.md and docs/ENV.md under D-052. No contract, service, migration, dependency or money change.
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
+
+### D-255 The bank page: to Stripe and back, in the vendor portal (2026-12-24)
+- **Who decided:** the owner asked for it ("We are using stripe connect", 2026-12-24); the page itself by Claude, by the owner's standing instruction of 2026-12-08 (best fit), on the look approved in D-207 and D-208.
+- **Decision:**
+  1. `/[lang]/settings/payouts`: "Bank account", one card, one button "Continue to Stripe". Get started's step 4 has the same button and the same rules. The bank details are typed on Stripe's page only; the portal never sees them.
+  2. A press is one request with its own idempotency key. `TWO_FACTOR_REQUIRED` opens "Confirm it's you" (D-249), then the same request goes once more; a token from before the store applied is renewed once. Nothing else is sent again by itself, and nothing asks Stripe for a page before a press.
+  3. The address is opened only when it is Stripe's (the wallet's own rule), and is never stored, shown or logged.
+  4. Stripe returns to `/settings/payouts` with `done=1` or `refresh=1` (D-248). The portal's Worker sends that on to the page in the language it was left in (cookie `__Host-vp-lang`: "en" or "fr", a day, written just before leaving), else the browser's, and keeps nothing else of the query.
+  5. **The page never says the account is set up.** It knows only that the person came back, and says so. Knowing more needs a contract method (docs/PENDING.md).
+  6. Only the owner, for a store that is not rejected or closed; anyone else is told why, with no button. The Worker, the gateway and the wallet each refuse too.
+  7. Flag `NEXT_PUBLIC_VP_PAYOUTS_ENABLED`, off on staging. A test holds it equal to the wallet's `PAYOUT_SETUP_ENABLED` there, so neither opens alone.
+- **Found on the way and fixed:** someone who came back from another site twice within 30 seconds landed on the sign-in page although signed in, because the marker that stops a reload loop outlived its use. It now goes once the session came through.
+- **Also:** the page that only the browser suites had (`VP_TEST_PAGES`, D-249 item 7) is gone; they use this page. A refusal in any setup step is now read out by a screen reader.
+- **References:** the ones locked in D-207 (Refero flow 11405's payouts step, for structure) and the built step 4 and Earnings; Refero's live tools did not answer on that day.
+- **Tests:** unit `test/payouts.test.ts`, `test/portal-worker.test.ts`, `test/portal-worker-auth.test.ts`, `test/build-stamp.test.ts`, `test/setup.test.ts`, `test/wrangler-config.test.ts`; `e2e/payouts.spec.ts`, `e2e/step-up.spec.ts`; real `e2e-real/step-up.spec.ts`, `e2e-real/setup-steps.spec.ts`, `e2e-real/earnings.spec.ts`. Stripe is made up in all of them.
+- **Files:** apps/vendor-portal; .github/workflows/deploy-staging.yml (the flag, off); docs/PENDING.md; docs/ENV.md and docs/THREAT_MODEL.md (boundary 19) under D-052. No contract, service, migration or dependency change; no money moves.
+- **Review:** one independent pass, general and security together, before the commit: nothing critical or high, one medium, eight low. Fixed: an owner whose store was closed or rejected since the page opened was told they are not the owner (medium); "Its bank account" under "Your application wasn't approved"; six French texts; the browser tests now prove the press's own guard, the page a browser keeps, and that a call was let in; a wider list of words the page may never use; docs/THREAT_MODEL.md; two comments; a store not open yet has "Back to Get started" once back from Stripe. Left: Safari and Firefox on the way back (docs/PENDING.md).
+- **Status:** Built (branch `claude/vendor-portal-payouts`).

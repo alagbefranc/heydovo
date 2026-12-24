@@ -19,6 +19,8 @@ export async function fakeStore(
     words,
     shared,
     isStaff = false,
+    isOwner = false,
+    status = "approved",
     kind = "product",
     locations = [{ locationId: AT, address: { line1: "12 Main St", city: "Toronto" } }],
   }: {
@@ -28,6 +30,9 @@ export async function fakeStore(
     /** Another device of the store that this one already is on. */
     shared?: Service;
     isStaff?: boolean;
+    /** What the Worker says of the owner's token (X-VP-Owner). */
+    isOwner?: boolean;
+    status?: string;
     kind?: "product" | "service";
     locations?: { locationId: string; address: { line1: string; city: string } }[];
   } = {},
@@ -49,8 +54,9 @@ export async function fakeStore(
     const method = pathname.slice(pathname.lastIndexOf("/") + 1);
     if (method === "getVendor") {
       await route.fulfill({
+        ...(isOwner ? { headers: { "x-vp-owner": "1" } } : {}),
         json: {
-          ...{ displayName: "Corner Market", status: "approved", kind },
+          ...{ displayName: "Corner Market", status, kind },
           categories: ["groceries"],
           createdAt: "2026-12-01T15:00:00Z",
           locations: locations.map((place) => ({

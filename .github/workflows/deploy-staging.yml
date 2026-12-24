@@ -445,6 +445,8 @@ jobs:
           NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true"
           NEXT_PUBLIC_VP_IMPORT_ENABLED: "true"
           NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true"
+          # The bank page (D-255), on together with the wallet's PAYOUT_SETUP_ENABLED on staging.
+          NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "false"
           NEXT_TELEMETRY_DISABLED: "1"
         run: pnpm --filter @heydovo/vendor-portal build:worker
       - name: Check the vendor portal build is for staging

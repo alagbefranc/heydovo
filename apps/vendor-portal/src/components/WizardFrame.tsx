@@ -128,6 +128,7 @@ export function WizardFrame({
             {refusal === undefined ? null : (
               <Banner
                 className="vp-notice"
+                role="alert"
                 status="error"
                 title={refusal}
                 {...(refusalDetail === undefined

@@ -93,13 +93,15 @@ export function currentStep(steps: readonly SetupStep[]): number {
 
 /** Where a sign-in stands: on a store, an applicant, neither yet, signed out, or not known. */
 export type Standing =
-  | { kind: "store"; body: unknown }
+  /** `isOwner`: the Worker's word (src/lib/client.ts), for what only the owner is offered. */
+  | { kind: "store"; body: unknown; isOwner: boolean }
   | { kind: "application"; body: unknown }
   | { kind: "none" }
   | { kind: "ended" }
   | { kind: "failed" };
 
-type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+type Reply =
+  { ok: true; status: number; body: unknown; isOwner?: boolean } | { ok: false; status: number };
 
 /**
  * Asked before any step that needs a store (D-206), as Landing reads home: `getVendor`, and when
@@ -113,7 +115,7 @@ export async function readStanding(
   again: () => Promise<boolean> = () => Promise.resolve(false),
 ): Promise<Standing> {
   const vendor = await ask("/api/vendor-service/getVendor");
-  if (vendor.ok) return { kind: "store", body: vendor.body };
+  if (vendor.ok) return { kind: "store", body: vendor.body, isOwner: vendor.isOwner === true };
   if (vendor.status === 401) return { kind: "ended" };
   if (vendor.status !== 403 && vendor.status !== 404 && vendor.status !== 503)
     return { kind: "failed" };
