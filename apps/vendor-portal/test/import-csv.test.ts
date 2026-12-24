@@ -146,8 +146,7 @@ describe("the rows", () => {
 });
 
 describe("what it cannot read", () => {
-  it("knows an Excel file, whatever it is called", () => {
-    expect(problem(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x14))).toEqual({ problem: "excel" });
+  it("knows an older or locked Excel file, whatever it is called", () => {
     expect(problem(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1))).toEqual({ problem: "excel" });
   });
 

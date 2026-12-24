@@ -1,9 +1,10 @@
 /**
- * "Add many at once": the table a file reader made (import-csv.ts today), as named columns over the
+ * "Add many at once": the table a file reader made (import-file.ts), as named columns over the
  * store's items, and what each column is. A guess from the English and French names tills and
  * spreadsheets use; the store confirms every one. Pure but for the choice kept on this device.
  */
 import type { FileRow } from "./import-csv";
+import type { FileSheet } from "./import-file";
 
 /** A file's items: enough for most stores, and few enough to check and save in one sitting. */
 export const MAX_ROWS = 2_000;
@@ -108,11 +109,37 @@ export function sheetOf(
     ok: true,
     sheet: {
       columns: kept.map((i) => (names[i] ?? "").trim()),
-      rows: items.map(({ line, cells }) => ({ line, cells: kept.map((i) => cells[i] ?? "") })),
+      rows: items.map((row) => ({ ...row, cells: kept.map((i) => row.cells[i] ?? "") })),
       ...(header?.isSupposed === true ? { isSupposed: true } : {}),
     },
   };
 }
+
+/**
+ * The sheet of a file to start from: the first with a name and a price by its columns' names, or
+ * else one that is too long (its list is there, and the store is told), or the first with rows. The
+ * store can choose another.
+ */
+export function bestSheet(sheets: readonly FileSheet[]): number {
+  const tried = sheets.map(({ records }) => sheetOf(records));
+  const isList = (columns: readonly string[]): boolean => {
+    const choices = guess(columns);
+    return choices.includes("name") && choices.includes("price");
+  };
+  const at = [
+    tried.findIndex((came) => came.ok && isList(came.sheet.columns)),
+    tried.findIndex((came) => !came.ok && came.problem !== "empty"),
+    tried.findIndex((came) => came.ok),
+  ];
+  return at.find((i) => i >= 0) ?? 0;
+}
+
+/** The sheets the store can choose from, by their place: not one without an item. */
+export const listSheets = (sheets: readonly FileSheet[]): number[] =>
+  sheets.flatMap(({ records }, i) => {
+    const came = sheetOf(records);
+    return came.ok || came.problem !== "empty" ? [i] : [];
+  });
 
 /** Three rows to know the columns by: the fullest near the top, as they stand in the file. */
 export function examplesOf({ rows }: Sheet): FileRow[] {

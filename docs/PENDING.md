@@ -633,7 +633,9 @@ For Claude (before slice 2, the orders queue):
 
 **The CSV page (D-224, 2026-12-24), what is left:**
 - [ ] The owner: may a price update leave out the tax type, category and stock (a small, additive contract change)? Today each changed price is read first, at most 60 a minute, so 600 new prices take about 10 minutes, and a stock switch made in that second or two is put back. Recommended: yes. Add `brand` to the store's list rows with it, so another brand is found before a price is about to be written.
-- [ ] Claude: read Excel files (package approved by the owner, 2026-12-23); the reader plugs in at `import-csv.ts`'s answer.
+- [x] Claude: read Excel files (D-231, package approved by the owner, 2026-12-23).
+- [ ] Claude: rows and columns a store hid or filtered out in Excel are read like the others (D-231, known limit): say so on the page when a sheet has some, or leave them out.
+- [ ] Claude: Excel's older `.xls`, locked workbooks, and the files of Numbers and LibreOffice (`.ods`) are refused with words that say what to do; look again if stores bring them.
 - [ ] Claude: two devices publishing the same list at the same moment can still add an item twice: refused by the service, or by its drafts.
 - [ ] Claude: time one batch of 50 on staging with the flag on; try a file from a real till, and `sep=` row numbers in Excel itself.
 - [ ] Claude: the tax type for several items at once on the check list; a category column (every new item goes under the store's own category).
