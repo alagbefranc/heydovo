@@ -56,7 +56,7 @@ const inner = {
       }),
     ),
 };
-const worker = portalWorker(inner, { buildEnvironment: "local" });
+const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -73,7 +73,13 @@ function pendingCookie(a: string, n?: number): string {
   return `${COOKIES.pending}=${value}`;
 }
 
-function post(path: string, body: unknown, cookie?: string, extra: Record<string, string> = {}) {
+function post(
+  path: string,
+  body: unknown,
+  cookie?: string,
+  extra: Record<string, string> = {},
+  to = worker,
+) {
   const request = new Request(`${ORIGIN}${path}`, {
     method: "POST",
     headers: {
@@ -87,7 +93,7 @@ function post(path: string, body: unknown, cookie?: string, extra: Record<string
   });
   // As Cloudflare's edge marks a request it received (the IP header is then trusted).
   Object.defineProperty(request, "cf", { value: {} });
-  return worker.fetch(request, env, {});
+  return to.fetch(request, env, {});
 }
 
 const errorOf = async (r: Response) =>
@@ -373,6 +379,117 @@ describe("M1: the refresh path and a gateway 401", () => {
     expect(res.status).toBe(401);
     expect(cleared(res, COOKIES.access)).toBe(true);
     expect(gatewayCalls).toBe(0);
+  });
+});
+
+describe("statements and payouts are the owner's alone", () => {
+  const sid = "55555555-5555-4555-8555-555555555555";
+  const ROUTES = [
+    "/api/wallet-payments-service/getVendorStatement",
+    "/api/wallet-payments-service/listVendorPayouts",
+  ];
+  const as = (vendor_role: unknown, expIn = 3_600) =>
+    jwt({
+      aal: "aal2",
+      exp: now() + expIn,
+      session_id: sid,
+      app_metadata: { vendor_ids: ["v1"], vendor_role },
+    });
+
+  it("lets the owner through to the gateway", async () => {
+    for (const path of ROUTES) {
+      const res = await post(path, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
+      expect(res.status, path).toBe(200);
+    }
+    expect(gatewayCalls).toBe(ROUTES.length);
+  });
+
+  it("refuses a manager, staff and an unreadable role before the gateway, and keeps them signed in", async () => {
+    for (const path of ROUTES) {
+      for (const role of ["manager", "staff", undefined, ["owner"], "Owner"]) {
+        const res = await post(path, {}, `${COOKIES.access}=${as(role)}; ${rt("rt")}`);
+        expect(res.status, `${path} ${JSON.stringify(role)}`).toBe(403);
+        // A code of its own: the page tells this refusal from any other 403.
+        expect((await errorOf(res)).code).toBe("OWNER_ONLY");
+        expect(cleared(res, COOKIES.access)).toBe(false);
+        expect(refreshTokenIn(res)).toBe("rt");
+      }
+    }
+    expect(gatewayCalls).toBe(0);
+  });
+
+  it("passes the gateway's own 403 on as it is: it does not mean 'not the owner'", async () => {
+    gatewayAnswer = () => Response.json({ error: { code: "FORBIDDEN" } }, { status: 403 });
+    const res = await post(ROUTES[0] ?? "", {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe("FORBIDDEN");
+  });
+
+  it("goes by the renewed token's role, not the expired one's", async () => {
+    answers["/token?grant_type=refresh_token"] = () =>
+      Response.json({ access_token: as("manager"), refresh_token: "rt-new" });
+    const res = await post(
+      ROUTES[0] ?? "",
+      {},
+      `${COOKIES.access}=${as("owner", -10)}; ${rt("rt")}`,
+    );
+    expect(res.status).toBe(403);
+    expect(refreshTokenIn(res)).toBe("rt-new");
+    expect(gatewayCalls).toBe(0);
+  });
+
+  it("leaves every other route to the gateway's own role check", async () => {
+    const res = await post(
+      "/api/wallet-payments-service/getVendorEarnings",
+      {},
+      `${COOKIES.access}=${as("manager")}; ${rt("rt")}`,
+    );
+    expect(res.status).toBe(200);
+    expect(gatewayCalls).toBe(1);
+  });
+
+  it("tells the page whether the person is the owner, by the token it just sent", async () => {
+    // Only the Worker says so, whatever the gateway's answer carries.
+    gatewayAnswer = () => Response.json({ ok: true }, { headers: { "x-vp-owner": "1" } });
+    const read = async (access: string) =>
+      (
+        await post("/api/vendor-service/getVendor", {}, `${COOKIES.access}=${access}; ${rt("rt")}`)
+      ).headers.get("x-vp-owner");
+    expect(await read(as("owner"))).toBe("1");
+    for (const role of ["manager", "staff", undefined, ["owner"], "Owner"]) {
+      expect(await read(as(role)), JSON.stringify(role)).toBeNull();
+    }
+    answers["/token?grant_type=refresh_token"] = () =>
+      Response.json({ access_token: as("manager"), refresh_token: "rt-new" });
+    expect(await read(as("owner", -10))).toBeNull();
+  });
+
+  it("with the page's flag off, answers neither the page nor its two routes, whoever asks", async () => {
+    const cookie = `${COOKIES.access}=${as("owner")}; ${rt("rt")}`;
+    const page = (path: string, to: typeof worker, signedIn = true) =>
+      to.fetch(new Request(`${ORIGIN}${path}`, { headers: signedIn ? { cookie } : {} }), env, {});
+    // Anything but a build made with the flag on is off.
+    for (const earningsEnabled of [false, undefined, "true"]) {
+      const off = portalWorker(inner, { buildEnvironment: "local", earningsEnabled });
+      for (const path of ROUTES) {
+        const res = await post(path, {}, cookie, {}, off);
+        expect(res.status, path).toBe(404);
+        expect((await errorOf(res)).code).toBe("NOT_FOUND");
+      }
+      expect(gatewayCalls).toBe(0);
+      for (const path of ["/en/earnings", "/en/earnings/"]) {
+        const res = await page(path, off);
+        expect([res.status, res.headers.get("location")], path).toEqual([303, "/en"]);
+      }
+      expect((await page("/fr/earnings", off)).headers.get("location")).toBe("/fr");
+      expect((await page("/fr/earnings", off, false)).headers.get("location")).toBe("/fr/sign-in");
+      // Home and its week's figures are not this flag's.
+      expect((await page("/en", off)).status).toBe(200);
+      const week = "/api/wallet-payments-service/getVendorEarnings";
+      expect((await post(week, {}, cookie, {}, off)).status).toBe(200);
+      gatewayCalls = 0;
+    }
+    expect((await page("/en/earnings", worker)).status).toBe(200);
   });
 });
 

@@ -28,6 +28,7 @@ const store = (over: Partial<StoreSummary> = {}): StoreSummary => ({
   places: 1,
   place: undefined,
   categories: ["groceries"],
+  isOwner: true,
   ...over,
 });
 

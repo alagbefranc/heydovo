@@ -1,0 +1,126 @@
+/*
+ * Earnings, on the packages/ui tokens only, in portal.css's last layer: Home's white cards
+ * (portal.css, D-208) with one figure on top of each, the month's sum on the left and the payouts
+ * on the right. Layout and tokens only: every control is Astryx. No colour literal; no blue.
+ */
+@layer hd-app {
+  /* The month belongs to this card alone: the payouts beside it do not follow it. */
+  .vp-earn__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  /* Side by side, both heads are the month's height, so the two figures stand on one line. */
+  @media (min-width: 1024px) {
+    .vp-earn__head {
+      min-height: var(--size-touch-main);
+    }
+  }
+
+  .vp-month {
+    flex: none;
+    width: 176px;
+  }
+
+  .vp-month .astryx-selector {
+    box-sizing: border-box;
+    min-height: var(--size-touch-main);
+    border-color: var(--color-text-echo);
+    font-size: 1rem;
+  }
+
+  /* One ring, on the box: the button inside would draw a second. */
+  .vp-month .astryx-selector:has(:focus-visible) {
+    border-color: var(--color-ink);
+    box-shadow: none;
+    outline: var(--focus-width) solid var(--color-ink);
+    outline-offset: var(--focus-offset);
+  }
+
+  .vp-month [role="combobox"]:focus-visible {
+    outline: none;
+  }
+
+  /* No shadows here (D-167), so the list of months gets a line of its own over the white card. */
+  .vp-month [popover] {
+    border-radius: var(--radius-inner);
+    outline: 1px solid var(--color-hairline);
+  }
+
+  /* The phone's sheet of months: rows a thumb can hit. */
+  .vp-month dialog .astryx-selector-option-row {
+    min-height: var(--size-touch);
+  }
+
+  .vp-month dialog .astryx-selector-option-row span {
+    font-size: 1rem;
+  }
+
+  /* What a sum is, and what a page or a card says instead: no word alone on its last line. */
+  .vp-earnings .vp-week__note,
+  .vp-earnings :is(.vp-state, .vp-empty) * {
+    text-wrap: balance;
+  }
+
+  .vp-earn__note {
+    display: block;
+    margin: 14px 0 0;
+    max-width: 36rem;
+    font-size: 0.9375rem;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  .vp-earn__action {
+    margin-top: 18px;
+  }
+
+  /* Money a customer's bank is looking into: ink on the soft grey, as every note. */
+  .vp-earn__dispute {
+    display: block;
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--color-soft);
+    font-size: 0.9375rem;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  .vp-earn__none {
+    display: block;
+    padding-top: 14px;
+    border-top: 1px solid var(--color-hairline);
+    font-size: 1rem;
+    line-height: 24px;
+    text-wrap: pretty;
+  }
+
+  /* One payout: the day it left, over the days it covers; the amount at the end. */
+  .vp-payout {
+    padding-block: 14px;
+    border-top: 1px solid var(--color-hairline);
+    border-radius: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-payout__label,
+  .vp-payout .vp-order__sum {
+    font-size: 1rem;
+    line-height: 22px;
+  }
+
+  /* Not money the store has on top of the balance above, so it does not weigh like a payout. */
+  .vp-payout--not-sent .vp-order__sum {
+    color: var(--color-text-muted);
+    font-weight: 400;
+  }
+
+  .vp-payout__note {
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+}

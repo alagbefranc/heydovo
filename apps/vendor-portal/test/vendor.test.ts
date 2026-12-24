@@ -25,7 +25,13 @@ describe("readVendor: the landing page's part of getVendor's answer", () => {
       since: undefined,
       places: 1,
       place: undefined,
+      isOwner: false,
     });
+  });
+
+  it("is told whose store it is by the Worker, never by the answer", () => {
+    expect(readVendor(answer, true)?.isOwner).toBe(true);
+    expect(readVendor({ ...answer, isOwner: true })?.isOwner).toBe(false);
   });
 
   it("keeps the categories (they say which portal the store gets), only strings", () => {

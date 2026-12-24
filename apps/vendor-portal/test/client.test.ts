@@ -77,4 +77,15 @@ describe("dropCalls: signing out leaves no call on its way (a late reply could s
     // The page is leaving: a dropped call must not paint "we can't reach your store" on the way out.
     expect(answered).not.toHaveBeenCalled();
   });
+
+  it("says the person is the store's owner only when the Worker's header does", async () => {
+    const header = async (value?: string): Promise<unknown> => {
+      const headers = value === undefined ? {} : { "x-vp-owner": value };
+      vi.stubGlobal("fetch", () => Promise.resolve(Response.json({}, { headers })));
+      const answer = await post("/auth/sign-out");
+      return answer.ok && answer.isOwner === true;
+    };
+    expect(await header("1")).toBe(true);
+    for (const value of [undefined, "", "0", "true"]) expect(await header(value)).toBe(false);
+  });
 });

@@ -39,6 +39,8 @@ export interface StoreSummary {
   /** How many locations it has: Home pauses the store only when there is one. */
   places: number;
   place: Place | undefined;
+  /** The person signed in owns the store: what the menu offers, never what they may read. */
+  isOwner: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -48,7 +50,7 @@ export const isoOf = (v: unknown): string | undefined =>
   typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined;
 
 /** A zone this browser can compute in; without one, nothing is said about the hours. */
-function isTimezone(v: unknown): v is string {
+export function isTimezone(v: unknown): v is string {
   if (typeof v !== "string") return false;
   try {
     new Intl.DateTimeFormat("en-CA", { timeZone: v });
@@ -89,7 +91,8 @@ function readPlace(location: unknown): Place | undefined {
   };
 }
 
-export function readVendor(answer: unknown): StoreSummary | undefined {
+/** getVendor's answer; `isOwner` is the Worker's word (src/lib/client.ts), not in the answer. */
+export function readVendor(answer: unknown, isOwner = false): StoreSummary | undefined {
   if (!isRecord(answer)) return undefined;
   const { displayName, status, kind, locations, categories } = answer;
   if (typeof displayName !== "string" || displayName === "") return undefined;
@@ -112,5 +115,6 @@ export function readVendor(answer: unknown): StoreSummary | undefined {
     since: isoOf(answer["createdAt"]),
     places: Array.isArray(locations) ? locations.length : 0,
     place: readPlace(first),
+    isOwner,
   };
 }

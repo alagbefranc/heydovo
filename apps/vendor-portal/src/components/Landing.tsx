@@ -8,6 +8,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { earningsHref } from "../lib/earnings";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import {
@@ -71,7 +72,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     setView({ kind: "loading" });
     const answer = await post("/api/vendor-service/getVendor");
     if (answer.ok) {
-      const store = readVendor(answer.body);
+      const store = readVendor(answer.body, answer.isOwner);
       // The licence card is done once the store has a document (D-195).
       const sent: StepId[] = readDocuments(answer.body).length > 0 ? ["licence"] : [];
       // Step 2 from the store itself (D-191): applied and under review only; any failure leaves
@@ -132,7 +133,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       if (answer.status === 401) ended();
       return undefined;
     }
-    const store = readVendor(answer.body);
+    const store = readVendor(answer.body, answer.isOwner);
     if (store !== undefined) setView({ kind: "ready", source: { kind: "vendor", store } });
     return store;
   }, [ended]);
@@ -179,6 +180,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       menu={menu}
       mainHref={ordersAt}
       catalogue={catalogue}
+      earnings={earningsHref(lang, store)}
       waiting={newOrders(live.orders)}
     >
       <div className="vp-page">

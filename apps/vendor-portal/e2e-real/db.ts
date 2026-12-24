@@ -50,12 +50,14 @@ const base32Secret = () => Array.from({ length: 32 }, () => BASE32[randomInt(32)
 
 export interface SeedOptions {
   storeName?: string;
-  status?: "approved" | "under_review" | "paused" | "applied";
+  status?: "approved" | "under_review" | "paused" | "applied" | "rejected";
   /** False: the person has no authenticator (only an AAL1 sign-in is possible). */
   factor?: boolean;
   /** The store's kind and one category (which portal it gets, src/lib/setup.ts). */
   kind?: "product" | "service";
   category?: string;
+  /** The timezone its days are cut in (D-220). */
+  timezone?: string;
   /**
    * An applicant whose token does not carry the store yet (D-023): the store and its owner row,
    * but no `vendor_ids` on the sign-in and no staff index row, so only the applicant routes work.
@@ -69,6 +71,7 @@ export async function seedVendorPerson({
   factor = true,
   kind = "product",
   category = "groceries",
+  timezone = "America/Winnipeg",
   applicant = false,
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
@@ -102,7 +105,7 @@ export async function seedVendorPerson({
     insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
       geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m)
       values ('${locationId}', '${vendorId}', '1 Main St', null, 'Winnipeg', 'MB', 'R3C 1A1',
-              'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000);
+              'SRID=4326;POINT(-97.1384 49.9041)', '${timezone}', true, true, 8000);
     insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
       values ('${staffId}', '${vendorId}', '${userId}', 'owner', '{}');
     ${
@@ -241,13 +244,81 @@ export function seedHours(locationId: string): void {
          select '${locationId}', d, '00:00', '23:59' from generate_series(0, 6) d;`);
 }
 
-/** A charged order in the wallet, as a capture leaves it: what the week's figures add up. */
-export function seedSale(vendorId: string, salesCents: number, commissionCents: number): void {
+export interface SaleOptions {
+  /** When it was charged (UTC); now when left out. */
+  at?: string;
+  /** Tax the store collected on it. */
+  taxCents?: number;
+  /** An open dispute at the customer's bank. */
+  disputeCents?: number;
+}
+
+/** A charged order in the wallet, as a capture leaves it: what the store's figures add up. */
+export function seedSale(
+  vendorId: string,
+  salesCents: number,
+  commissionCents: number,
+  { at, taxCents = 0, disputeCents }: SaleOptions = {},
+): void {
+  const [hold, user, order] = [uuidv7(), uuidv7(), uuidv7()];
+  const total = String(salesCents + taxCents + 250);
   sql(`insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
-         status, vendor_id, captured_cents, items_subtotal_cents, commission_cents, captured_at)
-       values ('${uuidv7()}', '${uuidv7()}', 'order', '${uuidv7()}', 'order', 'link',
-         ${String(salesCents + 250)}, ${String(salesCents + 250)}, 'captured', '${vendorId}',
-         ${String(salesCents + 250)}, ${String(salesCents)}, ${String(commissionCents)}, now());`);
+         status, vendor_id, captured_cents, items_subtotal_cents, vendor_tax_cents, commission_cents,
+         captured_at)
+       values ('${hold}', '${user}', 'order', '${order}', 'order', 'link', ${total}, ${total},
+         'captured', '${vendorId}', ${total}, ${String(salesCents)},
+         ${String(taxCents)}, ${String(commissionCents)}, ${at === undefined ? "now()" : `'${at}'`});
+       ${
+         disputeCents === undefined
+           ? ""
+           : `insert into wallet.chargebacks (id, dispute_id, hold_id, user_id, ref_type, ref_id,
+                vendor_id, amount_cents, status, evidence_due_at)
+              values ('${uuidv7()}', 'dp_${hold.replaceAll("-", "")}', '${hold}', '${user}', 'order',
+                '${order}', '${vendorId}', ${String(disputeCents)}, 'open', now() + interval '7 days');`
+       }`);
+}
+
+/** One posting on the store's account in the ledger; the wallet owes it what is below zero. */
+function seedLedger(vendorId: string, kind: "capture" | "refund", cents: number, at: string): void {
+  const id = uuidv7();
+  sql(`begin;
+       insert into wallet.ledger_transactions (id, kind, entry_key, created_at)
+         values ('${id}', '${kind}', 'e2e:${id}', ${at});
+       insert into wallet.ledger_entries (transaction_id, account, amount_cents)
+         values ('${id}', 'vendor_payable:${vendorId}', ${String(cents)}),
+                ('${id}', 'stripe_clearing', ${String(-cents)});
+       commit;`);
+}
+
+/** What the wallet owes the store, before any refund seeded below. */
+export function seedOwed(vendorId: string, cents: number): void {
+  seedLedger(vendorId, "capture", -cents, "now()");
+}
+
+/** What a refund made at `at` (UTC) took off the store's credit, tax included (D-220). */
+export function seedRefund(vendorId: string, cents: number, at: string): void {
+  seedLedger(vendorId, "refund", cents, `'${at}'`);
+}
+
+/** One payout for these days, as the wallet's weekly run leaves it; `sentAt` only once sent. */
+export function seedPayout(
+  vendorId: string,
+  { from, to }: { from: string; to: string },
+  amountCents: number,
+  status: { sentAt: string } | "pending" | "failed",
+): void {
+  const id = uuidv7();
+  const sent = typeof status === "object";
+  sql(`insert into wallet.payouts (id, vendor_id, period_from, period_to, amount_cents, status,
+         stripe_transfer_id, sent_at)
+       values ('${id}', '${vendorId}', '${from}', '${to}', ${String(amountCents)},
+         '${sent ? "sent" : status}', ${sent ? `'tr_${id.replaceAll("-", "")}'` : "null"},
+         ${sent ? `'${status.sentAt}'` : "null"});`);
+}
+
+/** When the store applied: how far back its months go. */
+export function setStoreSince(vendorId: string, at: string): void {
+  sql(`update vendors.vendors set created_at = '${at}' where id = '${vendorId}'`);
 }
 
 /** Pause or resume by text, as vendor-service leaves it: the portal hears nothing of it. */

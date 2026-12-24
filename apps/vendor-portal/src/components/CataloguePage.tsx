@@ -45,6 +45,7 @@ import {
   servicePrice,
 } from "../lib/catalogue-i18n";
 import { post } from "../lib/client";
+import { earningsHref } from "../lib/earnings";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { IMPORT_TEXT } from "../lib/import-i18n";
@@ -112,7 +113,7 @@ export function CataloguePage({ lang }: { lang: Lang }): ReactNode {
         ended();
         return;
       }
-      const store = answer.ok ? readVendor(answer.body) : undefined;
+      const store = answer.ok ? readVendor(answer.body, answer.isOwner) : undefined;
       setStoreView(
         store === undefined || !answer.ok
           ? { kind: "failed" }
@@ -226,6 +227,7 @@ export function CataloguePage({ lang }: { lang: Lang }): ReactNode {
       menu={portal.menu}
       mainHref={ordersAt}
       catalogue={catalogueItem(lang, store, group)}
+      earnings={earningsHref(lang, store)}
       current="catalogue"
     >
       <div className="vp-page vp-orders vp-items-page">

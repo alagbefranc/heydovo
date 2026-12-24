@@ -39,6 +39,7 @@ const STORE: StoreSummary = {
   places: 1,
   place: undefined,
   categories: ["restaurant"],
+  isOwner: true,
 };
 
 /** A Storage stand-in: the browser's own is not in Node. */

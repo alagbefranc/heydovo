@@ -9,8 +9,18 @@ import type { StoreSummary } from "./vendor";
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+/**
+ * Whose days the wallet is asked for: the store's, which it counts in (D-220), or UTC's when the
+ * store's zone cannot be read. Never this device's: one ahead of the store is already in a week or a
+ * month the store has not reached.
+ */
+export const zoneOf = (store: StoreSummary): string => store.place?.timezone ?? "UTC";
+
 /** A moment on the store's own wall clock. */
-function localAt(timezone: string, now: number): { date: string; weekday: number; time: string } {
+export function localAt(
+  timezone: string,
+  now: number,
+): { date: string; weekday: number; time: string } {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
     year: "numeric",
@@ -55,9 +65,9 @@ export function doorOf(store: StoreSummary, now: number): Door {
   return range === undefined ? { kind: "closed" } : { kind: "open", until: range.closes };
 }
 
-const LOCALE: Readonly<Record<Lang, string>> = { en: "en-CA", fr: "fr-CA" };
+export const LOCALE: Readonly<Record<Lang, string>> = { en: "en-CA", fr: "fr-CA" };
 /** Intl's own spaces (narrow or not) as the U+00A0 the rest of the copy uses. */
-const nbsp = (text: string): string => text.replace(/[\s\u202f]+/g, "\u00a0");
+export const nbsp = (text: string): string => text.replace(/[\s\u202f]+/g, "\u00a0");
 
 /** "20:00" as "8:00 p.m." or "20 h 00". */
 export function clockText(time: string, lang: Lang): string {
@@ -103,42 +113,42 @@ export function sentText(at: string, lang: Lang): string {
 }
 
 /**
- * This week so far, for the wallet's `getVendorEarnings`, which counts whole UTC days: from the
- * store's Monday to UTC's today, so an evening sale counts at once. The week then starts at Monday
- * 00:00 UTC, which is Sunday evening for the store (docs/PENDING.md).
+ * This week so far, for the wallet's `getVendorEarnings`, which cuts its days at midnight in the
+ * store's own zone (D-220): from the store's Monday to its today.
  */
 export function weekPeriod(timezone: string, now: number): { from: string; to: string } {
   const { date, weekday } = localAt(timezone, now);
   const monday = Date.parse(`${date}T00:00:00Z`) - ((weekday + 6) % 7) * DAY_MS;
-  const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-  return { from: day(monday), to: day(now) };
+  return { from: new Date(monday).toISOString().slice(0, 10), to: date };
 }
 
 export interface Earnings {
   salesCents: number;
+  /** The tax the store collected on them. */
+  taxCents: number;
   feeCents: number;
+  /** What refunds took off the store's credit, the tax given back included (D-220). */
   refundsCents: number;
-  /** Sales less the fee and the refunds the store bears, before tax. */
+  /** Sales and their tax, less the fee and the refunds: what the week left the store. */
   earnedCents: number;
 }
 
 /** getVendorEarnings' answer; undefined when any amount is not whole cents. */
 export function readEarnings(answer: unknown): Earnings | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
-  const { salesCents, commissionCents, refundsCents } = answer as Record<string, unknown>;
-  if (![salesCents, commissionCents, refundsCents].every((c) => Number.isSafeInteger(c))) {
-    return undefined;
-  }
-  const [sales, fee, refunds] = [salesCents, commissionCents, refundsCents] as [
-    number,
-    number,
-    number,
-  ];
+  const { salesCents, taxCollectedCents, commissionCents, refundsCents } = answer as Record<
+    string,
+    unknown
+  >;
+  const amounts = [salesCents, taxCollectedCents, commissionCents, refundsCents];
+  if (!amounts.every((c) => Number.isSafeInteger(c))) return undefined;
+  const [sales, tax, fee, refunds] = amounts as [number, number, number, number];
   return {
     salesCents: sales,
+    taxCents: tax,
     feeCents: fee,
     refundsCents: refunds,
-    earnedCents: sales - fee - refunds,
+    earnedCents: sales + tax - fee - refunds,
   };
 }
 

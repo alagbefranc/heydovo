@@ -78,6 +78,17 @@ describe("token claims", () => {
     expect(hasNoStore("garbage")).toBe(false);
   });
 
+  it("reads the person's role in the store, and only when it is a word", () => {
+    const role = (vendor_role: unknown) =>
+      tokenClaims(jwt({ app_metadata: { vendor_ids: ["v"], vendor_role } }))?.role;
+    expect(role("owner")).toBe("owner");
+    expect(role("staff")).toBe("staff");
+    for (const odd of [undefined, null, 1, ["owner"], { owner: true }]) {
+      expect(role(odd), JSON.stringify(odd)).toBeUndefined();
+    }
+    expect(tokenClaims(jwt({ vendor_role: "owner" }))?.role).toBeUndefined();
+  });
+
   it("is null for anything that is not a three-part JWT with a JSON payload", () => {
     expect(tokenClaims("garbage")).toBeNull();
     expect(tokenClaims("a.b.c")).toBeNull();

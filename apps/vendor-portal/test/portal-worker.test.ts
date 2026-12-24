@@ -38,7 +38,7 @@ const env: PortalEnv = {
   VP_AUTH_ACCOUNT_LIMIT: open,
   VP_AUTH_CODE_LIMIT: open,
 };
-const worker = portalWorker(inner, { buildEnvironment: "local" });
+const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -102,6 +102,9 @@ describe("/api: the allow-list and the session", () => {
       "/api/vendor-service/pauseLocation",
       "/api/vendor-service/resumeLocation",
       "/api/wallet-payments-service/getVendorEarnings",
+      // The Earnings page: the month's statement and the payouts, the store's owner only.
+      "/api/wallet-payments-service/getVendorStatement",
+      "/api/wallet-payments-service/listVendorPayouts",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",

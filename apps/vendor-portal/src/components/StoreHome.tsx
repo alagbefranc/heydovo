@@ -24,6 +24,7 @@ import {
   newOrders,
   readEarnings,
   weekPeriod,
+  zoneOf,
 } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, statusText } from "../lib/i18n";
 import { type VendorOrder, money, tabOf } from "../lib/orders";
@@ -41,10 +42,6 @@ type Week =
   /** Staff: the figures and the pause are the owner's and managers' only. */
   | { kind: "staff" }
   | { kind: "ready"; earnings: Earnings };
-
-/** The store's zone; this device's when the store's cannot be read. */
-const zoneOf = (store: StoreSummary): string =>
-  store.place?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
  * Home once open (D-208, Understory's dashboard): the headline is what waits for the store, with
@@ -83,7 +80,7 @@ export function StoreHome({
   const pause = usePause(lang, store, { onReread, onPaused, onEnded });
   const waiting = newOrders(live.orders);
   const toAccept = approved && ordersAt !== undefined && waiting > 0;
-  // There is no role read yet: the figures' 403 is what says "staff". While the figures cannot be
+  // Only the owner is told apart: the figures' 403 is what says "staff". While the figures cannot be
   // read the pause stays, so an outage there never keeps an owner from it (staff are refused).
   const manages =
     approved &&
@@ -127,7 +124,7 @@ export function StoreHome({
             {headline}
           </Heading>
           <Text as="p" color="secondary" className="vp-hello__day">
-            {dayText(zone, live.now, lang)}
+            {dayText(store.place?.timezone, live.now, lang)}
           </Text>
         </div>
         {toAccept ? (
@@ -331,6 +328,11 @@ function WeekCard({ lang, week }: { lang: Lang; week: Week }): ReactNode {
             {t.weekSales}
           </Text>
           <MetadataList className="vp-week__rows">
+            {week.earnings.taxCents === 0 ? null : (
+              <MetadataListItem label={t.weekTax}>
+                {money(week.earnings.taxCents, lang)}
+              </MetadataListItem>
+            )}
             <MetadataListItem label={t.weekFee}>
               {money(-week.earnings.feeCents, lang)}
             </MetadataListItem>
