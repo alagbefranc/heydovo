@@ -2917,3 +2917,28 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Memory held before the session check (D-194 review M1), not changed here:** the gateway still reads and parses a body before it checks the session. This makes the open item somewhat worse: a fourth route takes 13.4 MB, and rows take 1.13 MB where they took 64 KiB. Per client address the most a minute can bring rises from about 650 MB to about 850 MB. No one can reach the two import routes from outside today: the gateway has no public address (D-143 item 2) and the portal does not pass them on. The three older uploads can be reached through the portal with made-up session cookies (D-195). Measured in the local Workers runtime, process memory growth from reading and parsing one body: an honest 13.4 MB upload 60 MB; 13.4 MB of tiny JSON values 200 to 320 MB, more than the 128 MB a Worker has; 1.13 MB of empty rows 31 MB.
 - **Limits:** the page must count bytes, not characters, when it splits rows. On staging, notification-service answers its routes only once its secrets are set (docs/PENDING.md, Step 17).
 - **Files:** services/api-gateway, .github/workflows/deploy-staging.yml. No contract change, no migration, no new dependency, no new variable.
+
+### D-240 The monitor says when events get stuck inside a service (2026-12-24)
+An event that cannot be sent waits in its service's outbox and is tried again for ever; nobody was
+told. ops-monitor now asks one database function, `monitor.outbox_waiting()` (migration 0055), for
+each service's name, how many events wait and since when, and emails staff when it is too long.
+- (C) One check in the monitor, not one in each service.
+- (C) The function has an owner of its own, `svc_monitor_owner` (no login, no RLS bypass), which can
+  read only `created_at` of each outbox, through a column grant and one SELECT policy on each. Only
+  `svc_monitor_app` may call it, and that login still reads no service's table.
+- (C) Too long is over 30 minutes: more than what heals by itself (5 minutes between tries, 15 for a
+  row held by a run that died). analytics-service, which sends once a day: 25 hours.
+- (C) Asked once a quarter of an hour, on the existing 5-minute run, last, with 5-second limits (D-227).
+- (C) One email names all that are stuck; one more when another gets stuck; at most one reminder a
+  day; one when it is over, which is after an hour with nothing too long, so on and off is one thing.
+  Sent through `mailOnce` (D-233), with its limit: if KV takes no write at all while something is
+  stuck, one email a quarter of an hour.
+- (C) Services with no publisher yet (user, admin, reviews-disputes) are never emailed about; the
+  weekly report names them as known. A unit test fails once one has a `src/publisher.ts`.
+- (C) A look that gets no answer (the database down, the function missing, a queue so long that counting
+  passes 5 seconds) is a warning in the log; once none has worked for an hour, an email, then one a day
+  at most. The weekly report asks for a look when something is stuck, or when the look stopped over an
+  hour ago or never worked.
+- (C) Migration 0055 waits 5 seconds at most for a table, then fails whole, to run again: its policies
+  hold each outbox until the end, and must not hold up the services behind them.
+- **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
