@@ -7,6 +7,7 @@ import { type Kind, type Naming, type ServiceRow, namingOf } from "./catalogue";
 import type { Lang } from "./i18n";
 import { money } from "./orders";
 import type { Niche } from "./setup";
+import type { VendorStatus } from "./vendor";
 
 const NBSP = "\u00a0";
 
@@ -336,6 +337,18 @@ export function catalogueWords(
     in: t[`in_${naming}`],
     empty: t[`empty_all_${naming}`],
   };
+}
+
+/** Why the page is not open: not approved yet, paused or closed, or not switched on here. */
+export function closedText(
+  lang: Lang,
+  status: VendorStatus | undefined,
+): { title: string; body: string } {
+  const t = CATALOGUE_TEXT[lang];
+  if (status === "approved") return { title: t.soonTitle, body: t.soonBody };
+  return status === "paused" || status === "closed"
+    ? { title: t.awayTitle, body: t.awayBody }
+    : { title: t.notOpenTitle, body: t.notOpenBody };
 }
 
 const CODES = [

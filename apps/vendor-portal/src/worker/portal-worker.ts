@@ -94,6 +94,7 @@ export const MAX_CODE_TRIES = 5;
 /** The background-call marker (M2): this call is not the person acting. */
 export const BACKGROUND_HEADER = "x-vp-background";
 
+const BULK_ROUTE = "/api/catalogue-quotes-service/bulkUpload";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -123,7 +124,7 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/order-booking-service/markReady",
   "/api/order-booking-service/verifyPickupCode",
   // Products, Menu and Services (D-209, D-210). Staff may only read the lists and switch stock: the
-  // gateway refuses them the rest. Not bulkUpload: its columns are not settled yet.
+  // gateway refuses them the rest.
   "/api/catalogue-quotes-service/listVendorProducts",
   "/api/catalogue-quotes-service/listVendorServices",
   "/api/catalogue-quotes-service/getVendorProduct",
@@ -133,6 +134,8 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/setProductStock",
   "/api/catalogue-quotes-service/uploadProductImage",
   "/api/catalogue-quotes-service/getProductImages",
+  // "Add many at once": the checked list, a batch at a time (src/lib/import-publish.ts).
+  BULK_ROUTE,
 ]);
 /**
  * The uploads (a document, a product's photo): counted per client IP and read only after the session is checked, with the
@@ -144,6 +147,12 @@ const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/uploadProductImage",
 ]);
 const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
+/**
+ * A batch of items: its CSV is at most 150,000 bytes (src/lib/import-publish.ts), 200,000 as base64,
+ * and its JSON. Not counted per client IP: a long list is many batches a minute, and the count is
+ * the sign-in's too; the gateway limits it per subject.
+ */
+const BULK_MAX_BODY_BYTES = 256 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";
 
@@ -753,7 +762,11 @@ async function api(
   // length over the cap is refused unread.
   const body = await readText(
     request,
-    UPLOAD_ROUTES.has(path) ? UPLOAD_MAX_BODY_BYTES : MAX_BODY_BYTES,
+    UPLOAD_ROUTES.has(path)
+      ? UPLOAD_MAX_BODY_BYTES
+      : path === BULK_ROUTE
+        ? BULK_MAX_BODY_BYTES
+        : MAX_BODY_BYTES,
   );
   if (body === undefined) return errorResponse("VALIDATION_FAILED", set);
 

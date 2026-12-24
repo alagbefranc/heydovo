@@ -1,0 +1,334 @@
+/*
+ * "Add many at once", on the packages/ui tokens only, in portal.css's last layer; its cards, rows
+ * and fields are the Products page's (orders.css, catalogue.css). The reference lock: Calendly's one
+ * selector per column, Rox's sample values beside each, 1Password's list to settle with a way to
+ * leave each one out, Cycle's count in the button. Layout and tokens only: every control is Astryx.
+ * No colour literal; no blue.
+ */
+@layer hd-app {
+  /* One column to read down, as wide as the check needs. */
+  .vp-page.vp-imp {
+    max-width: calc(60rem + 60px);
+  }
+
+  .vp-imp__form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .vp-imp__steps {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .vp-imp__steps .vp-progress {
+    flex: 1;
+  }
+
+  .vp-imp__step {
+    flex: none;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* It takes the focus so its step is read out; it is not a control. */
+  .vp-imp__title:focus {
+    outline: none;
+  }
+
+  /* Text is inline as Astryx draws it: a paragraph of its own under its heading. */
+  .vp-imp .vp-card__body {
+    display: block;
+  }
+
+  /* ---- 1. The file ---- */
+  .vp-imp__file {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  .vp-imp__excel {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 21px;
+  }
+
+  /* ---- 2. The columns ---- */
+  .vp-imp-cols {
+    gap: 0;
+    padding: 0;
+    margin-top: 12px;
+  }
+
+  .vp-imp-col {
+    display: grid;
+    gap: 6px;
+    padding-block: 16px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-imp-col:first-child {
+    border-top: 0;
+  }
+
+  .vp-imp-col__name {
+    font-weight: 600;
+    font-size: 1rem;
+    line-height: 22px;
+    overflow-wrap: anywhere;
+  }
+
+  /* On a phone the three examples are one line that ends where the row does. */
+  .vp-imp-col__seen {
+    overflow: hidden;
+    margin: 0 0 6px;
+    padding: 0;
+    color: var(--color-text-muted);
+    font-size: 14px;
+    line-height: 20px;
+    list-style: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vp-imp-col__seen li {
+    display: inline;
+  }
+
+  .vp-imp-col__seen li + li::before {
+    content: " · ";
+  }
+
+  @media (min-width: 1024px) {
+    .vp-imp-col {
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 2fr) 208px;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .vp-imp-col__seen {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin: 0;
+    }
+
+    .vp-imp-col__seen li {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .vp-imp-col__seen li + li::before {
+      content: none;
+    }
+  }
+
+  .vp-imp__note {
+    margin: 12px 0 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* Whether the first row is an item: over the columns it would change. */
+  .vp-imp__first {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    margin-top: 12px;
+  }
+
+  .vp-imp__note:empty {
+    display: none;
+  }
+
+  .vp-imp__same {
+    margin-top: 16px;
+  }
+
+  /* ---- 3. The check ---- */
+  .vp-imp__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .vp-imp__head .vp-badge {
+    align-self: center;
+  }
+
+  .vp-imp__rows {
+    margin-top: 12px;
+  }
+
+  .vp-imp__more {
+    margin-top: 16px;
+  }
+
+  .vp-imp__more + .vp-imp__more {
+    margin-left: 12px;
+  }
+
+  .vp-imp__closed {
+    padding-block: 4px;
+  }
+
+  .vp-imp-row .vp-draft__end {
+    gap: 8px;
+  }
+
+  .vp-imp-row__meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+  }
+
+  .vp-imp-row__price {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .vp-imp-row__price {
+      display: inline;
+      margin-right: 12px;
+    }
+
+    .vp-imp-row__phone {
+      display: none;
+    }
+  }
+
+  .vp-imp-need {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-block: 8px;
+    padding: 16px;
+    border-radius: var(--radius-card);
+    background: var(--color-soft);
+  }
+
+  .vp-imp-need__name,
+  .vp-imp-need__why {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 22px;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-imp-need__size {
+    margin-left: 8px;
+    font-weight: 400;
+  }
+
+  .vp-imp-form {
+    gap: 0;
+    margin-top: 8px;
+    padding: 0;
+  }
+
+  .vp-imp-form__grid,
+  .vp-imp-form__one {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+  }
+
+  @media (min-width: 768px) {
+    .vp-imp-form__grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .vp-imp-form__one {
+      max-width: 22rem;
+    }
+  }
+
+  /* ---- The buttons under a step ---- */
+  .vp-imp__do {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .vp-imp__do--card {
+    margin-top: 16px;
+  }
+
+  /* The way past an item, lighter than the one that settles it. */
+  .vp-imp__quiet {
+    padding-inline: 12px;
+  }
+
+  /* The check can be long: what it leads to stays in reach, over the phone's own bar. */
+  .vp-imp__do--bar {
+    position: sticky;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    z-index: 4;
+    padding: 12px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--vp-radius);
+    background: var(--color-canvas);
+  }
+
+  @media (min-width: 768px) {
+    .vp-imp__do--bar {
+      bottom: 16px;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .vp-imp__do--bar > * {
+      flex: 1 1 auto;
+    }
+  }
+
+  /* ---- Saving, and what it came to ---- */
+  .vp-imp__saving {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 20px;
+  }
+
+  .vp-imp__count {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-imp__fold {
+    margin-top: 20px;
+  }
+
+  .vp-imp__fold + .vp-imp__fold {
+    margin-top: 0;
+  }
+
+  /* The line that opens it is as tall as a finger. */
+  .vp-imp__fold button[aria-expanded] {
+    min-height: 44px;
+  }
+
+  .vp-imp__done .vp-imp__title {
+    margin-top: 12px;
+  }
+
+  .vp-imp__closed .vp-imp__fold {
+    margin-top: 0;
+  }
+
+  .vp-imp__counts {
+    max-width: 24rem;
+    margin-top: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-imp__left {
+    margin-top: 16px;
+  }
+}

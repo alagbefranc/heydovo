@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
  * E2E for apps/vendor-portal without a backend: the pages that need none (sign-in, the redirects,
  * the headers), on the production build in the Workers runtime (`pnpm e2e:serve`), at phone width
  * (390 px) and desktop width (1440 px), in English and French, with axe. Nothing is faked: every
- * case here makes no call past this Worker (Turnstile's widget loads only on submit). Sign-in,
+ * case here makes no call past this Worker (Turnstile's widget loads only on submit), but for
+ * import.spec.ts, which answers the page's calls itself to lose and refuse them. Sign-in,
  * the code step and the landing page run against the real stack in e2e-real/.
  * Chromium only here: WebKit keeps no Secure cookie on http://localhost, which e2e-real needs, so
  * both suites use the same engine; CI may add Firefox (installed for @playwright/test 1.63.0).

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { dropCalls, post } from "../lib/client";
 import { type Lang, MESSAGES } from "../lib/i18n";
+import { dropImport } from "../lib/import-draft";
 import { dropDraft } from "../lib/steps";
 
 /**
@@ -20,6 +21,8 @@ export function useSignOut(lang: Lang): { leaving: boolean; signOut: () => void 
     try {
       // Step 1's kept answers hold a name and an address: not for this browser's next person.
       dropDraft(window.localStorage, "business");
+      // A list being added (src/lib/import-draft.ts) is the store's.
+      dropImport(window.sessionStorage);
     } catch {
       // Storage refused: nothing was kept there either.
     }
