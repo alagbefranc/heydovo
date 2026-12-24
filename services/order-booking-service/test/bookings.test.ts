@@ -521,21 +521,22 @@ describe("a booking's refund taken after commit, and by the sweep (PR #136 revie
     expect(refunds(t)).toHaveLength(tried + 1);
   });
 
-  it("a refund refused for good is marked done and refused, ops told, never retried", async () => {
+  it("a refund refused for good is never retried, and done only once staff are told", async () => {
     const t = setup();
     const d = await booked(t);
     t.fakes.wallet.failNext("refund", { code: "CONFLICT" });
     await cancel(t, d, "user", true);
-    expect(booking(t, d.draftId).settlements.find((s) => s.kind === "refund")).toMatchObject({
-      done: true,
-      refused: true,
-    });
+    const refund = () => must(booking(t, d.draftId).settlements.find((s) => s.kind === "refund"));
+    expect(refund().refused).toBe(true);
+    expect(refund().done).toBeUndefined();
     expect(messages(t, "settlement refused")).toEqual([
       expect.objectContaining({ level: "error", bookingId: d.draftId, code: "CONFLICT" }),
     ]);
     await t.h.runDue(SWEEP);
     await t.h.runDue(SWEEP);
     expect(refunds(t)).toHaveLength(1);
+    expect(refund()).toMatchObject({ done: true, refused: true });
+    expect(t.alerts.map((a) => a.record["kind"])).toEqual(["settlement_refused"]);
   });
 });
 

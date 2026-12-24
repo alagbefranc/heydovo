@@ -5,6 +5,7 @@ import { emit, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { cardShare } from "./money";
 import { unclaim, withOrder } from "./orders";
+import { untaken } from "./retry";
 import { giveBack, giveBackExtra, settle } from "./settle";
 import type { OrderRow, Tx } from "./store";
 
@@ -50,13 +51,14 @@ const routeOf = (status: string): Route | undefined =>
 /**
  * Holding an authorisation the sweep cannot end: past pickup (§12 allows no cancellation), or
  * closed with a charge still to take (a COMPLETED order's capture, the kept part of a CANCELLED or
- * UNCLAIMED one). Only a capture counts: a release or a refund before the charge that lapses gives
- * the money back all the same, and a compensation or a courier's cancel holds no authorisation.
+ * UNCLAIMED one). Not one refused for good: staff are told of it apart (src/alerts.ts). Only a
+ * capture counts: a release or a refund before the charge that lapses gives the money back all the
+ * same, and a compensation or a courier's cancel holds no authorisation.
  */
 const stuck = (order: OrderRow): boolean =>
   order.status === "PICKED_UP" ||
   (routeOf(order.status) === undefined &&
-    order.settlements.some((s) => s.kind === "capture" && s.done !== true));
+    order.settlements.some((s) => s.kind === "capture" && untaken(s)));
 
 /**
  * When the order's hold was made, as near as this service knows it: the CONFIRMED status event,

@@ -45,8 +45,17 @@ export interface LineRow {
 export type Settlement = {
   key: string;
   done?: boolean;
-  /** Refused for good by the other service (never retried; ops told by an error log). */
+  /**
+   * Refused for good by the other service: never asked again. Not `done` until staff are told
+   * (src/alerts.ts); done and refused is one they were told of, or one refused before they were.
+   */
   refused?: boolean;
+  /** When its own first try could not take it (ISO): a step behind another has none (src/retry.ts). */
+  since?: string;
+  /** The last try that could not take it, once the quick ones are over (ISO). */
+  triedAt?: string;
+  /** Counted in a staff alert as stuck: never told as stuck again. */
+  told?: boolean;
 } & (
   | { kind: "release"; holdId: string; amountCents?: number | undefined }
   | {
@@ -65,6 +74,13 @@ export type Settlement = {
       amountCents: number;
       reasonKind: z.infer<typeof RefundReasonKind>;
       reason: string;
+      /**
+       * What the refund is for (D-223), decided and saved with the step, sent as saved and never
+       * worked out later: a step without them was made before, and goes out as it was. The item is
+       * an order line; the part is the payment given back. Neither: the whole order or booking.
+       */
+      itemId?: string | undefined;
+      part?: "delivery_extra" | undefined;
       approvalIds?: string[] | undefined;
     }
   | { kind: "compensate"; amountCents: number }
@@ -82,6 +98,13 @@ export type Settlement = {
    * Never a wallet step.
    */
   | { kind: "consume" }
+  /**
+   * An order's courier not had yet (src/courier.ts `courierTried`): how often Uber refused it, when
+   * the sweep asks again, whether the last booking's answer was lost, and since when (`since`);
+   * `told`: staff know. Gone once the order leaves
+   * READY (src/deps.ts `transition`). Never a wallet step: always `done`.
+   */
+  | { kind: "courier_tries"; refusals: number; nextAt: string; lost?: boolean }
 );
 
 /**

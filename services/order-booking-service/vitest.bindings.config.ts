@@ -280,6 +280,7 @@ export default defineConfig({
               },
             }),
             name: "heydovo-order-booking-service-bundle",
+            kvNamespaces: { OPS_KV: "local-ops" },
             serviceBindings: {
               DELIVERY: "heydovo-delivery-service",
               AUTH: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
