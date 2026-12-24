@@ -1,19 +1,21 @@
 #!/bin/sh
 # Runs the database baseline tests (pgTAP, infra/db/tests).
 #   sh scripts/db-test.sh             start a throwaway Supabase Postgres (the image below, the same
-#                                     version as staging), apply the migrations twice (the second
+#                                     Postgres as staging), apply the migrations twice (the second
 #                                     run must apply nothing; any warning fails), run the tests,
 #                                     remove the container
 #   sh scripts/db-test.sh --existing  run the tests against the database in the libpq variables
 #                                     (PGHOST, PGUSER, ...), for staging after its migrations
 # Each test file rolls back everything it does and touches only rows it created, so it can run on
 # a database in use. pgTAP is installed for the run and, on an existing database, removed again
-# if this run installed it. A test marked TODO is a known gap (docs/OPEN_ITEMS.md): reported, not
-# failed; one that starts passing fails the run, so the gap's entry and the TODO get removed. A
-# database not on this machine needs a verified TLS connection (scripts/db-connection.sh).
+# if this run installed it. A test marked TODO is a known gap (docs/OPEN_ITEMS.md): on the
+# throwaway database reported, not failed; on an existing one it fails the run, because a gap of the
+# test image must not be one of ours (D-219). One that starts passing fails the run too, so the
+# gap's entry and the TODO get removed. A database not on this machine needs a verified TLS connection (scripts/db-connection.sh).
 set -eu
 
-# Supabase's Postgres image, pinned by digest (D-056; 17.12.0.002 is what heydovo-staging runs).
+# Supabase's Postgres image, pinned by digest (D-056; 17.12.0.002 is what heydovo-staging
+# reports; its supautils is newer there than in this image, D-219).
 IMAGE="supabase/postgres:17.12.0.002@sha256:0b64586fb84124b9070525a6528616594a1aa84a75d84cd4c3d43acc8de3ba92"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -112,6 +114,10 @@ for test in "$root"/infra/db/tests/*.sql; do
   fi
   printf '%s\n' "$out"
   if printf '%s\n' "$out" | grep -v '# TODO' | grep -Eq '^not ok|^# Looks like|ERROR:'; then
+    failed=1
+  fi
+  if [ "$mode" = "--existing" ] && printf '%s\n' "$out" | grep -Eq '^not ok .*# TODO'; then
+    echo "This database has a gap that only the test image may have (docs/OPEN_ITEMS.md)" >&2
     failed=1
   fi
   if printf '%s\n' "$out" | grep -Eq '^ok .*# TODO'; then

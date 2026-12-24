@@ -142,7 +142,7 @@ select is(
      and not (schemaname = 'notify' and tablename = 'vendor_inbox')),
   0, 'no service table is published to Supabase Realtime (only notify.vendor_inbox, at step 17)');
 
--- D-059: nobody added an extension (supautils lets any role create the ones on its list). Runs
+-- D-059: nobody added an extension (before 4.0.1 supautils let any role create the ones on its list). Runs
 -- with every staging database run; daily from the monitoring Worker once it exists. The expected
 -- set: Supabase's defaults, ours (0001) and pgTAP while testing.
 select is(
@@ -151,10 +151,14 @@ select is(
                          'pg_graphql', 'postgis', 'vector', 'pg_trgm', 'pgtap')),
   '', 'no extension beyond the expected list is installed');
 
--- Known gap, waiting for the owner (docs/OPEN_ITEMS.md, "Database"): Supabase's supautils runs
--- CREATE and DROP EXTENSION for its listed extensions as its superuser, for any role.
+-- Before 4.0.1, Supabase's supautils ran CREATE and DROP EXTENSION for its listed extensions as its
+-- superuser, for any role (docs/OPEN_ITEMS.md, "Database"). heydovo-staging has 4.0.1, so there both
+-- tests must pass; the pinned test image (scripts/db-test.sh) has 4.0.0, where the gap is known. The
+-- TODO ends by itself with an image that has 4.0.1, and excuses no existing database (db-test.sh
+-- --existing fails on it). An unknown version is held to passing.
 create extension if not exists seg with schema extensions;
-select todo('supautils lets any role create and drop its listed extensions; owner decision pending', 2);
+select todo('supautils before 4.0.1 lets any role create and drop its listed extensions (docs/OPEN_ITEMS.md)', 2)
+where string_to_array(substring(current_setting('supautils.version', true) from '^\d+\.\d+\.\d+'), '.')::int[] < array[4, 0, 1];
 select is(
   pg_temp.try_as('svc_user_app', '{"actor_kind": "system"}', 'drop extension seg'),
   '42501', 'a runtime role cannot drop an extension (with CASCADE it could remove other services'' PostGIS or vector columns)');
