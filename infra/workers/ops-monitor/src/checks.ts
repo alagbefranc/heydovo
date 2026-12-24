@@ -283,7 +283,7 @@ export async function sendWeekly(
   await deps.mailer.send(clean ? "Weekly: all clear" : "Weekly: needs a look", lines);
 }
 
-/** messaging-gateway's records (its src/alerts.ts): `alert:<source>:<id>` in this Worker's KV. */
+/** The services' records (their src/alerts.ts): `alert:<source>:<id>` in this Worker's KV. */
 export const ALERT_PREFIX = "alert:";
 const SENT_PREFIX = "alert-sent:";
 /** Sent markers outlive any record still listed by KV's eventually consistent list. */
@@ -458,30 +458,143 @@ function runawayEmail(record: Record<string, unknown>, environment: string): Ale
   }
 }
 
+/** order-booking-service's money steps in plain words: what it was doing, and what is missing. */
+const MONEY_STEPS: Record<string, { doing: string; missing: string }> = {
+  refund: {
+    doing: "giving a customer their money back",
+    missing: "The customer has not got that money.",
+  },
+  release: {
+    doing: "letting go of money held on a customer's card",
+    missing: "The customer's bank may still be holding that money.",
+  },
+  capture: {
+    doing: "charging a customer for something finished",
+    missing: "The charge was not taken, so the store is not credited for it.",
+  },
+  compensate: {
+    doing: "paying a store for a cancelled order",
+    missing: "The store has not been credited.",
+  },
+  cancel_delivery: {
+    doing: "cancelling a courier",
+    missing: "A courier may still be on the way.",
+  },
+};
+const ORDER_SERVICE = "order-booking-service";
+/** The services that write alert records, as their keys name them. */
+const SOURCES: readonly string[] = ["messaging-gateway", ORDER_SERVICE];
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/**
+ * order-booking-service's alerts (its src/alerts.ts, D-229): money steps stuck for an hour or
+ * refused for good, couriers Uber keeps refusing, and orders an hour without one. The only value from the record that goes in
+ * as text is the oldest one's id, checked to be one; undefined when anything is not as expected.
+ */
+function orderEmail(record: Record<string, unknown>, environment: string): AlertText | undefined {
+  const count = wholeNumber(record["count"]);
+  const { kind, refType, refId } = record;
+  if (count === undefined || count === 0) return undefined;
+  if (refType !== "order" && refType !== "booking") return undefined;
+  if (typeof refId !== "string" || !UUID.test(refId)) return undefined;
+  const which = `${count === 1 ? "It is" : "The oldest is"} ${refType} ${refId} (${environment}).`;
+  const ask = (question: string) =>
+    `What to do: ask Claude now: "Look at ${refType} ${refId} in ${environment}. ${question}"`;
+  const hourly = "You get at most one email like this an hour, however many there are.";
+
+  if (kind === "courier_refused") {
+    return {
+      subject: `Uber keeps refusing a courier for ${count} order${count === 1 ? "" : "s"}`,
+      lines: [
+        "Uber said no at least 5 times to a courier for an order that is ready at the store.",
+        which,
+        "Dovo is still trying, less and less often.",
+        ask("Why does Uber refuse the courier, and what was the customer told?"),
+        hourly,
+      ],
+    };
+  }
+  if (kind === "courier_not_booked") {
+    return {
+      subject: `No courier for over an hour for ${count} order${count === 1 ? "" : "s"}`,
+      lines: [
+        "An order is ready at the store, and for over an hour no courier could be booked.",
+        "Uber may be down, something the courier needs may be missing (such as the customer's first name), or the fee may be above the one agreed.",
+        which,
+        "Dovo is still trying, every 10 minutes.",
+        ask("Why is there still no courier, and what was the customer told?"),
+        hourly,
+      ],
+    };
+  }
+  const stepKey = String(record["step"]);
+  const step = Object.hasOwn(MONEY_STEPS, stepKey) ? MONEY_STEPS[stepKey] : undefined;
+  if (step === undefined) return undefined;
+  const steps = `${count} money step${count === 1 ? "" : "s"}`;
+  const what = `${count === 1 ? "It was" : "The oldest was"} ${step.doing}. ${step.missing}`;
+  if (kind === "settlement_stuck") {
+    return {
+      subject: `${steps} ${count === 1 ? "has" : "have"} been stuck for over an hour`,
+      lines: [
+        what,
+        which,
+        "Dovo is still trying by itself. If Stripe or Uber is down, it goes through once they are back.",
+        ask("Why is its money step stuck?"),
+        hourly,
+      ],
+    };
+  }
+  if (kind === "settlement_refused") {
+    return {
+      subject: `${steps} ${count === 1 ? "was" : "were"} refused and will not be tried again: act now`,
+      lines: [
+        what,
+        which,
+        "It was refused for a reason that trying again cannot change, so a person has to sort it out.",
+        ask("Its money step was refused. What happened, and what should be done by hand?"),
+        "Each refused step is told once.",
+      ],
+    };
+  }
+  return undefined;
+}
+
 /**
  * The email for one record, from fixed words: a value that is not one we expect (a reason not on
  * the list, a setting name not of the form `profile.webhook_url`) gives "could not be read", so a
  * record can never put its own text, a number or a header into an email. "Put back" only for
  * messaging-gateway's verified re-apply. A failure says to act now, unless its settings only could
  * not be read (`unread`), or a check since then (`cleanCheck`) found all settings right; no other
- * alert is ever cleared.
+ * alert is ever cleared. `source` is who wrote it, from its key (`alert:<service>:<id>`).
  */
 function alertEmail(
+  source: string,
   record: Record<string, unknown> | undefined,
   written: number,
   environment: string,
   cleanCheck: number | undefined,
 ): AlertText {
-  const worker = `heydovo-messaging-gateway-${environment}`;
+  // The name only when it is one we know: a key's or record's own text never goes into an email.
+  if (!SOURCES.includes(source)) {
+    return {
+      subject: "An alert could not be read",
+      lines: [
+        "It was written by a service this monitor does not know.",
+        `Ask Claude which service writes alerts in ${environment} that ops-monitor cannot name.`,
+      ],
+    };
+  }
+  const worker = `heydovo-${source}-${environment}`;
   const profile = `heydovo-${environment}`;
   const unreadable = {
     subject: "An alert could not be read",
     lines: [
-      "An alert record from messaging-gateway could not be read.",
+      `An alert record from ${source} could not be read.`,
       `See the Worker's logs (Workers & Pages > ${worker} > Logs).`,
     ],
   };
   if (record === undefined) return unreadable;
+  if (source === ORDER_SERVICE) return orderEmail(record, environment) ?? unreadable;
   const at = Number.isNaN(written) ? "an unknown time" : new Date(written).toISOString();
   const settings = record["settings"];
   const names =
@@ -603,7 +716,8 @@ export async function sendAlerts(deps: {
       if ((await deps.store.get(marker)) === null) {
         const record = parseRecord(await deps.store.get(key));
         const written = typeof record?.["at"] === "string" ? Date.parse(record["at"]) : NaN;
-        const email = alertEmail(record, written, deps.environment, cleanCheck);
+        const source = key.split(":")[1] ?? "";
+        const email = alertEmail(source, record, written, deps.environment, cleanCheck);
         const { subject, lines } = withAge(email, written, deps.now);
         await deps.mailer.send(subject, lines);
         sent += 1;

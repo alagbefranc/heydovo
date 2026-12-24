@@ -500,16 +500,20 @@ describe("sendAlerts (messaging-gateway's records, D-118 item 2)", () => {
 
 const CLEAN_KEY = "messaging-gateway:last_clean_check";
 
-/** The emails for these records (kind and fields each), with the last clean check's time if any. */
+/**
+ * The emails for these records (kind and fields each), with the last clean check's time if any,
+ * under the key `source` writes them at.
+ */
 async function emailsFor(
   records: Record<string, unknown>[],
   at: Date,
   cleanCheck?: string,
+  source = "messaging-gateway",
 ): Promise<{ subject: string; lines: readonly string[] }[]> {
   const mailer = recordingMailer();
   const store = alertStore({
     ...Object.fromEntries(
-      records.map((fields, i) => [`alert:messaging-gateway:000${String(i)}`, record(fields)]),
+      records.map((fields, i) => [`alert:${source}:000${String(i)}`, record(fields)]),
     ),
     ...(cleanCheck === undefined ? {} : { [CLEAN_KEY]: cleanCheck }),
   });
@@ -751,5 +755,92 @@ describe("messaging-gateway's runaway watch", () => {
       expect(email.subject).toBe("An alert could not be read");
       expect(text(email)).not.toContain("2045550");
     }
+  });
+});
+
+describe("order-booking-service's alerts (D-229)", () => {
+  const source = "order-booking-service";
+  const refId = "0198f0c2-7a10-7c3e-9b1d-3f2a5b6c7d8e";
+  const all = [
+    { source, kind: "settlement_stuck", count: 3, refType: "order", refId, step: "refund" },
+    { source, kind: "settlement_stuck", count: 1, refType: "booking", refId, step: "capture" },
+    { source, kind: "settlement_refused", count: 1, refType: "order", refId, step: "refund" },
+    { source, kind: "settlement_refused", count: 2, refType: "order", refId, step: "compensate" },
+    { source, kind: "courier_refused", count: 1, refType: "order", refId },
+    { source, kind: "courier_refused", count: 4, refType: "order", refId },
+    { source, kind: "courier_not_booked", count: 1, refType: "order", refId },
+    { source, kind: "courier_not_booked", count: 2, refType: "order", refId },
+  ];
+  const sent = (records: Record<string, unknown>[]) => emailsFor(records, now, undefined, source);
+
+  it("says in the subject what went wrong and how many", async () => {
+    expect((await sent(all)).map((m) => m.subject)).toEqual([
+      "3 money steps have been stuck for over an hour",
+      "1 money step has been stuck for over an hour",
+      "1 money step was refused and will not be tried again: act now",
+      "2 money steps were refused and will not be tried again: act now",
+      "Uber keeps refusing a courier for 1 order",
+      "Uber keeps refusing a courier for 4 orders",
+      "No courier for over an hour for 1 order",
+      "No courier for over an hour for 2 orders",
+    ]);
+  });
+
+  it("names the step in plain words and the order to look at, and says what to do", async () => {
+    const emails = (await sent(all)).map(text);
+    expect(emails[0]).toContain("giving a customer their money back");
+    expect(emails[1]).toContain("charging a customer");
+    expect(emails[1]).toContain(`booking ${refId}`);
+    expect(emails[2]).toContain("The customer has not got that money");
+    expect(emails[3]).toContain("paying a store for a cancelled order");
+    for (const email of emails) {
+      expect(email).toContain(refId);
+      expect(email).toContain("What to do:");
+      expect(email).toContain("staging");
+    }
+  });
+
+  it("says whether it is still being tried", async () => {
+    const emails = (await sent(all)).map(text);
+    expect(emails[0]).toContain("still trying");
+    expect(emails[2]).not.toContain("still trying");
+    expect(emails[4]).toContain("still trying");
+    expect(emails[6]).toContain("still trying");
+    expect(emails[6]).not.toContain("Uber said no");
+  });
+
+  it("any value we do not expect is unreadable, named after its service, never repeated", async () => {
+    const good = { source, kind: "settlement_stuck", count: 1, refType: "order", refId };
+    const bad = [
+      { ...good, step: "refund", refId: "+12045550100" },
+      { ...good, step: "refund", refType: "customer" },
+      { ...good, step: "2045550100" },
+      { ...good },
+      { ...good, step: "refund", count: 0 },
+      { ...good, step: "refund", count: "3" },
+      { ...good, step: "toString" },
+      { ...good, step: "refund", kind: "settlement_x" },
+    ];
+    const emails = await sent(bad);
+    expect(emails).toHaveLength(bad.length);
+    for (const email of emails) {
+      expect(email.subject).toBe("An alert could not be read");
+      expect(text(email)).not.toContain("2045550");
+      expect(text(email)).toContain("heydovo-order-booking-service-staging");
+    }
+  });
+
+  it("who wrote it is read from its key, never from the record", async () => {
+    const record = { kind: "settlement_stuck", count: 1, refType: "order", refId, step: "refund" };
+    const stuck = "1 money step has been stuck for over an hour";
+    expect((await sent([record]))[0]?.subject).toBe(stuck);
+    expect((await sent([{ ...record, source: "messaging-gateway" }]))[0]?.subject).toBe(stuck);
+    // Another service's key: its record is never one of these, whatever it calls itself.
+    const [gateway] = await emailsFor([{ ...record, source }], now);
+    expect(text(gateway)).toContain("heydovo-messaging-gateway-staging");
+    const [other] = await emailsFor([{ ...record, source }], now, undefined, "someone-else");
+    expect(other?.subject).toBe("An alert could not be read");
+    expect(text(other)).toContain("a service this monitor does not know");
+    expect(text(other)).not.toContain("someone-else");
   });
 });
