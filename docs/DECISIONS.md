@@ -2960,3 +2960,18 @@ each service's name, how many events wait and since when, and emails staff when 
 - (C) Migration 0055 waits 5 seconds at most for a table, then fails whole, to run again: its policies
   hold each outbox until the end, and must not hold up the services behind them.
 - **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
+
+### D-246 What a customer writes to a person on our team is kept (2026-12-24)
+
+- **Question:** while a person has the conversation, agent-orchestrator dropped what the customer wrote, so nobody on staff could ever read it (the staff portal's plan, step 19).
+- **Built:** each message that arrives during a handoff is kept in the conversation's history, in order, masked and cut as any other. The model is not called during a handoff, nothing more is answered, and the 24-hour timeout is unchanged (its length is the owner's to decide). No contract change, no migration.
+- **Readings (Claude):**
+  1. (C) It is kept in the existing history, not in a list of its own, so its limits, its erasure and the 12 months apply as they are. The cost: a flood (30 messages, or about 7 to 20 long ones) pushes out what came before the handoff, then the first messages to the person, before anyone may have read them. messaging-gateway keeps every masked text for 12 months.
+  2. (C) What our own code answers is kept too (an emergency, a hidden PIN behind its mask, HELP), because the person needs to see it. "Back to Dovo" is not (D-150).
+  3. (C) Once Dovo is back, the model sees each of these messages marked as background, written to our team and not to it. Leaving them out would be safer still, but a customer who explained a problem to a person who never came would have to say it all again.
+  4. (C) Anything written to the person, a bare "yes" or a photo included, withdraws an order summary still waiting: a later "ok" to Dovo approves nothing, and the order gets a new summary. It is D-225's rule for words Dovo does not read, one step stricter, because a "yes" may answer the person's own question. HELP, a hidden code and an emergency do not withdraw it. It only ever stops an approval.
+  5. (C) A photo is kept as "(sent a photo or a file)" with its caption; the picture itself is not linked.
+  6. (C) A new person on the number whose first message is an emergency, or past the limit on answers, has that one message kept under the earlier person's handoff until their next message starts them fresh (D-135 item 3): the safety text waits for no other service.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing; a yes or a photo past the limit on answers left the summary waiting; what came after the 24 hours was still marked as written to a person; a live check that proved little. Accepted: 1 and 6 above.
+- **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
+- **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.

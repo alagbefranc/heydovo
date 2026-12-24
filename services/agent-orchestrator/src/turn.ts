@@ -15,7 +15,7 @@ import {
   mentionedHazard,
   redactionReply,
 } from "./prechecks";
-import { buildMessages, customerTurn, untrusted } from "./prompt";
+import { buildMessages, customerTurn, staffTurn, untrusted } from "./prompt";
 import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
 import type { Relay, Services } from "./services";
@@ -30,7 +30,8 @@ import type { RedactionKind, RelayMessage, UserProfile } from "./types";
  * 1. the checks that need no model: emergency words, the limit on answers to one number
  *    (src/limits.ts: past it the turn is silent and asks nothing of anyone, unless the message is
  *    an explicit yes), the `secret.*` templates, a human takeover (silent, unless the whole message
- *    asks for Dovo back, D-150);
+ *    asks for Dovo back, D-150). While a person has the conversation, what the customer writes is
+ *    kept in the history for that person, whichever of these answers it (`staffTurn`, D-246);
  * 2. a summary approved by its button or an obvious word: our code texts the link, no model;
  * 3. the model through the relay; a refusal (the kill switch, a budget) gets the fixed reply and
  *    a failure `error.generic` (D-075, D-078 rule 8), with no model text;
@@ -160,6 +161,16 @@ export async function runTurn(
     state.seq += outgoing.length;
     return { outgoing, path, modelCalls, ...(yes ? { approved: true } : {}), log: facts };
   };
+  // A person has the conversation: handed over, and not yet given back by the timeout below.
+  const withPerson = () => state.handoff && now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS;
+  // How the checks before the model end. A person has the conversation: the message is kept for them
+  // (D-246), marked so that Dovo, once back, reads it only as background.
+  const checked = (path: TurnOutcome["path"], outgoing: Outgoing[]): TurnOutcome => {
+    if (withPerson()) {
+      commitHistory(state, [...state.history, staffTurn(wordsOf(inbound))], now);
+    }
+    return done(path, outgoing);
+  };
   const generic = () => fromTemplate("error.generic", locale, {});
   // The sender's account, loaded once per turn: user-service's profile, or a pending user created
   // for a new number (§10), so the conversation knows its user id (agent.conversations, erasure).
@@ -186,7 +197,7 @@ export async function runTurn(
   // message: the text asks the customer to write once safe, and the model answers (prompt rule 8).
   const hazard = emergencyHazard(text);
   if (hazard !== undefined && safetyDue(deps.replies, deps.keyBase, now)) {
-    return done("emergency", [fromTemplate("emergency.safety_first", locale, { hazard })]);
+    return checked("emergency", [fromTemplate("emergency.safety_first", locale, { hazard })]);
   }
   // Before any other service or the model is asked: past the limit a turn costs nothing. An
   // explicit yes has a little more room and is then handled as any other (src/limits.ts).
@@ -195,7 +206,7 @@ export async function runTurn(
   const help = () => {
     // AIDE is the French keyword: answer it in French whatever the stored language.
     if (helpWord === "aide") state.locale = "fr";
-    return done("help", [fromTemplate("messaging.help", state.locale, {})]);
+    return checked("help", [fromTemplate("messaging.help", state.locale, {})]);
   };
   if (limit !== undefined) {
     if (
@@ -204,22 +215,23 @@ export async function runTurn(
     ) {
       return { ...help(), helpPastLimit: true };
     }
-    // Nobody reads this message, and it may be a change or a no: the summary it was about can no
-    // longer be approved, so a later "ok" never places the order as it was before.
-    if (message !== undefined && !yes) delete state.pending;
+    // Dovo does not read this message, and it may be a change or a no: the summary it was about can
+    // no longer be approved, so a later "ok" never places the order as it was before. Nor after
+    // anything written to a person, a yes or a photo included (D-246).
+    if (withPerson() || (message !== undefined && !yes)) delete state.pending;
     // The exact words above miss plain ones ("there's a fire"), which the model would understand.
     const mentioned = mentionedHazard(text);
     if (mentioned !== undefined && safetyDue(deps.replies, deps.keyBase, now)) {
-      return done("emergency", [
+      return checked("emergency", [
         fromTemplate("emergency.safety_first", locale, { hazard: mentioned }),
       ]);
     }
-    return { ...done("reply_limit", []), limit };
+    return { ...checked("reply_limit", []), limit };
   }
   const secret = redactionReply(inbound.redactions);
   if (secret !== undefined) {
     const reply = await secretWithLink(secret, (await account()).profile, deps, locale);
-    return done("secret", [reply]);
+    return checked("secret", [reply]);
   }
   if (HELP_WORDS.has(helpWord)) return help();
   // A new person on the number is noticed before a handoff can mute them (D-135 item 3).
@@ -240,7 +252,12 @@ export async function runTurn(
       endHandoff("user_ended");
       return done("handoff_ended", [fromTemplate("handoff.ended", state.locale, {})]);
     }
-    if (now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS) return done("handoff_active", []);
+    if (withPerson()) {
+      // Written to the person: a change, a no, or a yes to something they asked. A summary shown
+      // before it can no longer be approved, as past the limit above (D-246).
+      delete state.pending;
+      return checked("handoff_active", []);
+    }
     // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
     endHandoff("timed_out");
   }
@@ -496,6 +513,21 @@ export async function runTurn(
   }
   commitHistory(state, history, now);
   return done(regenerated ? "filter_blocked" : "model_failed", [generic()], modelCalls);
+}
+
+/** A message without words, in our own (the kinds messaging-gateway may send). */
+const NO_WORDS: Record<Inbound["type"], string> = {
+  text: "",
+  button: "(tapped a button)",
+  list: "(chose from a list)",
+  location: "(sent a location)",
+  media: "(sent a photo or a file)",
+  flow: "(filled in a form)",
+};
+
+/** What a person on our team reads for a message: its words, and that a photo came with them. */
+function wordsOf({ type, textRedacted: text }: Inbound): string {
+  return type === "media" ? `${NO_WORDS.media} ${text}`.trimEnd() : text || NO_WORDS[type];
 }
 
 /** The customer's message as the consent guards read it; nothing for a photo, a place or a form. */
