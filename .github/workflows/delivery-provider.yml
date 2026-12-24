@@ -26,12 +26,13 @@ jobs:
     environment: test-providers
     # One run at a time against the Test app (200 requests per 10 minutes). A newer push never
     # cancels a running job, so its afterAll cancels the deliveries it made (ci.yml's workflow-level
-    # group would, so the job is not there); a newer run may replace one still waiting, which then
-    # shows as cancelled having booked nothing. A timeout or a manual cancel can still leave a
-    # Test-app delivery uncancelled.
+    # group would, so the job is not there). The others wait (`queue: max`: up to 100, any more are
+    # cancelled): without it GitHub keeps one waiting and cancels the rest, which turned pull
+    # requests red. A timeout or a manual cancel can still leave a Test-app delivery uncancelled.
     concurrency:
       group: uber-direct-test-app
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
