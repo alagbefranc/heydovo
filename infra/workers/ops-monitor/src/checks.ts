@@ -9,6 +9,7 @@
  * - the weekly all-clear, so silence means the monitor itself stopped;
  * - messaging-gateway's alert records (D-118 item 2: the kill switch, Telnyx settings drift), each
  *   emailed once on the 5-minute run.
+ * The events that wait in the services' outboxes are src/outbox.ts's (D-240).
  * Emails name hostnames, states, extension names and `public` object names: never a secret or
  * personal data. The state is written only after its email went out, so a failed send is retried;
  * one that went out is not sent again because something could not be saved (`mailOnce`).
@@ -57,7 +58,7 @@ export interface CheckState {
 
 /** One stored record; `undefined` when the store itself failed, so one bad read is reported in its
  * own line and never stops the rest of a run. The store logs the failure (src/index.ts). */
-async function tryRead(store: Store, key: string): Promise<string | null | undefined> {
+export async function tryRead(store: Store, key: string): Promise<string | null | undefined> {
   try {
     return await store.get(key);
   } catch {
@@ -82,7 +83,7 @@ const MAILED_TTL_SECONDS = 86_400;
  * never none, since silence would hide a site that is down. True when it went out now; throws when
  * it did not.
  */
-async function mailOnce(
+export async function mailOnce(
   deps: { store: Store; mailer: Mailer; now: Date },
   name: string,
   subject: string,
@@ -291,11 +292,17 @@ export async function runDbCheck(
 
 const UNREAD = "could not be read";
 
-/** The weekly all-clear: what is down, and when the database was last checked. A record that cannot
- * be read asks for a look; the report still goes out, since silence means the monitor stopped. */
+/** The weekly all-clear: what is down, what is stuck in an outbox (src/outbox.ts), and when the
+ * database was last checked. A record that cannot be read asks for a look; the report still goes
+ * out, since silence means the monitor stopped. */
 export async function sendWeekly(
   urls: readonly string[],
-  deps: { store: Store; mailer: Mailer; now: Date },
+  deps: {
+    store: Store;
+    mailer: Mailer;
+    now: Date;
+    outboxes: { clean: boolean; lines: readonly string[] };
+  },
 ): Promise<void> {
   const lines = [`Weekly report, ${deps.now.toISOString()}. The monitor is running.`];
   let uptimeClean = true;
@@ -315,6 +322,7 @@ export async function sendWeekly(
   }
   const backups = await backupProblems(deps.store, deps.now);
   lines.push(...(backups.length > 0 ? backups.map((p) => `- ${p}`) : ["- backups: complete"]));
+  lines.push(...deps.outboxes.lines);
   const raw = await tryRead(deps.store, "db:last");
   // Clean only if the last check passed and ran within two days; anything else needs a look.
   let db = raw === undefined ? UNREAD : "never run";
@@ -332,7 +340,7 @@ export async function sendWeekly(
     }
   }
   lines.push(`- database check: ${db}`);
-  const clean = uptimeClean && dbClean && backups.length === 0;
+  const clean = uptimeClean && dbClean && backups.length === 0 && deps.outboxes.clean;
   await deps.mailer.send(clean ? "Weekly: all clear" : "Weekly: needs a look", lines);
 }
 
