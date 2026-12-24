@@ -1,15 +1,16 @@
 import { messagingGatewayEvents, privacyEvents, userServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope, parseEvent } from "@heydovo/sdk";
-import { beforeEach, describe, expect, it } from "vitest";
+import type { RpcStub } from "@heydovo/sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AppError } from "../src/lib/errors";
 import { handleSend } from "../src/outbound";
-import { handleClosed, unbuiltErasureTarget } from "../src/privacy";
+import { handleClosed as handle } from "../src/privacy";
 import type { ErasureDeps, ErasureTarget } from "../src/privacy";
 import { RETENTION_KEY, runRetention } from "../src/retention";
 import type { RetentionDeps } from "../src/retention";
 import type { InboundRow } from "../src/store";
 import type { Sender } from "../src/telnyx-send";
+import { userServiceErasureTarget } from "../src/user-service";
 import { phoneHash } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY } from "./fake-keys";
 import { capturedLogger, memoryBucket, memoryStore, NOW, NUMBER } from "./helpers";
@@ -138,6 +139,10 @@ async function seed() {
   return { mine, theirs, theirPhoto, myHash, theirHash };
 }
 
+/** One delivery of an event sent at `sentAt` (when the queue took it). */
+const handleClosed = (deps: ErasureDeps, body: unknown, sentAt = NOW) =>
+  handle(deps, body, new Date(sentAt));
+
 function answers() {
   return store.events.map((e) => parseEvent(privacyEvents["privacy.erasure_completed"], e));
 }
@@ -192,48 +197,6 @@ describe("erasure on user.closed (D-119, docs/ALGORITHMS.md §22)", () => {
     const [first, second] = store.events;
     expect(second?.idempotencyKey).toBe(first?.idempotencyKey);
     expect(second?.data).toEqual(first?.data);
-  });
-
-  it("the stand-in fails closed: retried, nothing erased, no answer", async () => {
-    await seed();
-    const before = JSON.stringify([store.inbound, store.outbound, store.relayUsage]);
-    expect(await handleClosed(erasureDeps(unbuiltErasureTarget), closed())).toBe("retry");
-    expect(JSON.stringify([store.inbound, store.outbound, store.relayUsage])).toBe(before);
-    expect(store.events).toEqual([]);
-    expect(bucket.deletes).toEqual([]);
-    await expect(unbuiltErasureTarget.get(USER_ID, "c")).rejects.toMatchObject({
-      code: "UNAVAILABLE",
-    });
-  });
-
-  it("any failure to ask (an error from user-service) is retried with no answer", async () => {
-    await seed();
-    const failing: ErasureTarget = {
-      get: () => Promise.reject(new AppError("UNAVAILABLE", 503, "down")),
-    };
-    expect(await handleClosed(erasureDeps(failing), closed())).toBe("retry");
-    expect(store.events).toEqual([]);
-  });
-
-  it("an account with no number: nothing to erase, answered", async () => {
-    await seed();
-    const before = JSON.stringify([store.inbound, store.outbound, store.relayUsage]);
-    expect(await handleClosed(erasureDeps(target({}).t), closed())).toBe("ack");
-    expect(JSON.stringify([store.inbound, store.outbound, store.relayUsage])).toBe(before);
-    expect(bucket.deletes).toEqual([]);
-    expect(answers()[0]?.ok).toBe(true);
-  });
-
-  it("NOT_FOUND (no open delete request): nothing erased, no answer, an error logged", async () => {
-    await seed();
-    const before = JSON.stringify([store.inbound, store.outbound, store.relayUsage]);
-    expect(await handleClosed(erasureDeps(target("not_found").t), closed())).toBe("ack");
-    expect(JSON.stringify([store.inbound, store.outbound, store.relayUsage])).toBe(before);
-    expect(bucket.deletes).toEqual([]);
-    expect(store.events).toEqual([]);
-    const line = lines.find((l) => l.includes("erasure_not_found"));
-    expect(line).toContain('"error"');
-    expect(lines.join("\n")).not.toContain(USER_ID);
   });
 
   it("is bounded by closedAt: a reused number keeps what came after, also on a replay", async () => {
@@ -354,6 +317,33 @@ describe("erasure on user.closed (D-119, docs/ALGORITHMS.md §22)", () => {
     expect(store.events).toEqual([]);
   });
 
+  it("refuses a closing dated after the event was sent, on every delivery: nobody asked, nothing erased, no answer", async () => {
+    await seed();
+    const HOUR = DAY / 24;
+    const { t, asked } = target({ phoneE164: NUMBER });
+    // Someone else's message, once the number is theirs.
+    store.inbound.push(inboundRow(NUMBER, NOW + HOUR));
+    const before = JSON.stringify([store.inbound, store.outbound, store.relayUsage]);
+    const future = closed({ closedAt: new Date(NOW + 3 * HOUR).toISOString() });
+    // Also on a later delivery, when that date has gone by: the retries reach 17 hours.
+    for (const now of [NOW, NOW + 5 * HOUR]) {
+      expect(await handleClosed({ ...erasureDeps(t), now: () => now }, future)).toBe("retry");
+      expect(lines.find((l) => l.includes("erasure_future_closing"))).toContain('"level":"error"');
+      expect(lines.join("\n")).not.toContain(USER_ID);
+    }
+    expect(asked).toEqual([]);
+    expect(JSON.stringify([store.inbound, store.outbound, store.relayUsage])).toBe(before);
+    expect(bucket.deletes).toEqual([]);
+    expect(store.events).toEqual([]);
+  });
+
+  it("allows the two clocks to differ by five minutes, not more", async () => {
+    const { t } = target({ phoneE164: NUMBER });
+    const ahead = (ms: number) => closed({ closedAt: new Date(NOW + ms).toISOString() });
+    expect(await handleClosed(erasureDeps(t), ahead(5 * 60_000))).toBe("ack");
+    expect(await handleClosed(erasureDeps(t), ahead(5 * 60_000 + 1))).toBe("retry");
+  });
+
   it("refuses a malformed event without asking anyone (retried into the dead-letter queue)", async () => {
     const { t, asked } = target({ phoneE164: NUMBER });
     expect(await handleClosed(erasureDeps(t), { ...closed(), data: { userId: "x" } })).toBe(
@@ -363,14 +353,140 @@ describe("erasure on user.closed (D-119, docs/ALGORITHMS.md §22)", () => {
     expect(store.events).toEqual([]);
     expect(lines.join("\n")).toContain("erasure_invalid");
   });
+});
 
-  it("refuses a number from user-service that is not E.164", async () => {
-    await seed();
-    expect(await handleClosed(erasureDeps(target({ phoneE164: "2045550123" }).t), closed())).toBe(
-      "retry",
-    );
-    expect(store.events).toEqual([]);
+/**
+ * Every answer user-service can give, through the packages/sdk client the Worker uses. The binding is
+ * a stub that answers as Workers RPC does (a refusal is an error carrying `code` and `status`); the
+ * real one is in test/integration/erasure.test.ts.
+ */
+describe("what user-service answers about the number to erase (D-119, D-230)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
   });
+
+  const refusal = (code: string, status: number) =>
+    Object.assign(new Error("refused"), { code, status });
+
+  function userService(answer: () => unknown) {
+    const asked: unknown[] = [];
+    const stub: RpcStub = {
+      getErasureTarget: (input, meta) => {
+        asked.push([input, meta]);
+        return answer();
+      },
+    };
+    return { asked, deps: erasureDeps(userServiceErasureTarget(stub)) };
+  }
+
+  const held = () =>
+    JSON.stringify([store.inbound, store.outbound, [...store.contacts], store.relayUsage]);
+
+  /** Nothing erased, nothing answered: the request stays open at user-service, and shows there. */
+  function expectUntouched(before: string) {
+    expect(held()).toBe(before);
+    expect(bucket.deletes).toEqual([]);
+    expect(store.events).toEqual([]);
+  }
+
+  it("a number: asked once, for this account under the closing's correlation id, then erased and answered", async () => {
+    await seed();
+    const { asked, deps } = userService(() => ({ phoneE164: NUMBER }));
+    expect(await handleClosed(deps, closed())).toBe("ack");
+    expect(asked).toEqual([
+      [{ userId: USER_ID }, { correlationId: "00000000-0000-7000-8000-0000000000c0" }],
+    ]);
+    expect(store.inbound.map((r) => r.fromE164)).toEqual([OTHER]);
+    expect(answers().map((a) => a.ok)).toEqual([true]);
+  });
+
+  it("no number (none held, or we have answered already): nothing erased, answered", async () => {
+    await seed();
+    const before = held();
+    const { asked, deps } = userService(() => ({}));
+    expect(await handleClosed(deps, closed())).toBe("ack");
+    expect(asked).toHaveLength(1);
+    expect(held()).toBe(before);
+    expect(bucket.deletes).toEqual([]);
+    expect(answers().map((a) => a.ok)).toEqual([true]);
+  });
+
+  it("NOT_FOUND (no open delete request): asked once, not retried, nothing erased, no answer, an error logged", async () => {
+    await seed();
+    const before = held();
+    const { asked, deps } = userService(() => Promise.reject(refusal("NOT_FOUND", 404)));
+    expect(await handleClosed(deps, closed())).toBe("ack");
+    expect(asked).toHaveLength(1);
+    expectUntouched(before);
+    expect(lines.find((l) => l.includes("erasure_not_found"))).toContain('"level":"error"');
+    expect(lines.join("\n")).not.toContain(USER_ID);
+  });
+
+  it.each([
+    ["UNAVAILABLE", () => Promise.reject(refusal("UNAVAILABLE", 503)), 3, "UNAVAILABLE"],
+    ["a lost connection", () => Promise.reject(new Error("Network lost")), 3, "UNAVAILABLE"],
+    ["its own bug", () => Promise.reject(refusal("INTERNAL_ERROR", 500)), 1, "INTERNAL_ERROR"],
+  ])("%s: retried by the queue, nothing erased, no answer", async (_name, answer, asks, code) => {
+    await seed();
+    const before = held();
+    const { asked, deps } = userService(answer);
+    expect(await handleClosed(deps, closed())).toBe("retry");
+    expect(asked).toHaveLength(asks);
+    expectUntouched(before);
+    const line = lines.find((l) => l.includes("erasure_target_unavailable"));
+    expect(line).toContain(`"code":"${code}"`);
+  });
+
+  it("no answer at all: given up after three tries of 3 seconds, then retried by the queue", async () => {
+    await seed();
+    const before = held();
+    const { asked, deps } = userService(() => new Promise(() => undefined));
+    vi.useFakeTimers();
+    const done = handleClosed(deps, closed());
+    // Three tries of 3 s and the sdk's two short pauses (at most 100 and 200 ms).
+    await vi.advanceTimersByTimeAsync(9_300);
+    expect(await done).toBe("retry");
+    expect(asked).toHaveLength(3);
+    expectUntouched(before);
+  });
+
+  it("without the USER_SERVICE binding it fails closed: retried, nothing erased, no answer", async () => {
+    await seed();
+    const before = held();
+    const deps = erasureDeps(userServiceErasureTarget(undefined as unknown as RpcStub));
+    expect(await handleClosed(deps, closed())).toBe("retry");
+    expectUntouched(before);
+    expect(lines.join("\n")).toContain("erasure_target_unavailable");
+  });
+
+  // Whatever this service's own E.164 check refused before the client checked the contract.
+  it.each([
+    ["no plus", { phoneE164: "2045550123" }],
+    ["a zero first", { phoneE164: "+02045550123" }],
+    ["six digits", { phoneE164: "+120455" }],
+    ["sixteen digits", { phoneE164: "+1204555012345678" }],
+    ["spaces", { phoneE164: "+1 204 555 0123" }],
+    ["a line end", { phoneE164: `${NUMBER}\n` }],
+    ["two numbers", { phoneE164: `${NUMBER}\n${OTHER}` }],
+    ["other digits", { phoneE164: "+1٢٠٤٥٥٥٠١٢٣" }],
+    ["an empty number", { phoneE164: "" }],
+    ["null", { phoneE164: null }],
+    ["not a string", { phoneE164: 12045550123 }],
+    ["no object", undefined],
+  ])(
+    "an answer that breaks the contract (%s) is never used: retried, nothing erased, no answer",
+    async (_name, answer) => {
+      await seed();
+      const before = held();
+      const { asked, deps } = userService(() => answer);
+      expect(await handleClosed(deps, closed())).toBe("retry");
+      expect(asked).toHaveLength(1);
+      expectUntouched(before);
+      const log = lines.join("\n");
+      expect(log).toContain('"code":"INTERNAL_ERROR"');
+      expect(log).not.toContain("20455");
+    },
+  );
 });
 
 describe("a send in flight while its number is erased", () => {

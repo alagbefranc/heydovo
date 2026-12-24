@@ -7,6 +7,7 @@ import type { z } from "zod";
 import { hex } from "./lib/bytes";
 import type { Logger } from "./lib/logger";
 import { refuse } from "./refuse";
+import type { RestrictedWords } from "./restricted-words";
 import type { Actor, Store, Tx } from "./store";
 
 /** vendor-service as this service calls it (packages/sdk client; its caller table). */
@@ -50,6 +51,8 @@ export interface Deps {
   embedder: Embedder | undefined;
   pictures: Pictures;
   photos: PhotoStorage;
+  /** The words for age-restricted goods (src/restricted-words.ts). */
+  restricted: RestrictedWords;
 }
 
 /**
