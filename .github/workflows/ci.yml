@@ -94,14 +94,21 @@ jobs:
         run: pnpm --filter @heydovo/analytics-service test:integration
 
   e2e-secure-pages:
-    name: Secure pages end to end (Playwright; Chromium, WebKit, Firefox)
+    name: Secure pages end to end (Playwright; ${{ matrix.browser }})
     # apps/secure-pages' fake-backed browser suites (docs/TESTING.md; its CLAUDE.md "In CI", review
-    # M7): the Worker build at phone and desktop widths in three browsers, then the same build with
-    # the Vault page off. No Cloudflare credential and no Stripe key in this job, so the real-Stripe
-    # pay spec skips with its reason (no workflow holds the publishable test key it needs).
+    # M7): the Worker build at phone and desktop widths, then the same build with the Vault page off.
+    # A job for each browser (one after the other they took 15 to 20 minutes): together they must
+    # name every project of its playwright.config.ts (test/ci-browsers.test.ts). No Cloudflare
+    # credential and no Stripe key in this job, so the real-Stripe pay spec skips with its reason (no
+    # workflow holds the publishable test key it needs).
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      # One browser's failure never hides another's.
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,7 +119,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
+      # The browser of the pinned @playwright/test (apps/secure-pages/package.json), with its
       # system libraries.
       # The runner's mirror list holds only its regional EC2 mirror, which stalls for whole jobs
       # (2026-12-08); list two healthy mirrors ahead of it, and let apt move on after 30 s.
@@ -121,30 +128,30 @@ jobs:
           printf 'http://azure.archive.ubuntu.com/ubuntu/\nhttp://archive.ubuntu.com/ubuntu/\n' | cat - /etc/apt/apt-mirrors.txt | sudo tee /etc/apt/apt-mirrors.txt.new >/dev/null
           sudo mv /etc/apt/apt-mirrors.txt.new /etc/apt/apt-mirrors.txt
           printf 'Acquire::http::Timeout "30";\nAcquire::Retries "3";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
-      - name: Install Chromium, WebKit and Firefox
+      - name: Install the browser
         id: browsers
         timeout-minutes: 15
-        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox
-      # Builds the Worker (e2e:serve) and runs every spec; the gateway and Turnstile are faked in
-      # the browser (e2e/fake.ts), so nothing live is called.
-      - name: Fake-backed suite (six projects)
+        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps ${{ matrix.browser }}
+      # Builds the Worker (e2e:serve) and runs every spec at both widths; the gateway and Turnstile
+      # are faked in the browser (e2e/fake.ts), so nothing live is called.
+      - name: Fake-backed suite
         id: fake
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/fake
-        run: pnpm --filter @heydovo/secure-pages test:e2e
+        run: pnpm --filter @heydovo/secure-pages test:e2e --project='${{ matrix.browser }}-*'
       # The build the step above made, served with the Vault page off (D-156 item 4); its tests
       # fail, never skip, if that server does not close the Vault (E2E_VAULT_OFF).
       - name: The Vault page off
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/vault-off
-        run: pnpm --filter @heydovo/secure-pages test:e2e:vault-off
+        run: pnpm --filter @heydovo/secure-pages test:e2e:vault-off --project='${{ matrix.browser }}-*'
       # Screenshots, traces and the HTML reports (each run in its own folders); made-up data, no
       # secret, kept a week. Also after a timeout.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() || cancelled() }}
         with:
-          name: secure-pages-e2e
+          name: secure-pages-e2e-${{ matrix.browser }}
           path: |
             apps/secure-pages/playwright-report/
             apps/secure-pages/test-results/
