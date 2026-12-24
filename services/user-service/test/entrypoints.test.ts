@@ -1,18 +1,20 @@
 import {
   USER_AGENT_ENTRYPOINT,
+  USER_MESSAGING_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_ORDER_BOOKING_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
   userServiceMethods,
   WEB_ENTRYPOINT,
 } from "@heydovo/contracts";
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
 import worker, {
   AgentApi,
   AuthSecurityProfileApi,
+  MessagingErasureApi,
   NotificationEmailApi,
   OrderBookingApi,
   SecurePagesApi,
@@ -46,6 +48,8 @@ const EXPECTED: Record<string, readonly string[]> = {
     "removeEmailAddress",
     "saveEmailAddress",
   ],
+  // D-119 item 2: the number a closed account's open delete request holds, and nothing else.
+  MessagingErasureApi: ["getErasureTarget"],
   NotificationEmailApi: ["getSecurityEmail"],
   // D-131 item 1, D-133: the courier's contact (name and phone only) and the order's one address.
   OrderBookingApi: ["getCourierContact", "getDeliveryAddress"],
@@ -54,6 +58,7 @@ const EXPECTED: Record<string, readonly string[]> = {
 const CALLERS: Record<string, string> = {
   AgentApi: "agent-orchestrator",
   AuthSecurityProfileApi: "auth-security-service",
+  MessagingErasureApi: "messaging-gateway",
   NotificationEmailApi: "notification-service",
   OrderBookingApi: "order-booking-service",
   SecurePagesApi: "api-gateway",
@@ -61,6 +66,7 @@ const CALLERS: Record<string, string> = {
 const CLASSES = {
   AgentApi,
   AuthSecurityProfileApi,
+  MessagingErasureApi,
   NotificationEmailApi,
   OrderBookingApi,
   SecurePagesApi,
@@ -84,6 +90,8 @@ describe("entrypoints", () => {
     expect(USER_ORDER_BOOKING_ENTRYPOINT.name).toBe("OrderBookingApi");
     expect([...USER_ORDER_BOOKING_ENTRYPOINT.methods]).toEqual(EXPECTED["OrderBookingApi"]);
     expect(USER_NOTIFICATION_ENTRYPOINT).toBe("NotificationEmailApi");
+    expect(USER_MESSAGING_ENTRYPOINT.name).toBe("MessagingErasureApi");
+    expect([...USER_MESSAGING_ENTRYPOINT.methods]).toEqual(EXPECTED["MessagingErasureApi"]);
     expect(WEB_ENTRYPOINT["secure-pages"]).toBe("SecurePagesApi");
     const allow = JSON.parse(allowListJson) as {
       guarded: Record<string, Record<string, string[]>>;
@@ -141,6 +149,18 @@ describe("the real configuration over RPC", () => {
       code: "VALIDATION_FAILED",
       status: 400,
     });
+  });
+
+  it("a daily job that fails fails the cron run too, so Cloudflare shows it", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    // No database in these tests: every step fails.
+    await expect(
+      worker.scheduled(
+        { scheduledTime: Date.now(), cron: "41 4 * * *", noRetry: () => undefined },
+        env,
+      ),
+    ).rejects.toThrow("daily job failed: erase_own, overdue, purge_emails");
+    vi.restoreAllMocks();
   });
 
   it("fails closed when the database cannot be reached, logging no input", async () => {

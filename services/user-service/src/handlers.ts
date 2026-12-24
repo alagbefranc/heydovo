@@ -13,6 +13,7 @@ import {
   updateProfile,
 } from "./accounts";
 import { addAddress, getDeliveryAddress, listAddresses, setDefaultAddress } from "./addresses";
+import { errorType, sqlState } from "./deps";
 import type { Deps } from "./deps";
 import {
   confirmEmailAddress,
@@ -22,7 +23,7 @@ import {
 } from "./emails";
 import { handleEvent } from "./events";
 import { AppError } from "./lib/errors";
-import { closeAccount, exportData, runDaily } from "./privacy";
+import { closeAccount, exportData, getErasureTarget, runDaily } from "./privacy";
 import { refuse } from "./refuse";
 
 /**
@@ -43,6 +44,7 @@ const METHODS: Record<Method, Work> = {
   getByPhone,
   getByBsuid,
   getById,
+  getErasureTarget,
   getCourierContact,
   getDeliveryAddress,
   createPending,
@@ -66,12 +68,6 @@ const ANY_METHOD: readonly string[] = [
   "IDEMPOTENCY_KEY_REUSED",
   "UNAVAILABLE",
 ];
-
-const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
 
 export function createHandlers(deps: Deps) {
   async function call(method: Method, input: unknown, meta: unknown): Promise<unknown> {
@@ -105,7 +101,7 @@ export function createHandlers(deps: Deps) {
       }
       log.error("failed", {
         method,
-        errorType: error instanceof Error ? error.name : typeof error,
+        errorType: errorType(error),
         sqlState: sqlState(error),
       });
       throw refuse("UNAVAILABLE");

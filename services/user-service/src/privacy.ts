@@ -2,7 +2,7 @@ import { userServiceEvents } from "@heydovo/contracts";
 import type { Envelope, ServiceName, userServiceMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyedWrite, live, profileOf, SYSTEM, userActor } from "./deps";
+import { emit, errorType, keyedWrite, live, profileOf, sqlState, SYSTEM, userActor } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
@@ -134,7 +134,8 @@ export async function closeAccount(deps: Deps, input: In<"closeAccount">, correl
   } catch (error) {
     // The daily job finishes it (`closedNotErased`).
     deps.logger(correlationId).error("erase_own_failed", {
-      errorType: error instanceof Error ? error.name : typeof error,
+      errorType: errorType(error),
+      sqlState: sqlState(error),
     });
   }
   return out;
@@ -143,8 +144,10 @@ export async function closeAccount(deps: Deps, input: In<"closeAccount">, correl
 /**
  * Closes a user in the transaction: the row becomes the tombstone (§22: the id and the closing; the
  * columns the schema requires get their defaults; everything else is nulled), a delete request
- * tracks every service's erasure, and `user.closed` asks them for it. The caller erases this
- * service's own part (`eraseOwn`, or `eraseOwnPart` in the same transaction).
+ * tracks every service's erasure and holds the number until messaging-gateway has answered (D-119
+ * item 1; on the users row it could never be registered again), and `user.closed` asks them for it,
+ * without the number. The caller erases this service's own part (`eraseOwn`, or `eraseOwnPart` in
+ * the same transaction).
  */
 export async function tombstone(
   tx: Tx,
@@ -171,15 +174,18 @@ export async function tombstone(
     closeMode: close.mode,
     createdAt: user.createdAt,
   });
-  await tx.insertPrivacyRequest({
-    id: uuidv7(deps.now()),
-    userId: user.id,
-    kind: "delete",
-    status: "open",
-    mode: close.mode,
-    createdAt: closedAt,
-    dueAt: erasureDueAt,
-  });
+  await tx.insertPrivacyRequest(
+    {
+      id: uuidv7(deps.now()),
+      userId: user.id,
+      kind: "delete",
+      status: "open",
+      mode: close.mode,
+      createdAt: closedAt,
+      dueAt: erasureDueAt,
+    },
+    user.phoneE164,
+  );
   await emit(tx, deps.now, userServiceEvents["user.closed"], {
     data: {
       userId: user.id,
@@ -199,19 +205,39 @@ export async function tombstone(
   };
 }
 
-/** Records one service's answer; the request completes when every service has answered. */
+/**
+ * The number whose messages messaging-gateway erases (D-119 item 2): the one the user's open delete
+ * request holds, none for an account that had none or once messaging-gateway has answered.
+ */
+export const getErasureTarget = (deps: Pick<Deps, "store">, input: In<"getErasureTarget">) =>
+  deps.store.tx(userActor(input.userId), async (tx) => {
+    const target = await tx.erasureTarget(input.userId);
+    if (target === undefined) throw refuse("NOT_FOUND");
+    return target;
+  });
+
+/**
+ * Records one service's answer; the request completes when every service has answered, and
+ * messaging-gateway's drops the number (D-119 item 1). A repeat changes nothing. The person's row is
+ * locked first: of two answers landing together, each would read the other's as missing and the
+ * request would stay open for good.
+ */
 export async function recordErasureAnswer(
   tx: Tx,
   userId: string,
   service: string,
   now: Date,
 ): Promise<void> {
+  await tx.user(userId, true);
   const request = (await tx.privacyRequests(userId)).find(
     (r) => r.kind === "delete" && r.status === "open",
   );
   if (request === undefined || !(ERASING_SERVICES as readonly string[]).includes(service)) return;
   await tx.addErasureAnswer(request.id, service);
   const answered = await tx.erasureAnswers(request.id);
+  // By what is recorded, not by who answers now: a version before 0053 (a rollback) records
+  // messaging-gateway's answer and leaves the number, and the table refuses to complete with it.
+  if (answered.includes("messaging-gateway")) await tx.dropErasurePhone(request.id);
   if (ERASING_SERVICES.every((s) => answered.includes(s))) {
     request.status = "completed";
     request.completedAt = now;
@@ -219,11 +245,12 @@ export async function recordErasureAnswer(
   }
 }
 
-/** This service's own part of §22's table, then its own answer. */
+/** This service's own part of §22's table, then its own answer; two at once take turns. */
 export const eraseOwn = (deps: Deps, userId: string) =>
   deps.store.tx(
     SYSTEM,
     async (tx) => {
+      await tx.user(userId, true);
       await tx.eraseOwnPart(userId);
       await recordErasureAnswer(tx, userId, "user-service", new Date(deps.now()));
     },
@@ -237,22 +264,39 @@ export const eraseOwn = (deps: Deps, userId: string) =>
  * access or portability request past its due date (shortcut: the same item kind, naming this
  * service, until the review queue has one for exports [CONFIRM owner]); and erase security
  * addresses dropped more than 72 hours ago (D-100 item 3) with the keyed answers that hashed them.
- * Never throws; each failure is logged (ids and counts only).
+ *
+ * Each person, each request and each step is on its own: one that fails is logged (codes, counts
+ * and request ids only) and taken again the next day, and never stops the others. Then the run
+ * itself throws, so Cloudflare shows it as failed.
  */
 export async function runDaily(deps: Deps, log: Logger): Promise<void> {
-  const step = async (name: string, work: () => Promise<void>) => {
+  const failedSteps: string[] = [];
+  /** `work` answers how many of its people or requests failed. */
+  const step = async (name: string, work: () => Promise<number>) => {
     try {
-      await work();
+      const failed = await work();
+      if (failed === 0) return;
+      log.error("daily_job_failed", { step: name, failed });
     } catch (error) {
       log.error("daily_job_failed", {
         step: name,
-        errorType: error instanceof Error ? error.name : typeof error,
+        errorType: errorType(error),
+        sqlState: sqlState(error),
       });
     }
+    failedSteps.push(name);
   };
   await step("erase_own", async () => {
-    const ids = await deps.store.tx(SYSTEM, (tx) => tx.closedNotErased(100));
-    for (const id of ids) await eraseOwn(deps, id);
+    let failed = 0;
+    for (const id of await deps.store.tx(SYSTEM, (tx) => tx.closedNotErased(100))) {
+      try {
+        await eraseOwn(deps, id);
+      } catch (error) {
+        failed += 1;
+        log.error("erase_own_failed", { errorType: errorType(error), sqlState: sqlState(error) });
+      }
+    }
+    return failed;
   });
   await step("overdue", async () => {
     const before = new Date(deps.now() - OVERDUE_DAYS * DAY);
@@ -268,6 +312,7 @@ export async function runDaily(deps: Deps, log: Logger): Promise<void> {
       }
       return out;
     });
+    let failed = 0;
     for (const { request, missing } of due) {
       try {
         await deps.reviewItems.openErasureOverdue({
@@ -275,19 +320,27 @@ export async function runDaily(deps: Deps, log: Logger): Promise<void> {
           requestId: request.id,
           missing,
         });
-      } catch {
-        log.error("erasure_overdue_unflagged", { requestId: request.id, missing });
-        continue;
+        // Only the flag: an answer completing the request meanwhile stays completed.
+        await deps.store.tx(
+          SYSTEM,
+          (tx) => tx.flagOverdue(request.id, new Date(deps.now())),
+          "write",
+        );
+      } catch (error) {
+        failed += 1;
+        log.error("erasure_overdue_unflagged", {
+          requestId: request.id,
+          missing,
+          errorType: errorType(error),
+          sqlState: sqlState(error),
+        });
       }
-      // Only the flag: an answer completing the request meanwhile stays completed.
-      await deps.store.tx(
-        SYSTEM,
-        (tx) => tx.flagOverdue(request.id, new Date(deps.now())),
-        "write",
-      );
     }
+    return failed;
   });
   await step("purge_emails", async () => {
     await deps.store.tx(SYSTEM, (tx) => tx.purgeDroppedEmails(), "write");
+    return 0;
   });
+  if (failedSteps.length > 0) throw new Error(`daily job failed: ${failedSteps.join(", ")}`);
 }

@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 203 methods (98 web-facing), 93 events, 23 agent tools, 62 templates.
+Totals: 204 methods (98 web-facing), 93 events, 23 agent tools, 62 templates.
 
 ## admin-service
 
@@ -336,6 +336,7 @@ Totals: 203 methods (98 web-facing), 93 events, 23 agent tools, 62 templates.
 | `getByPhone` | read | internal | agent-orchestrator, messaging-gateway, auth-security-service | { phoneE164: E164 } | UserProfile | – | mixed | An unknown number is NOT_FOUND; the agent then calls createPending. |
 | `getByBsuid` | read | internal | agent-orchestrator, messaging-gateway, auth-security-service | { bsuid: Bsuid } | UserProfile | – | designed | A BSUID that is not linked yet is NOT_FOUND (auth-security answers `unavailable` for it, §15). |
 | `getById` | read | internal | agent-orchestrator, auth-security-service, notification-service, admin-service | { userId: Uuid } | UserProfile | – | designed |  |
+| `getErasureTarget` | read | internal | messaging-gateway | { userId: Uuid } | { phoneE164?: E164 } | out: phoneE164 | designed | D-119 items 1, 2 and 4 (added after v1). On the `MessagingErasureApi` entrypoint only messaging-gateway binds (USER_MESSAGING_ENTRYPOINT). The number a closed account's open delete request still holds, so messaging-gateway, which keeps messages by number, can erase its part on `user.closed`. user-service drops it once messaging-gateway's `privacy.erasure_completed` is recorded; it is never in an event. NOT_FOUND with no open delete request. |
 | `getCourierContact` | read | internal | order-booking-service | { userId: Uuid } | { firstName?: string, phoneE164: E164 } | – | designed | D-131 item 1 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it). NOT_FOUND for an unknown or closed user, or one with no phone yet (a WhatsApp user known only by BSUID; settled by D-133). A pending, suspended or Frozen user is answered: blocking orders is not this method's job. |
 | `getDeliveryAddress` | read | internal | order-booking-service | { userId: Uuid, addressId: Uuid } | { line1: string, line2?: string, city: string, province: Province, postalCode: PostalCode, country: "CA", point: Point, notes?: string } | – | designed | D-133 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT): order-booking reads only the address chosen for the order, never the list. NOT_FOUND for an unknown or closed user, or an address that is not that user's or no longer exists. |
 | `createPending` | write | internal | agent-orchestrator | { phoneE164?: E164, bsuid?: Bsuid, language?: Locale, idempotencyKey: IdempotencyKey } | { user: UserProfile, created: boolean } | – | designed |  |

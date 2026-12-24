@@ -182,7 +182,12 @@ const REQUEST_COLUMNS =
 export const REQUESTS_SQL = `select ${REQUEST_COLUMNS} from users.privacy_requests
   where user_id = $1 order by created_at, id`;
 export const REQUEST_INSERT_SQL = `insert into users.privacy_requests (id, user_id, kind, status,
-  mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)`;
+  mode, created_at, due_at, phone_e164) values ($1, $2, $3, $4, $5, $6, $7, $8)`;
+// The closed account's number is read and dropped here alone (D-119): never in REQUEST_COLUMNS.
+export const ERASURE_TARGET_SQL = `select phone_e164 from users.privacy_requests
+  where user_id = $1 and kind = 'delete' and status = 'open'`;
+export const ERASURE_PHONE_DROP_SQL = `update users.privacy_requests set phone_e164 = null
+  where id = $1 and phone_e164 is not null`;
 export const REQUEST_SAVE_SQL = `update users.privacy_requests set status = $2,
   completed_at = $3 where id = $1`;
 export const REQUEST_FLAG_SQL = `update users.privacy_requests set overdue_flagged_at = $2
@@ -375,6 +380,10 @@ const RequestRecord = z
     completedAt: r.completed_at,
   }));
 
+const ErasureTargetRecord = z
+  .object({ phone_e164: z.string().nullable() })
+  .transform((r) => (r.phone_e164 === null ? {} : { phoneE164: r.phone_e164 }));
+
 const iso = (date: Date | undefined): string | null => date?.toISOString() ?? null;
 
 const outbox = postgresOutbox("users");
@@ -523,7 +532,7 @@ export function postgresTx(db: Queryable): Tx {
 
     privacyRequests: async (userId) =>
       (await rows(REQUESTS_SQL, [userId])).map((r) => RequestRecord.parse(r)),
-    async insertPrivacyRequest(r) {
+    async insertPrivacyRequest(r, phoneE164) {
       await rows(REQUEST_INSERT_SQL, [
         r.id,
         r.userId,
@@ -532,7 +541,12 @@ export function postgresTx(db: Queryable): Tx {
         r.mode ?? null,
         r.createdAt.toISOString(),
         r.dueAt.toISOString(),
+        phoneE164 ?? null,
       ]);
+    },
+    erasureTarget: (userId) => one(ErasureTargetRecord, ERASURE_TARGET_SQL, [userId]),
+    async dropErasurePhone(requestId) {
+      await rows(ERASURE_PHONE_DROP_SQL, [requestId]);
     },
     async savePrivacyRequest(r) {
       await rows(REQUEST_SAVE_SQL, [r.id, r.status, iso(r.completedAt)]);
