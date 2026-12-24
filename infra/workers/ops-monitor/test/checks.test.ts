@@ -884,6 +884,50 @@ describe("messaging-gateway's runaway watch", () => {
   });
 });
 
+describe("a closed account whose messages could not be erased", () => {
+  const eventId = "0198f0c2-7a10-7c3e-9b1d-3f2a5b6c7d8e";
+  const gaveUp = { kind: "erasure_gave_up", eventId };
+
+  it("says what was tried, that nothing tries again, and what to do, with the event's id", async () => {
+    const [email] = await emailsFor([{ ...gaveUp, at: "2026-12-01T09:55:00.000Z" }], now);
+    expect(email?.subject).toBe("A closed account's messages could not be erased");
+    expect(text(email)).toContain("closed their account (staging)");
+    expect(text(email)).toContain("5 tries");
+    // The event may have been a broken one, with nothing kept behind it: never said as a fact.
+    expect(text(email)).toContain("Any texts it holds from them are still kept");
+    expect(text(email)).toContain("nothing tries again by itself");
+    expect(text(email)).toContain("What to do: ask Claude today");
+    expect(text(email)).toContain(eventId);
+  });
+
+  it("says until when the event is kept, by the alert's own time: also true in a late email", async () => {
+    const written = "2026-12-01T09:55:00.000Z";
+    for (const days of [0, 6]) {
+      const at = new Date(Date.parse(written) + days * 86_400_000);
+      const [email] = await emailsFor([{ ...gaveUp, at: written }], at);
+      expect(text(email)).toContain("The event is kept until 2026-12-05T09:55:00.000Z.");
+    }
+    const [untimed] = await emailsFor([{ ...gaveUp, at: "no time" }], now);
+    expect(text(untimed)).toContain("The event is kept for 4 days.");
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["a phone number", "+12045550100"],
+    ["an id with more behind it", `${eventId} +12045550100`],
+    ["not text", { id: eventId }],
+  ])("an event id that is %s: still told, without it", async (_what, id) => {
+    const [email] = await emailsFor([{ ...gaveUp, eventId: id }], now);
+    expect(email?.subject).toBe("A closed account's messages could not be erased");
+    expect(text(email)).not.toMatch(/2045550|0198f0c2|object Object|undefined/);
+  });
+
+  it("only messaging-gateway says it: another service's is not read as one", async () => {
+    const [email] = await emailsFor([gaveUp], now, undefined, "order-booking-service");
+    expect(email?.subject).toBe("An alert could not be read");
+  });
+});
+
 describe("order-booking-service's alerts (D-229)", () => {
   const source = "order-booking-service";
   const refId = "0198f0c2-7a10-7c3e-9b1d-3f2a5b6c7d8e";
