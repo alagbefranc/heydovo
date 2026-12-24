@@ -611,6 +611,9 @@ function orderEmail(record: Record<string, unknown>, environment: string): Alert
   return undefined;
 }
 
+/** How long a dead-letter queue keeps a message nobody reads: Cloudflare's default (infra queues.tf). */
+const DEAD_LETTER_MS = 4 * 86_400_000;
+
 /**
  * The email for one record, from fixed words: a value that is not one we expect (a reason not on
  * the list, a setting name not of the form `profile.webhook_url`) gives "could not be read", so a
@@ -740,6 +743,23 @@ function alertEmail(
           `Act now: find who is changing them. ${audit}`,
         ],
       };
+    case "erasure_gave_up": {
+      const { eventId } = record;
+      const id = typeof eventId === "string" && UUID.test(eventId) ? eventId : undefined;
+      const kept = Number.isNaN(written)
+        ? "for 4 days"
+        : `until ${new Date(written + DEAD_LETTER_MS).toISOString()}`;
+      return {
+        subject: "A closed account's messages could not be erased",
+        lines: [
+          `Dovo was told that someone closed their account (${environment}), but could not erase their text messages in 5 tries.`,
+          "Any texts it holds from them are still kept, and nothing tries again by itself.",
+          ...(id === undefined ? [] : [`The event's id: ${id}`]),
+          `What to do: ask Claude today: "Why was a closed account not erased in ${environment}?" The event is kept ${kept}.`,
+          "One email like this comes for each closing that could not be handled.",
+        ],
+      };
+    }
     default:
       return runawayEmail(record, environment) ?? unreadable;
   }

@@ -4,6 +4,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fromTemplate } from "../src/messages";
 import type { ConversationDO, ReceiveResult } from "../src/conversation";
 import { uuidv7 } from "../src/lib/ids";
 import {
@@ -238,6 +239,39 @@ describe("one turn past the limit", () => {
     });
     expect(answer.path).toBe("model");
     expect(asked).toBe(1);
+  });
+
+  it("past the limit any word of danger gets the safety text, since nobody reads the rest", async () => {
+    const full = answers(110, T0);
+    for (const [text, locale] of [
+      ["there's a fire", "en"],
+      ["y'a le feu chez nous", "fr"],
+    ] as const) {
+      const { state } = withSummary(T0 - 60_000);
+      state.locale = locale;
+      const out = await turn(state, text, { replies: full });
+      expect(out, text).toMatchObject({ path: "emergency", modelCalls: 0 });
+      expect(out.outgoing).toEqual([
+        fromTemplate("emergency.safety_first", locale, { hazard: "fire" }),
+      ]);
+      // Nobody read the message: as any other here, it withdraws the summary it may be about.
+      expect(state.pending, text).toBeUndefined();
+    }
+    // Its own limits hold here too: once in 5 minutes.
+    const again = await turn(newState(), "there's a fire", {
+      replies: { ...full, emergencies: [{ id: "ao-first", at: T0 - EMERGENCY_EVERY_MS + 1 }] },
+    });
+    expect(again).toMatchObject({ path: "reply_limit", outgoing: [] });
+  });
+
+  it("under the limit the model reads it: an order for a fire pit or firewood is no emergency", async () => {
+    for (const text of ["my car is burning oil", "there's a fire pit to clean"]) {
+      const out = await turn(newState(), text, {
+        services: servicesFrom({}),
+        relay: () => Promise.resolve(ok()),
+      });
+      expect(out.path, text).toBe("model");
+    }
   });
 
   it("HELP and AIDE are answered once a day past the limit, asking nobody; then silence", async () => {

@@ -6,6 +6,7 @@ import { CATALOGUE_TEXT } from "../src/lib/catalogue-i18n";
 import { type Lang, fill } from "../src/lib/i18n";
 import { IMPORT_TEXT, countText, partText } from "../src/lib/import-i18n";
 import { ADD_ROWS } from "../src/lib/import-publish";
+import { xlsx } from "../test/xlsx";
 import {
   type SeedOptions,
   productRows,
@@ -129,6 +130,35 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
 }
 
 const en = IMPORT_TEXT.en;
+
+test("an Excel file goes to the list as it is, a formula's price to the cent", async ({
+  page,
+  context,
+}) => {
+  const { vendorId } = await openStore(context);
+  await page.goto("/en/catalogue/import");
+  const bytes = xlsx(
+    { name: "Notes", rows: [["Call the supplier"]] },
+    {
+      name: "Menu",
+      rows: [
+        ["Item", "Size", "Price", "Description"],
+        ["Jollof rice", "Large", { formula: "12.99*1.1", value: 14.289 }, "With plantain & 🌶"],
+        ["Egusi soup", null, 15],
+      ],
+    },
+  );
+  await check(page, "en", Buffer.from(bytes));
+  await publish(page, "en", 2);
+  await expect(page.getByRole("heading", { name: countText("en", "done", 2) })).toBeVisible(LONG);
+  expect(productRows(vendorId, "Jollof rice")).toMatchObject([
+    { price_cents: 1429, size_label: "Large", description: "With plantain & 🌶" },
+  ]);
+  expect(productRows(vendorId, "Egusi soup")).toMatchObject([
+    { price_cents: 1500, size_label: null },
+  ]);
+  expect(count(vendorId)).toBe(2);
+});
 
 test("a batch whose answer is lost, and a page left half-way, never add an item twice", async ({
   page,

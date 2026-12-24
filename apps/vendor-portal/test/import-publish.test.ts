@@ -244,11 +244,13 @@ describe("one list saved from two places", () => {
 
   it("lands once when a tab was copied, for both send the same batches under the same keys", async () => {
     const s = service();
-    const all = items(1000);
+    // Several batches each, and no more: the whole list is looked through before every one of them.
+    const all = items(ADD_ROWS * 5);
     const approved = approve(s, all);
+    expect(approved.batches).toHaveLength(5);
     await Promise.all([run(s, all, approved), run(s, all, structuredClone(approved))]);
-    expect(names(s)).toHaveLength(1000);
-    expect(new Set(names(s)).size).toBe(1000);
+    expect(names(s)).toHaveLength(all.length);
+    expect(new Set(names(s)).size).toBe(all.length);
   });
 
   it("agrees on the key of what is left of a batch, too", async () => {
