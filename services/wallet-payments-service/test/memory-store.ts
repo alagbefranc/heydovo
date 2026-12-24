@@ -204,15 +204,18 @@ export function memoryStore() {
       return { count: rows.length, cents: rows.reduce((a, r) => a + r.amountCents, 0) };
     },
     insertRefund(row) {
-      // refunds_once (0028): one refund per ref, reason and item, except a person's goodwill/other.
+      // refunds_once (0052): one refund per ref, reason, item and part, except a person's goodwill/other.
       const same = (r: typeof row) =>
         !["goodwill", "other"].includes(row.reasonKind) &&
         r.refType === row.refType &&
         r.refId === row.refId &&
         r.reasonKind === row.reasonKind &&
-        (r.itemId ?? null) === (row.itemId ?? null);
+        (r.itemId ?? null) === (row.itemId ?? null) &&
+        (r.part ?? null) === (row.part ?? null);
       if (s.refunds.some(same))
-        throw Object.assign(new Error("one refund per ref, reason and item"), { code: "23505" });
+        throw Object.assign(new Error("one refund per ref, reason, item and part"), {
+          code: "23505",
+        });
       s.refunds.push(copy(row));
     },
 

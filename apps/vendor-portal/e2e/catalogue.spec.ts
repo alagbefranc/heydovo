@@ -8,8 +8,10 @@ import { expect, test } from "@playwright/test";
 
 for (const lang of ["en", "fr"] as const) {
   test(`a signed-out visit to the catalogue (${lang}) goes to sign-in`, async ({ page }) => {
-    await page.goto(`/${lang}/catalogue`);
-    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in`);
+    for (const path of ["catalogue", "catalogue/import"]) {
+      await page.goto(`/${lang}/${path}`);
+      await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in`);
+    }
   });
 }
 
@@ -23,6 +25,7 @@ const ROUTES = [
   "setProductStock",
   "uploadProductImage",
   "getProductImages",
+  "bulkUpload",
 ] as const;
 const origin = (baseURL: string | undefined): string =>
   new URL(baseURL ?? "http://localhost:8796").origin;
@@ -50,7 +53,7 @@ test("the catalogue's other methods are not routed from the portal", async ({
   request,
   baseURL,
 }) => {
-  for (const method of ["bulkUpload", "searchProducts", "getProducts", "getRankingWeights"]) {
+  for (const method of ["searchProducts", "getProducts", "getRankingWeights"]) {
     const res = await request.post(`/api/catalogue-quotes-service/${method}`, {
       headers: { origin: origin(baseURL) },
       data: {},

@@ -1,5 +1,6 @@
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { hasQuestionOrNegation, normalize, templateFor } from "@heydovo/sdk";
+import { fromTemplate } from "./messages";
 import type { RedactionKind } from "./types";
 
 /**
@@ -29,9 +30,24 @@ const HAZARDS: readonly [Hazard, RegExp][] = [
   ],
 ];
 
+const hazardIn = (normal: string): Hazard | undefined =>
+  HAZARDS.find(([, pattern]) => pattern.test(normal))?.[0];
+
+/**
+ * The sentences of our own safety text that name a hazard ("If you smell gas, leave now."). A robot
+ * that quotes what it got would set the text off again, for ever: they are taken out first.
+ */
+const OWN_SENTENCES = (["en", "fr"] as const).flatMap((locale) =>
+  HAZARDS.flatMap(([hazard]) =>
+    fromTemplate("emergency.safety_first", locale, { hazard })
+      .text.split(/(?<=[.!?])\s+/)
+      .map(normalize)
+      .filter((sentence) => hazardIn(sentence) !== undefined),
+  ),
+);
+
 export function emergencyHazard(text: string): Hazard | undefined {
-  const normal = normalize(text);
-  return HAZARDS.find(([, pattern]) => pattern.test(normal))?.[0];
+  return hazardIn(OWN_SENTENCES.reduce((t, own) => t.replaceAll(own, " / "), normalize(text)));
 }
 
 export interface TemplateReply {

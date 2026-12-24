@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
+import { noReplies } from "../src/limits";
 import { conversationLines, systemPrompt } from "../src/prompt";
 import type { Relay } from "../src/services";
 import { servicesFrom } from "../src/services";
@@ -35,6 +36,7 @@ const turn = (state: ConversationState, text: string, now: number, relay?: Relay
       correlationId: uuidv7(),
       keyBase: "ao-unit",
       bookings: true,
+      replies: noReplies(),
     },
   );
 

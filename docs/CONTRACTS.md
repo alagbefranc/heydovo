@@ -520,3 +520,13 @@ v1 drafts: one new internal method and optional fields, additive; two methods na
 - `Timezone` (the IANA name's shape) moved to `src/common/primitives.ts`, unchanged, so both services share it.
 
 **Producers and consumers:** vendor-service serves `getVendorTimezone`; wallet-payments-service calls it over a new `VENDOR_SERVICE` binding (the allow-list row exists since D-128) and serves the three; api-gateway checks the roles and the answers from the contract (no gateway code), so it deploys with them: until it does, it refuses a manager's earnings without `paidCents`; apps/vendor-portal calls `getVendorEarnings` today (it needs no change to keep working) and the other two from its Earnings page (its own change).
+
+## Changes for D-223 (a refund names the payment it gives back; in packages/contracts, 2026-12-24)
+v1 draft: one optional field and one error, additive (the owner, 2026-12-24). REVIEW.md and contract.lock.json regenerated.
+
+- wallet-payments-service `refund` gains optional `part` (`PaymentPart`, as on `hold` and `createPaymentLink`; `final_extra` for a booking only). A refund is now idempotent per (ref, reason, item, part). Named, only that part's money is used. Absent, as before: the whole order or booking, whichever part paid.
+- `refund` gains the error CONFLICT: an earlier refund has the same ref, reason, item and part but another amount. Nothing moves, and it is never answered with the earlier refund. The same amount still answers the earlier one.
+- `itemId`: the same field; every item's refund must name its item, or the second one is refused (another amount) or taken for a repeat (the same amount).
+- A refund already asked for without `itemId` or `part` is never asked for again with them: to the wallet that is another refund.
+
+**Producers and consumers:** wallet-payments-service serves it (in the same change, with migration 0052 for the unique key); order-booking-service and admin-service call it. **Order:** the wallet first. Inputs are strict, so a wallet without this contract refuses a refund that carries `part`, and order-booking records a refusal as final.

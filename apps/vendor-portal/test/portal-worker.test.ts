@@ -113,8 +113,7 @@ describe("/api: the allow-list and the session", () => {
       "/api/order-booking-service/decline",
       "/api/order-booking-service/markReady",
       "/api/order-booking-service/verifyPickupCode",
-      // Products, Menu and Services (D-210): what a vendor's own pages read and write. Not
-      // bulkUpload, whose columns are not settled ([CONFIRM] in the contract).
+      // Products, Menu and Services (D-210): what a vendor's own pages read and write.
       "/api/catalogue-quotes-service/listVendorProducts",
       "/api/catalogue-quotes-service/listVendorServices",
       "/api/catalogue-quotes-service/getVendorProduct",
@@ -124,6 +123,8 @@ describe("/api: the allow-list and the session", () => {
       "/api/catalogue-quotes-service/setProductStock",
       "/api/catalogue-quotes-service/uploadProductImage",
       "/api/catalogue-quotes-service/getProductImages",
+      // "Add many at once": the checked list, a batch at a time.
+      "/api/catalogue-quotes-service/bulkUpload",
     ]);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);
