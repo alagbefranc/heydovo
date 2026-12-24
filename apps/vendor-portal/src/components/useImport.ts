@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Location, ProductRow } from "../lib/catalogue";
 import { post } from "../lib/client";
 import type { Lang } from "../lib/i18n";
-import { type FileRow, MAX_BYTES, type ReadProblem, readCsv } from "../lib/import-csv";
+import type { FileRow, ReadProblem } from "../lib/import-csv";
 import {
   type Draft,
   approve,
@@ -17,6 +17,7 @@ import {
   newDraft,
   readImport,
 } from "../lib/import-draft";
+import { type FileSheet, MOST_BYTES, readFile } from "../lib/import-file";
 import { type Item, type Sorted, itemsOf, maybeCents, sortItems } from "../lib/import-items";
 import {
   type Door,
@@ -30,6 +31,7 @@ import {
   type Choice,
   type Sheet,
   type SheetProblem,
+  bestSheet,
   choicesFor,
   guess,
   rememberChoices,
@@ -46,7 +48,13 @@ export type View =
   /** The store's list could not be read. */
   | { kind: "failed" }
   | { kind: "file"; isReading?: boolean; problem?: FileProblem }
-  | { kind: "match"; isComparing?: boolean; code?: string }
+  | {
+      kind: "match";
+      isComparing?: boolean;
+      code?: string;
+      /** Why the sheet just chosen cannot be taken: the one before it stays. */
+      problem?: FileProblem;
+    }
   | { kind: "check" }
   | { kind: "saving" }
   /**
@@ -58,7 +66,10 @@ export type View =
 
 /** A file on its way to being items: what its columns are, and what is the same for all of them. */
 export interface Match {
-  /** The file as it was read: the store can say its first row is an item. */
+  /** The file's sheets (a CSV is one), and the place of the one in use. */
+  sheets: FileSheet[];
+  at: number;
+  /** That one as it was read: the store can say its first row is an item. */
   records: FileRow[];
   isFirstItem: boolean;
   sheet: Sheet;
@@ -82,7 +93,8 @@ export interface Import {
   match: Match | undefined;
   check: Check | undefined;
   pick: (file: File) => void;
-  setMatch: (change: Partial<Match>) => void;
+  setMatch: (change: Partial<Pick<Match, "choices" | "tax" | "locationId" | "unit">>) => void;
+  setSheet: (at: number) => void;
   setFirstItem: (isItem: boolean) => void;
   /** The matched columns as items, held against the store's list. */
   compare: () => void;
@@ -93,6 +105,21 @@ export interface Import {
   publish: () => void;
   carryOn: () => void;
   startOver: () => void;
+}
+
+/** One sheet of a file, its columns matched as the store matched them last, or by their names. */
+async function openSheet(
+  sheets: FileSheet[],
+  at: number,
+): Promise<
+  { ok: true; opened: Omit<Match, "tax" | "locationId"> } | { ok: false; problem: SheetProblem }
+> {
+  const records = sheets[at]?.records ?? [];
+  const came = sheetOf(records);
+  if (!came.ok) return came;
+  const { sheet } = came;
+  const choices = await choicesFor(window.localStorage, sheet.columns);
+  return { ok: true, opened: { sheets, at, records, isFirstItem: false, sheet, choices } };
 }
 
 /**
@@ -122,8 +149,8 @@ export function useImport({
   const [check, setCheck] = useState<Check | undefined>(undefined);
   /** The store's list, as last read. */
   const held = useRef<ProductRow[]>([]);
-  /** The match the items were made of: going back without a change keeps what was typed. */
-  const made = useRef("");
+  /** What the items were made of: going back without a change keeps what was typed. */
+  const made = useRef<{ sheet: Sheet; how: string } | undefined>(undefined);
   /** The save under way: one page saves at a time, and none once it is left. */
   const running = useRef<{ isLive: boolean } | undefined>(undefined);
 
@@ -194,27 +221,25 @@ export function useImport({
     const wrong = (kind: FileProblem["kind"], row?: number): void => {
       setView({ kind: "file", problem: { kind, row } });
     };
-    if (file.size > MAX_BYTES) {
-      wrong("tooBig");
+    // Not even opened: a video, say.
+    if (file.size > MOST_BYTES) {
+      wrong("heavy");
       return;
     }
     setView({ kind: "file", isReading: true });
     try {
-      const read = readCsv(new Uint8Array(await file.arrayBuffer()));
+      const read = await readFile(new Uint8Array(await file.arrayBuffer()));
       if (!read.ok) {
         wrong(read.problem, read.line);
         return;
       }
-      const came = sheetOf(read.records);
+      const { sheets } = read;
+      const came = await openSheet(sheets, bestSheet(sheets));
       if (!came.ok) {
         wrong(came.problem);
         return;
       }
-      const choices = await choicesFor(window.localStorage, came.sheet.columns);
-      setMatchState({
-        ...{ records: read.records, isFirstItem: false, sheet: came.sheet, choices },
-        ...{ tax, locationId: startAt },
-      });
+      setMatchState({ ...came.opened, tax, locationId: startAt });
       setView({ kind: "match" });
     } catch {
       // Moved, or on a drive that is gone.
@@ -222,12 +247,23 @@ export function useImport({
     }
   };
 
+  /** Another sheet of the same file; the tax type and the location stay as they were chosen. */
+  const setSheet = async (at: number): Promise<void> => {
+    if (match === undefined) return;
+    const run = begin();
+    const came = await openSheet(match.sheets, at);
+    // Another one was chosen since, or the check has begun with the one that was shown.
+    if (!run.isLive) return;
+    if (came.ok) setMatchState({ ...came.opened, tax: match.tax, locationId: match.locationId });
+    setView({ kind: "match", ...(came.ok ? {} : { problem: { kind: came.problem } }) });
+  };
+
   const compare = async (): Promise<void> => {
     if (match === undefined) return;
     const { sheet, choices, locationId, unit } = match;
+    const run = begin();
     setView({ kind: "match", isComparing: true });
     await rememberChoices(window.localStorage, sheet.columns, choices);
-    const run = begin();
     const read = await listOf(doorOf(run), locationId)();
     if (!run.isLive) return;
     if (read.kind === "ended") {
@@ -245,9 +281,10 @@ export function useImport({
       setView({ kind: "match" });
       return;
     }
-    const from = JSON.stringify([choices, match.tax, locationId, unit, match.isFirstItem]);
-    const isSame = check !== undefined && made.current === from;
-    made.current = from;
+    // The sheet itself, not only its columns: two years' price lists have the same ones.
+    const how = JSON.stringify([choices, match.tax, locationId, unit]);
+    const isSame = check !== undefined && made.current?.sheet === sheet && made.current.how === how;
+    made.current = { sheet, how };
     show(
       isSame
         ? check.draft
@@ -318,6 +355,7 @@ export function useImport({
       });
       setView({ kind: "match" });
     },
+    setSheet: (at) => void setSheet(at),
     setFirstItem: (isFirstItem) => {
       if (match === undefined) return;
       const came = sheetOf(match.records, { isFirstItem });
@@ -352,7 +390,7 @@ export function useImport({
     },
     startOver: () => {
       dropImport(window.sessionStorage);
-      made.current = "";
+      made.current = undefined;
       setMatchState(undefined);
       setCheck(undefined);
       setView({ kind: "file" });

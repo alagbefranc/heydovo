@@ -48,6 +48,9 @@ describe("a price", () => {
     "1.299",
     "12.990",
     "12.995",
+    // Not two decimals either, in a text: nobody types a price so.
+    "13.6395",
+    "1,2345",
     "1,29,900",
     "1 29",
     // Not one price above zero.
@@ -70,6 +73,17 @@ describe("a price", () => {
     "١٢",
   ])("%j is not guessed", (text) => {
     expect(cellCents(text)).toBeUndefined();
+  });
+
+  it.each([
+    ["13.6395", 1364],
+    ["13.6349", 1363],
+    ["1.005", 101],
+    ["0.99999999", 100],
+    ["1299", 129_900],
+    ["0.001", undefined],
+  ])("%j is %s cents when Excel keeps it as a number", (text, cents) => {
+    expect(cellCents(text, true)).toBe(cents);
   });
 });
 
