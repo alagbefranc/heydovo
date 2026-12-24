@@ -846,6 +846,65 @@ describe.skipIf(skip !== undefined)(
       ).toMatchObject({ rowCount: 0 });
     });
 
+    /**
+     * The wallet as a retry finds it once Stripe forgot the first try's key (24 hours: no test can
+     * wait it out): the refund already made can only be found by reading Stripe, so sending one is
+     * a failure here. `lost` is the first try: Stripe makes the refund, then our write fails.
+     */
+    const lostWrite = (): Deps => ({
+      ...deps,
+      store: {
+        tx: (actor, work, access) =>
+          access === "write"
+            ? Promise.reject(new Error("database lost"))
+            : deps.store.tx(actor, work, access),
+      },
+    });
+    const lateRetry = (): Deps => ({
+      ...deps,
+      stripe: {
+        ...deps.stripe,
+        createRefund: () => Promise.reject(new Error("a second refund was sent")),
+      },
+    });
+    const refundsAt = async (pi: string) =>
+      ((await api.get(`/v1/refunds?payment_intent=${pi}`))["data"] as { amount: number }[]).map(
+        (r) => r.amount,
+      );
+
+    it("a refund Stripe made and the wallet did not record is found at Stripe by its late retry, never sent again; another of the same amount is its own (D-243)", async () => {
+      const held = await hold(USER, "order", 5182);
+      await h.capture(
+        { holdId: held.holdId, splits: productSplits(4000), idempotencyKey: key() },
+        meta(),
+      );
+      const part = () => ({
+        refType: "order" as const,
+        refId: held.refId,
+        amountCents: 500,
+        reasonKind: "substitution_refused" as const,
+        reason: "integration test",
+        itemId: uuidv7(),
+        idempotencyKey: key(),
+      });
+      const first = part();
+      await expect(createHandlers(lostWrite()).refund(first, meta())).rejects.toMatchObject({
+        code: "UNAVAILABLE",
+      });
+      expect(await refundsAt(held.pi)).toEqual([500]);
+      expect(await eventsFor("refund.issued", held.refId)).toHaveLength(0);
+      // Another item's refund of the same amount is not taken for it: it is sent.
+      expect(await h.refund(part(), meta())).toMatchObject({ refundedCents: 500 });
+      expect(await refundsAt(held.pi)).toEqual([500, 500]);
+      expect(await createHandlers(lateRetry()).refund(first, meta())).toMatchObject({
+        refundedCents: 500,
+        destination: "card",
+      });
+      expect(await refundsAt(held.pi)).toEqual([500, 500]);
+      expect(await eventsFor("refund.issued", held.refId)).toHaveLength(2);
+      expect(await balanceOf("stripe_clearing", held.refId)).toBe(5182 - 1000);
+    });
+
     it("never above the hold: a larger capture is refused and Stripe keeps the hold; a release cancels it", async () => {
       const held = await hold(USER, "order", 2000);
       await expect(
@@ -1774,6 +1833,34 @@ describe.skipIf(skip !== undefined)(
       });
       const refunds = await api.get(`/v1/refunds?payment_intent=${pi}`);
       expect((refunds["data"] as { amount: number }[]).map((r) => r.amount)).toEqual([8000]);
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
+    });
+
+    it("embedded: a part of a link payment given back, its write lost, is found at Stripe by its late retry; a second part of the same amount is its own (D-243)", async () => {
+      const inTen = new Date(Date.now() + 10 * 86_400_000).toISOString();
+      const { refId, pi, holdId } = await payLink("booking", 8000, { slotEndsAt: inTen });
+      expect(await confirmWith(pi, "pm_card_visa")).toMatchObject({ status: "succeeded" });
+      const [event] = await eventsOf("payment_intent.succeeded", pi, 1);
+      if (event === undefined) throw new Error("no event");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "held" });
+      const first = { holdId, amountCents: 3000, idempotencyKey: key() };
+      await expect(createHandlers(lostWrite()).release(first, meta())).rejects.toMatchObject({
+        code: "UNAVAILABLE",
+      });
+      expect(await refundsAt(pi)).toEqual([3000]);
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(-8000);
+      const second = { ...first, idempotencyKey: key() };
+      expect(await h.release(second, meta())).toEqual({ holdId, releasedCents: 3000 });
+      expect(await createHandlers(lateRetry()).release(first, meta())).toEqual({
+        holdId,
+        releasedCents: 3000,
+      });
+      expect(await refundsAt(pi)).toEqual([3000, 3000]);
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(-2000);
+      expect(await h.release({ holdId, idempotencyKey: key() }, meta())).toEqual({
+        holdId,
+        releasedCents: 2000,
+      });
       expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
     });
 

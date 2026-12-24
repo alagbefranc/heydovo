@@ -126,6 +126,15 @@ export interface Deps {
 
 export const SYSTEM: Actor = { kind: "system" };
 
+/** For logs: an error's name and Postgres' code, never its message (it can quote a row). */
+export const errorType = (error: unknown): string =>
+  error instanceof Error ? error.name : typeof error;
+export const sqlState = (error: unknown): string | undefined => {
+  if (error === null || typeof error !== "object") return undefined;
+  const code = (error as Record<string, unknown>)["code"];
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+};
+
 /** Writes an event to the outbox in the transaction that made the change. */
 export async function emit<Type extends string, Data extends z.ZodType>(
   tx: Tx,

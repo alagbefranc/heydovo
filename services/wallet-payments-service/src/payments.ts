@@ -24,6 +24,7 @@ import {
 } from "./points";
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
+import type { StripeRefund } from "./stripe";
 import type { Splits } from "./ledger";
 import type { HoldRow, Part, Tx } from "./store";
 import { pickCard } from "./vault";
@@ -236,6 +237,14 @@ export async function hold(deps: Deps, input: HoldInput, correlationId: string) 
   }
 }
 
+/**
+ * What of a link payment goes back before or with its charge: the ledger transaction it posts, whose
+ * id is also the `refund_id` on Stripe's refund, so each is found again (`refundOnce`) and finance
+ * can match the two.
+ */
+const chargeRestId = (h: HoldRow) => stableId(`tx:charge-rest:${h.id}`);
+const releaseId = (key: string) => stableId(`tx:release:${key}`);
+
 async function liveHold(deps: Deps, holdId: string): Promise<HoldRow> {
   const h = await deps.store.tx(SYSTEM, (tx) => tx.hold(holdId));
   if (h === undefined) throw refuse("NOT_FOUND");
@@ -308,12 +317,18 @@ export async function capture(
       } else if (h.amountCents > total) {
         // Paid by link: what is not charged goes back to the card now.
         try {
-          await deps.stripe.createRefund({
-            paymentIntentId: h.stripePaymentIntentId ?? "",
-            amountCents: h.amountCents - total,
-            idempotencyKey: `wallet:capture-rest:${h.id}`,
-            refundId: h.id,
-          });
+          await refundOnce(
+            deps,
+            {
+              paymentIntentId: h.stripePaymentIntentId ?? "",
+              amountCents: h.amountCents - total,
+              idempotencyKey: `wallet:capture-rest:${h.id}`,
+              refundId: await chargeRestId(h),
+              markedBefore: h.id,
+              holdId: h.id,
+            },
+            correlationId,
+          );
         } catch (error) {
           stripeRefusal(error, "CONFLICT");
         }
@@ -345,7 +360,7 @@ export async function capture(
       if (!posted) throw refuse("CONFLICT");
       if (h.kind === "link" && h.amountCents > p.total) {
         await tx.post({
-          id: await stableId(`tx:charge-rest:${h.id}`),
+          id: await chargeRestId(h),
           kind: "link_returned",
           refType: h.refType,
           refId: h.refId,
@@ -524,12 +539,18 @@ export async function release(
         if (h.kind !== "link" && whole) {
           await voidAuthorisation(deps, h, `wallet:release:${h.id}`, correlationId);
         } else if (h.kind === "link") {
-          await deps.stripe.createRefund({
-            paymentIntentId: h.stripePaymentIntentId ?? "",
-            amountCents: cents,
-            idempotencyKey: `wallet:release:${input.idempotencyKey}`,
-            refundId: h.id,
-          });
+          await refundOnce(
+            deps,
+            {
+              paymentIntentId: h.stripePaymentIntentId ?? "",
+              amountCents: cents,
+              idempotencyKey: `wallet:release:${input.idempotencyKey}`,
+              refundId: await releaseId(input.idempotencyKey),
+              markedBefore: h.id,
+              holdId: h.id,
+            },
+            correlationId,
+          );
         }
       } catch (error) {
         stripeRefusal(error, "CONFLICT");
@@ -545,7 +566,7 @@ export async function release(
       const now = new Date(deps.now());
       if (h.kind === "link") {
         await tx.post({
-          id: await stableId(`tx:release:${input.idempotencyKey}`),
+          id: await releaseId(input.idempotencyKey),
           kind: "link_returned",
           refType: h.refType,
           refId: h.refId,
@@ -629,6 +650,81 @@ export async function voidAuthorisation(
       holdId: h.id,
     });
   }
+}
+
+/**
+ * Gives a part or all of a payment back to its card, once, however late it is asked again (D-243).
+ * Stripe forgets an idempotency key after 24 hours, while order-booking asks again until it is
+ * answered; a refusal records nothing here, so a first try cannot be told from a late one. So
+ * Stripe is always asked first which refunds the payment has:
+ * - one with this `refundId` (metadata `refund_id`; what tells two refunds of one amount apart) is
+ *   this refund, made by an earlier try: nothing is sent;
+ * - one that failed or was cancelled gave nothing back, so it is sent again, under a key of its own
+ *   (the first key answers with the failed one for 24 hours);
+ * - no answer, whatever the reason: nothing is sent, and the caller may ask again (UNAVAILABLE).
+ *   Stripe refusing the question is logged at error, unlike an outage: it may not pass by itself;
+ * - one of this amount under the marking used before D-243 (`markedBefore`, the hold's id, the same
+ *   for every part of it) may or may not be this one: nothing is sent, refused for good, staff look.
+ *   shortcut: this last one can go once no payment from before D-243 can still be given back.
+ * The key still stops two tries at the same moment, which both find nothing.
+ */
+export async function refundOnce(
+  deps: Deps,
+  input: {
+    paymentIntentId: string;
+    amountCents: number;
+    refundId: string;
+    idempotencyKey: string;
+    markedBefore?: string;
+    /** For the log: the hold given back. */
+    holdId?: string | undefined;
+  },
+  correlationId: string,
+): Promise<void> {
+  const { paymentIntentId, amountCents, refundId, idempotencyKey, markedBefore, holdId } = input;
+  const log = deps.logger(correlationId);
+  let all;
+  try {
+    all = await deps.stripe.refundsOn(paymentIntentId);
+  } catch (error) {
+    if (!(error instanceof StripeError)) throw error;
+    if (error.failure !== "unavailable") {
+      const { failure, stripeCode } = error;
+      log.error("refunds not readable", {
+        code: "refunds_not_readable",
+        failure,
+        stripeCode,
+        holdId,
+      });
+    }
+    throw refuse("UNAVAILABLE");
+  }
+  const gaveNothing = (r: StripeRefund) => r.status === "failed" || r.status === "canceled";
+  const ours = all.filter((r) => r.refundId === refundId);
+  const undone = ours.filter(gaveNothing);
+  const made = ours.find((r) => !gaveNothing(r));
+  if (made === undefined) {
+    const maybe = (r: StripeRefund) =>
+      r.refundId === markedBefore && r.amountCents === amountCents && !gaveNothing(r);
+    if (markedBefore !== undefined && all.some(maybe)) {
+      log.error("refund may be made already", { code: "refund_maybe_made", holdId });
+      throw new StripeError("invalid", "refund_maybe_made");
+    }
+    await deps.stripe.createRefund({
+      paymentIntentId,
+      amountCents,
+      idempotencyKey:
+        undone.length === 0 ? idempotencyKey : `${idempotencyKey}:again-${String(undone.length)}`,
+      refundId,
+    });
+    return;
+  }
+  if (made.amountCents !== amountCents) {
+    // Never a second one, nor the wrong amount recorded: as Stripe refuses the key while it lasts.
+    log.error("refund made for another amount", { code: "refund_amount_differs", holdId });
+    throw new StripeError("invalid", "refund_amount_differs");
+  }
+  log.info("refund already made", { code: "refund_already_made", holdId });
 }
 
 /** Points spent on the order come back as points (D-089 item 6). Returns the hold's new total. */

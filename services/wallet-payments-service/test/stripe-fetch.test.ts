@@ -349,6 +349,74 @@ describe("the Stripe adapter (plain fetch)", () => {
     ).rejects.toMatchObject({ failure: "unavailable" });
   });
 
+  describe("a payment's refunds, asked before one is sent (D-243)", () => {
+    const refund = (n: number, over: Record<string, unknown> = {}) => ({
+      id: `re_${String(n).padStart(8, "0")}`,
+      amount: 500,
+      status: "succeeded",
+      metadata: { refund_id: `r-${String(n)}` },
+      ...over,
+    });
+    const pageOf = (s: Seen) => Object.fromEntries(new URL(s.url).searchParams);
+
+    it("reads every page, newest first: whose each is, how much and whether it stands", async () => {
+      const f = fakeFetch((s) =>
+        pageOf(s)["starting_after"] === undefined
+          ? ok({ has_more: true, data: [refund(3), refund(2, { status: "failed" })] })
+          : ok({
+              has_more: false,
+              // One made in the dashboard has no id of ours; Stripe may leave the status out; one
+              // on a payment that is not a card's is a `pyr_`.
+              data: [
+                refund(1, { metadata: {}, status: null }),
+                refund(0, { id: "pyr_00000000", metadata: null, amount: 1 }),
+              ],
+            }),
+      );
+      expect(await f.stripe.refundsOn("pi_12345678")).toEqual([
+        { id: "re_00000003", refundId: "r-3", amountCents: 500, status: "succeeded" },
+        { id: "re_00000002", refundId: "r-2", amountCents: 500, status: "failed" },
+        { id: "re_00000001", refundId: undefined, amountCents: 500, status: undefined },
+        { id: "pyr_00000000", refundId: undefined, amountCents: 1, status: "succeeded" },
+      ]);
+      expect(f.seen.map((s) => [s.method, new URL(s.url).pathname, pageOf(s)])).toEqual([
+        ["GET", "/v1/refunds", { payment_intent: "pi_12345678", limit: "100" }],
+        [
+          "GET",
+          "/v1/refunds",
+          { payment_intent: "pi_12345678", limit: "100", starting_after: "re_00000002" },
+        ],
+      ]);
+    });
+
+    it("a page that fails, or a list that never ends, is no answer: never a part of the list", async () => {
+      const second = fakeFetch((s) =>
+        pageOf(s)["starting_after"] === undefined
+          ? ok({ has_more: true, data: [refund(1)] })
+          : new Response("{}", { status: 500 }),
+      );
+      await expect(second.stripe.refundsOn("pi_12345678")).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      const endless = fakeFetch(() => ok({ has_more: true, data: [refund(1)] }));
+      await expect(endless.stripe.refundsOn("pi_12345678")).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      expect(endless.seen).toHaveLength(10);
+      const empty = fakeFetch(() => ok({ has_more: true, data: [] }));
+      await expect(empty.stripe.refundsOn("pi_12345678")).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      expect(empty.seen).toHaveLength(1);
+      // Without `has_more` there is no telling whether that was all.
+      const cut = fakeFetch(() => ok({ data: [] }));
+      await expect(cut.stripe.refundsOn("pi_12345678")).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      await expect(cut.stripe.refundsOn("pi_1/../x")).rejects.toMatchObject({ failure: "invalid" });
+    });
+  });
+
   it("reads a PaymentIntent's state, finds a payout's transfer, closes a session, stages evidence unsubmitted", async () => {
     const f = fakeFetch((s) => {
       if (s.url.includes("/v1/payment_intents/"))
