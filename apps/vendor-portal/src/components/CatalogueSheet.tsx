@@ -304,7 +304,7 @@ const status = (lang: Lang, error: FormError | undefined) =>
       };
 
 /** Dollars, with the sign where the language writes it: "$12.50", « 12,50 $ ». */
-function PriceField({
+export function PriceField({
   lang,
   id,
   label,

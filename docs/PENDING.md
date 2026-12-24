@@ -321,6 +321,10 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 16 (agent-orchestrator)
 
+- [ ] Owner: confirm the 10 extra answers for an explicit yes past the reply limit, and one HELP / AIDE reply a day past it (D-225).
+- [ ] Claude, agent-orchestrator (D-225): the emergency word list misses plain sentences such as "there's a fire" (it knows "fire in", "on fire", "house fire"). The model answers those, but past the reply limit they are silent. Widen the list, with tests in both languages.
+- [ ] Claude, the other services that publish every minute with the sdk's default hold of 60 seconds (D-225): that is the cron's own interval, so a run slower than a minute can send a row twice (consumers drop it by event id). Use 15 minutes, as agent-orchestrator does, or change the default in packages/sdk.
+- [ ] Claude, infra (D-225): `reply_limit` and `outbox_publish_failed` from agent-orchestrator are only in the Worker's logs; email them once services can raise a staff alert.
 - [ ] Claude, on staging (D-141 review M1): add one real downtown Toronto address and one in a former borough (Scarborough, North York, Etobicoke) through `addAddress`, and check Mapbox names both `Toronto` (`context.place.name`); if a borough comes back under its own name, list it in `SERVED_CITIES_STAGING` or ask the owner. Also open (review L3): nothing tests that src/index.ts passes the Worker's own config to `servedAreaFor`.
 - [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
 - [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.
@@ -602,6 +606,15 @@ For Claude (before slice 2, the orders queue):
 - [ ] Booking events carry no amounts, so booking sales cannot be reported.
 - [ ] packages/contracts, when the vendor portal moves to server drafts: mark `bulkUpload` deprecated.
 - [ ] Owner, three questions: (1) when does an order count as "on time": accepted time plus the store's preparation minutes, fixed when it accepts (recommended), a time the store gives with each order, or no figure for now; (2) may a store look at its menu photo again beside the items on another day or device (recommended: yes, with the photo step); (3) the list of age-restricted words, and whether it covers typed services too.
+
+**The CSV page (D-224, 2026-12-24), what is left:**
+- [ ] The owner: may a price update leave out the tax type, category and stock (a small, additive contract change)? Today each changed price is read first, at most 60 a minute, so 600 new prices take about 10 minutes, and a stock switch made in that second or two is put back. Recommended: yes. Add `brand` to the store's list rows with it, so another brand is found before a price is about to be written.
+- [ ] Claude: read Excel files (package approved by the owner, 2026-12-23); the reader plugs in at `import-csv.ts`'s answer.
+- [ ] Claude: two devices publishing the same list at the same moment can still add an item twice: refused by the service, or by its drafts.
+- [ ] Claude: time one batch of 50 on staging with the flag on; try a file from a real till, and `sep=` row numbers in Excel itself.
+- [ ] Claude: the tax type for several items at once on the check list; a category column (every new item goes under the store's own category).
+- [ ] Claude: French "Le propriétaire ou un gérant" is still in the portal's other pages; the import page says "La direction du commerce". One wording, with the native-speaker check of this page too.
+- [ ] Claude: any export of a store's list must escape a leading `=`, `+`, `-` or `@`: the import takes them off, but the add form and earlier items may start with one.
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

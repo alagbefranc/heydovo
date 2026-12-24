@@ -217,7 +217,7 @@ export function useCatalogue(lang: Lang, kind: Kind | undefined, ended: () => vo
  * has. Only "forbidden" and "not found" say so, so anything else is asked again; never told, the
  * page shows the owner's, and the service still refuses what staff may not do.
  */
-async function askRole(kind: Kind): Promise<"manages" | "staff" | "ended"> {
+export async function askRole(kind: Kind): Promise<"manages" | "staff" | "ended"> {
   for (let tries = 1; ; tries += 1) {
     const answer = await (kind === "product"
       ? post(path("getVendorProduct"), { productId: NOBODY })

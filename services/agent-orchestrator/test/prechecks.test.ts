@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { fromTemplate } from "../src/messages";
 import { detectLocale, emergencyHazard, redactionReply } from "../src/prechecks";
 
 describe("emergency pre-check", () => {
@@ -11,6 +12,20 @@ describe("emergency pre-check", () => {
     expect(emergencyHazard("water on the panel downstairs")).toBe("electrical");
     expect(emergencyHazard("my CO alarm is beeping")).toBe("carbon_monoxide");
     expect(emergencyHazard("la cuisine est en feu")).toBe("fire");
+  });
+
+  it("our own safety text sent back is no emergency, whole, quoted or cut; what follows it still is", () => {
+    for (const locale of ["en", "fr"] as const) {
+      for (const hazard of ["gas", "fire", "electrical", "carbon_monoxide"] as const) {
+        const { text } = fromTemplate("emergency.safety_first", locale, { hazard });
+        const first = text.split(". ")[0] ?? "";
+        for (const back of [text, `You wrote: "${text}"`, `> ${first}.`, text.toUpperCase()]) {
+          expect(emergencyHazard(back), back).toBeUndefined();
+        }
+        expect(emergencyHazard(`${text} There is a gas leak!`)).toBe("gas");
+        expect(emergencyHazard(`La cuisine est en feu. ${text}`)).toBe("fire");
+      }
+    }
   });
 
   it("leaves ordinary requests alone", () => {

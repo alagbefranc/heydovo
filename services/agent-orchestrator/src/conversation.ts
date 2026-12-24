@@ -17,6 +17,16 @@ import { loadEnv, serviceNameOf } from "./lib/env";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
+import {
+  answered,
+  ERROR_TEXT_EVERY_MS,
+  firstInWindow,
+  isDue,
+  marked,
+  markOf,
+  noReplies,
+} from "./limits";
+import type { Replies } from "./limits";
 import { fromTemplate, sendKeyFor } from "./messages";
 import type { Outgoing } from "./messages";
 import { PROMPT_VERSION, systemPrompt } from "./prompt";
@@ -48,6 +58,10 @@ import type { VerifiedEvent } from "./vault";
  * - Each turn is logged in `agent.agent_logs` (names and codes only, src/db.ts) with the routes of
  *   the orders it learned about, and a handoff's event, in one transaction. A handoff whose event
  *   cannot be written is not started (no one would be told). Logging never stops a reply.
+ * - How often the number is answered (src/limits.ts) is kept under `replies`, apart from the state:
+ *   it is the number's, not the person's. Each answer is written down before it is sent, by its
+ *   turn, so a turn run again is one answer and a storage failure sends nothing (the safety text
+ *   excepted). `notify`, `notice` and `offerVault` are no answers: never counted, never stopped.
  * - `notify` sends one status update (src/updates.ts) as a template; no model. A `payment.failed`
  *   text joins the model's history (our own words, no vendor text), and any summary still waiting
  *   is withdrawn before it goes, so no reply can approve one (D-158 item 3).
@@ -199,6 +213,7 @@ export class ConversationDO extends DurableObject<Env> {
       await this.ctx.storage.put("phone", input.phoneE164);
     }
     const keyBase = await keyBaseFor(input.inbound.providerMessageId);
+    const replies = (await this.ctx.storage.get<Replies>("replies")) ?? noReplies();
     const handoffBefore = { since: state.handoffSince, userId: state.handoffUserId };
     const outcome = await runTurn(state, input.inbound, {
       relay: relayFrom(this.env.MESSAGING_GATEWAY),
@@ -210,6 +225,7 @@ export class ConversationDO extends DurableObject<Env> {
       correlationId: input.correlationId,
       keyBase,
       bookings: config.BOOKINGS_ENABLED === "true",
+      replies,
     });
     const recorded = await this.record(outcome, input.correlationId, keyBase, started, log);
     if (!recorded && outcome.log?.handoff !== undefined) {
@@ -241,6 +257,7 @@ export class ConversationDO extends DurableObject<Env> {
         await this.ctx.storage.put("state", before);
       }
     }
+    await this.countAnswer(replies, outcome, keyBase, log);
     // Sent before the state is stored: if a send fails, the event is retried and the turn runs
     // again. A repeated send of the same reply is a no-op under its key; a message carrying a link
     // the run again re-keys goes under a key naming the new link (`sendKey`), so it is sent.
@@ -254,6 +271,51 @@ export class ConversationDO extends DurableObject<Env> {
       sent: outcome.outgoing.length,
     });
     return outcome;
+  }
+
+  /**
+   * What this turn may still send, and its count, stored before anything goes (src/limits.ts):
+   * - past a limit nothing goes: the limit is reported to ops once per window, by its name only;
+   * - the fixed error text is dropped when another turn sent it within the hour, unless this turn
+   *   answers an explicit yes, which is never left unanswered;
+   * - HELP past a limit has its own mark, and is not one of the counted answers;
+   * - the safety text goes even when its mark cannot be stored; any other answer then does not
+   *   (the event is retried), so a storage failure never opens the limit.
+   */
+  private async countAnswer(
+    replies: Replies,
+    outcome: TurnOutcome,
+    turn: string,
+    log: Logger,
+  ): Promise<void> {
+    const now = Date.now();
+    if (outcome.limit !== undefined) {
+      if (!firstInWindow(replies, outcome.limit, now)) return;
+      replies.told = { ...replies.told, [outcome.limit]: now };
+      await this.ctx.storage.put("replies", replies);
+      log.error("reply_limit", { window: outcome.limit });
+      return;
+    }
+    if (outcome.path === "emergency") {
+      replies.emergencies = marked(replies.emergencies ?? [], turn, now);
+      await this.ctx.storage.put("replies", replies).catch(() => {
+        log.warn("reply_mark_failed");
+      });
+      return;
+    }
+    if (outcome.helpPastLimit === true) {
+      await this.ctx.storage.put("replies", { ...replies, help: markOf(replies.help, turn, now) });
+      return;
+    }
+    const isErrorText = (m: Outgoing) => m.source === "error.generic";
+    if (outcome.approved !== true && !isDue(replies.errorText, turn, now, ERROR_TEXT_EVERY_MS)) {
+      outcome.outgoing = outcome.outgoing.filter((m) => !isErrorText(m));
+    }
+    if (outcome.outgoing.length === 0) return;
+    if (outcome.outgoing.some(isErrorText)) {
+      replies.errorText = markOf(replies.errorText, turn, now);
+    }
+    await this.ctx.storage.put("replies", answered(replies, turn, now));
   }
 
   /**

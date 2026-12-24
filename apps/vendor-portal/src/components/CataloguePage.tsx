@@ -33,6 +33,7 @@ import {
   catalogueHref,
   centsText,
   defaultTax,
+  importHref,
   withLocations,
 } from "../lib/catalogue";
 import {
@@ -40,11 +41,13 @@ import {
   type CatalogueText,
   catalogueErrorText,
   catalogueWords,
+  closedText,
   servicePrice,
 } from "../lib/catalogue-i18n";
 import { post } from "../lib/client";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
+import { IMPORT_TEXT } from "../lib/import-i18n";
 import { money, ordersHref } from "../lib/orders";
 import { GROUP_OBJECT } from "../lib/photos";
 import { GROUPS, type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
@@ -212,13 +215,8 @@ export function CataloguePage({ lang }: { lang: Lang }): ReactNode {
 
   const isLoading = storeView.kind === "loading" || (isOn && list.manages === undefined);
   const isBare = list.view === "ready" && list.tab === "all" && list.rows.length === 0;
-  /** Why the page is not open: not approved yet, paused or closed, or not switched on here. */
-  const closed =
-    store?.status === "approved"
-      ? { title: t.soonTitle, body: t.soonBody }
-      : store?.status === "paused" || store?.status === "closed"
-        ? { title: t.awayTitle, body: t.awayBody }
-        : { title: t.notOpenTitle, body: t.notOpenBody };
+  const closed = closedText(lang, store?.status);
+  const manyAt = kind === "product" ? importHref(lang, store?.status) : undefined;
 
   return (
     <PortalShell
@@ -241,15 +239,26 @@ export function CataloguePage({ lang }: { lang: Lang }): ReactNode {
             </Text>
           </div>
           {manages ? (
-            <Button
-              className="vp-btn"
-              label={words.add}
-              variant="primary"
-              size="lg"
-              onClick={() => {
-                openSheet();
-              }}
-            />
+            <div className="vp-hello__do">
+              {manyAt === undefined ? null : (
+                <Button
+                  className="vp-btn vp-btn--secondary"
+                  label={IMPORT_TEXT[lang].title}
+                  variant="secondary"
+                  size="lg"
+                  href={manyAt}
+                />
+              )}
+              <Button
+                className="vp-btn"
+                label={words.add}
+                variant="primary"
+                size="lg"
+                onClick={() => {
+                  openSheet();
+                }}
+              />
+            </div>
           ) : null}
         </header>
 
@@ -438,7 +447,7 @@ export function CataloguePage({ lang }: { lang: Lang }): ReactNode {
   );
 }
 
-function Failed({ t, onRetry }: { t: CatalogueText; onRetry: () => void }): ReactNode {
+export function Failed({ t, onRetry }: { t: CatalogueText; onRetry: () => void }): ReactNode {
   return (
     <EmptyState
       className="vp-state"
@@ -701,7 +710,7 @@ function ProductPrice({
 }
 
 /** Loading: the rows' shape in grey, drawn once mounted (Skeleton sizes are inline styles). */
-function ListLoading({ label }: { label: string }): ReactNode {
+export function ListLoading({ label }: { label: string }): ReactNode {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);

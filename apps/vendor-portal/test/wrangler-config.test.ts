@@ -95,6 +95,7 @@ describe("deploy-staging.yml", () => {
     expect(build).toMatch(/^\s+NEXT_PUBLIC_TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn$/m);
     expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_ORDERS_ENABLED: "true"$/m);
     expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true"$/m);
+    expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_IMPORT_ENABLED: "true"$/m);
     expect(build).toMatch(/run: pnpm --filter @heydovo\/vendor-portal build:worker$/m);
   });
 

@@ -1,4 +1,5 @@
 import {
+  agentOrchestratorEvents,
   authSecurityEvents,
   deliveryServiceEvents,
   orderBookingEvents,
@@ -7,7 +8,7 @@ import {
   userServiceEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
-import { buildEnvelope } from "@heydovo/sdk";
+import { buildEnvelope, writeEvent } from "@heydovo/sdk";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, inject, it, vi } from "vitest";
@@ -18,6 +19,7 @@ import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { RESET_CAP_CENTS, untilLabel } from "../../src/notices";
 import { runRetention } from "../../src/privacy";
+import { outbox, publish } from "../../src/publisher";
 import { servicesFrom } from "../../src/services";
 import { newState, RETAIN_MS } from "../../src/state";
 import type { ConversationState } from "../../src/state";
@@ -823,6 +825,56 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(left).toBe(0);
     // Once per event.
     expect(await deliver(event)).toEqual(["ack"]);
+  });
+
+  it("the outbox: runs that overlap send each event once; a run with nothing due sends nothing", async () => {
+    const arrived: string[] = [];
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const bindings = (wait?: Promise<void>) => ({
+      TO_ADMIN: {
+        send: async (body: unknown) => {
+          await wait;
+          arrived.push((body as { id: string }).id);
+        },
+      },
+      TO_NOTIFICATION: { send: () => Promise.resolve() },
+      TO_USER_SERVICE: { send: () => Promise.resolve() },
+    });
+    // What the tests before this left behind goes first.
+    await publish(db(), bindings());
+    arrived.length = 0;
+
+    const ids = await db().transaction(async (tx) => {
+      const out: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const event = await writeEvent(tx, outbox, agentOrchestratorEvents["handoff.requested"], {
+          data: { userId: uuidv7(), conversationId: uuidv7(), reason: "user_asked" },
+          actor: { kind: "agent" },
+          correlationId: uuidv7(),
+          idempotencyKey: `it-${uuidv7()}`,
+        });
+        out.push(event.id);
+      }
+      return out;
+    });
+    // Three runs at once, every send held open: the rows are shared out, none is taken twice.
+    const together = [1, 2, 3].map(() => publish(db(), bindings(gate)));
+    await vi.waitFor(async () => {
+      const claimed = await rows(
+        "select 1 from agent.outbox where id = any($1::uuid[]) and claimed_until > now() + interval '14 minutes'",
+        [ids],
+      );
+      expect(claimed).toHaveLength(5);
+    });
+    // The next minute's run while they are still sending, as the cron starts it.
+    expect(await publish(db(), bindings())).toEqual({ sent: 0, failed: 0 });
+    open();
+    const results = await Promise.all(together);
+    expect(results.reduce((n, r) => n + r.sent, 0)).toBe(5);
+    expect(arrived.sort()).toEqual([...ids].sort());
+    expect(await rows("select 1 from agent.outbox where id = any($1::uuid[])", [ids])).toEqual([]);
+    expect(await publish(db(), bindings())).toEqual({ sent: 0, failed: 0 });
   });
 
   it("retention: a conversation untouched for 12 months goes, with its logs", async () => {

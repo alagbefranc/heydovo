@@ -5,6 +5,23 @@
  * Layout and tokens only: every control is Astryx. No colour literal; no blue.
  */
 @layer hd-app {
+  /* The two ways to add: one at a time, or a whole list. */
+  .vp-hello__do {
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-hello__do {
+      flex: none;
+      flex-direction: row;
+      align-self: flex-end;
+    }
+  }
+
   /* ---- The list ---- */
   .vp-item td {
     height: 72px;
