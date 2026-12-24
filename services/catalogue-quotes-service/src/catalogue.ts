@@ -214,6 +214,9 @@ export async function upsertProduct(
   correlationId: string,
 ): Promise<Out<"upsertProduct">> {
   mayWrite(input.actor, WRITERS);
+  // shortcut: the restricted words are not built (CLAUDE.md), so neither is the record of who said
+  // one is a mistake. Refused, never ignored: the store must not believe it was kept.
+  if (input.mistakenWords !== undefined) throw refuse("UNAVAILABLE");
   const { actor, idempotencyKey, ...fields } = input;
   let dropped: string[] = [];
   const answer = await keyedWrite(deps, {

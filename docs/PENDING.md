@@ -580,9 +580,26 @@ For Claude (before slice 2, the orders queue):
 
 - [ ] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging, before the first deploy (32 or more random characters, used nowhere else; docs/ENV.md). Without it the service refuses to serve.
 - [ ] Claude, then: apply migration 0049, add the service to deploy-staging.yml, and bind its queues together: consumers of `heydovo-<env>-analytics-service` and `-analytics-service-from-wallet` (each `max_batch_size` 10, `max_retries` 4, dead-letter queue `heydovo-<env>-analytics-service-dlq`) and the producer `TO_USER_SERVICE`. Until then events expire in its inbox after 14 days and that history is lost.
-- [ ] Claude (the owner's yes of 2026-12-23, contracts first): final order amounts, bookings, disputes and late orders reach it, and the reports get read methods for admin-service (owner, finance and ops). Until then the net delivery subsidy, commission, sales after refunds, bookings, on-time and dispute rates cannot be computed, so step 20's "done when" is met only in part.
+- [x] The contract half of the reports and their events: D-221 ("The menu import and the reports" below has what is left).
 - [ ] Claude, later: handoff rate, requests completed without a person, PIN lockouts and every order over the cap need events it does not get (not asked for yet).
 - [ ] Owner: how often `PSEUDONYM_KEY` is rotated. Every 90 days (docs/ENV.md rule 7) uses its nine versions in 27 months; recommended: once a year, and at once on suspicion.
+
+### The menu import and the reports (the contracts are D-221, 2026-12-23)
+
+- [ ] catalogue-quotes-service: build the import and replace the eight `notBuilt` stubs and `test/menu-import.test.ts`: migration (the next free number; 0049 is analytics-service's), drafts, publishing, the restricted words for imports and typed items, and `mistakenWords` with its append-only record table (who, when, word, the item's name then), its RLS and tests. How long that record is kept is not decided: docs/ALGORITHMS.md §22 needs a line.
+- [ ] api-gateway, **before photo reading ships**: raise `addImportPage`'s body limit in `src/routes.ts` from the 64 KiB default to `PRODUCT_IMAGE_MAX_BASE64` plus 64 KiB; raise `addImportRows`' too (100 rows with full descriptions pass 200,000 characters). The page sends fewer rows a call when cells are long.
+- [ ] api-gateway, **before the word list goes live**: it passes no refusal's details to a page (test/http.test.ts pins that), and catalogue-quotes-service drops them too, so for a typed product the page gets RESTRICTED_ITEM and cannot say which word matched. The store then has nothing to name in `mistakenWords`. Recommended: let the gateway pass one checked field for this one code, the matched words (`RestrictedWord`, at most 10). An imported item already says them (`restrictedWords`).
+- [ ] vendor-portal: the RESTRICTED_ITEM message, and the per-item "this word is a mistake" on the product form and the import page, each on its own, never beside a "confirm all".
+- [ ] Typed services: `upsertService` has no RESTRICTED_ITEM and no `mistakenWords`, since item 4 was read as products. An imported service can be held back. Add both, additive, if the words are to cover typed services.
+- [ ] messaging-gateway: build `readMenuPage`, replacing the stub (`src/menu.ts`, `test/menu.test.ts`), with its own $10 budget counted per store and its switch, and the allow-list row `CatalogueQuotesMenuApi: [catalogue-quotes-service]`.
+- [ ] order-booking-service, on `order.completed`: send `finalAmounts` and `readyAt` (it stores `ready_at` already); decide, store and send `promisedReadyAt` (question 1). The on-time figure, the commission and the delivery subsidy stay empty until then.
+- [ ] analytics-service, its next change (this replaces the third "Step 20" line in docs/PENDING.md, whose contract half is done): an entrypoint for admin-service with the seven methods over `src/metrics.ts`, using `ReportStaffActor` and `ReportPeriod` from the contract; facts from `finalAmounts`, `readyAt`, `promisedReadyAt`, the booking events and the dispute events. Today it acknowledges those five events and keeps nothing. `approvalIds` and a cancellation's `reason` must stay unstored and unlogged when the facts come.
+- [ ] packages/contracts, later and additive: report answers for commission, delivery subsidy, sales after changes, bookings, disputes and on-time rate. No method answers them yet.
+- [ ] admin-service: bind analytics-service, with its allow-list row, add its own web-facing report routes, and answer support FORBIDDEN there.
+- [ ] reviews-disputes-service: `TO_ANALYTICS` in both environments before its publisher ships (above).
+- [ ] Booking events carry no amounts, so booking sales cannot be reported.
+- [ ] packages/contracts, when the vendor portal moves to server drafts: mark `bulkUpload` deprecated.
+- [ ] Owner, three questions: (1) when does an order count as "on time": accepted time plus the store's preparation minutes, fixed when it accepts (recommended), a time the store gives with each order, or no figure for now; (2) may a store look at its menu photo again beside the items on another day or device (recommended: yes, with the photo step); (3) the list of age-restricted words, and whether it covers typed services too.
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

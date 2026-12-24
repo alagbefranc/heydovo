@@ -2619,3 +2619,35 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High; one Medium in the code (a manager could read any past month through the earnings), the rest Low. All fixed. Four questions for the owner are in docs/PENDING.md.
 - **Docs aligned under D-052:** docs/AUTH.md §7, docs/RLS_POLICIES.md, docs/ENV.md, docs/ALGORITHMS.md §12 and §13.
 - **Files:** packages/contracts, services/wallet-payments-service, services/vendor-service, services/api-gateway tests, infra/db/migrations/0051_wallet_payouts_owner.sql, infra/db/tests/28_wallet.sql, .github/workflows/deploy-staging.yml, docs.
+
+### D-221 The menu import and the reports: the contracts (2026-12-23)
+- **Question:** what must the contracts gain for the menu import and for the admin reports?
+- **Decision** (the owner, 2026-12-23): the eight import methods and `readMenuPage`; the seven report reads for admin-service; owner, finance and ops read reports, support does not; what reports count from is kept 25 months; analytics-service receives final order amounts, the two times for late orders, bookings and disputes. Additive only.
+- **Choices made in the build (C):**
+  1. (C) Limits as planned: 30 days a draft, 500 items and 10 photos an import, 30 photos a store a day, 100 rows and 50 published items a call. Added: at most 10 imports open at once a store (`startImport` answers CONFLICT).
+  2. (C) A price in a row or read from a photo travels only as printed text; the catalogue's code alone makes cents of it. A flagged item can never be `ready` or `published`: the schema refuses it.
+  3. (C) `confirm` ("this is right") covers `unusual_price` and `duplicate` only. A `restricted_word` item is held back until its words change, it is dropped, or the store names each matched word as a mistake (choice 18).
+  4. (C) A store can drop a draft item, and can say "this is a new item" when it was matched with the wrong product, so a wrong match never changes a live price. An import is finished when every item is published or dropped.
+  5. (C) Text is cleaned by the schema into one plain line: control, bidi, zero-width and tag characters are taken out, line breaks become spaces. Cost: a word in Persian or an Indic script can lose an invisible joiner.
+  6. (C) Drafts take longer text than listings (300 and 2,000 characters). A longer cell never fails the call: it is cut and the item flagged `too_long`; a price cell over 60 characters is `no_price`. A row needs a name or a price.
+  7. (C) The fields follow the kind: a product has no hourly rate or pricing type, a service no stock, brand, size, unit or tax type.
+  8. (C) A photo's items are all kept or none. Over 200 lines on one photo, or an answer cut short by its length, is `too_many_lines`; more than the import has room for is `import_full`.
+  9. (C) `startImport` takes the store's `defaults` (kind, category, tax type), which the plan's table did not list. The tax type never comes from the model, and defaults never touch an existing listing.
+  10. (C) `pdf` and `square` are named as sources and answer VALIDATION_FAILED until built.
+  11. (C) `readMenuPage` takes one JPEG of at most 3,000,000 bytes and the `vendorId`, to count spending per store (never sent to Telnyx). It has its own budget and switch, apart from the conversation relay's.
+  12. (C) `finalAmounts` is one optional object: all amounts or none, with no rule tying them together, because a refused event would stop the order from completing.
+  13. (C) `readyAt` and `promisedReadyAt` come on `order.completed`, not `order.ready`, because `order.ready` carries the pickup code.
+  14. (C) A report covers at most 366 days, the first and last counted, and its actor is owner, finance or ops: the schema refuses the rest. It starts at most 24 months back, which the service checks, so every day in it is still inside the 25 months.
+  15. (C) Reports are totals with no id, name or contact, but a total can be about one order or person when the period or store holds only one. No smallest count, for these three roles.
+  16. (C) Of the booking events analytics receives confirmed, completed and cancelled; of the dispute events, opened and resolved. It drops a cancellation's free-text `reason` and `approvalIds` on arrival, never stored or logged.
+  17. (C, D-119 item 4) The eight import methods (catalogue-quotes-service) and `readMenuPage` (messaging-gateway) are stubs that answer UNAVAILABLE until built. The one exception is analytics-service, for its seven report methods: the reports exist there as code, but it has no entrypoint yet and nothing is bound to it, so nothing can call them. Its next change adds the entrypoint.
+  18. (the owner, 2026-12-23) A store may say a match with the age-restricted words is a mistake ("root beer"), for an imported item (`saveImportItem`) and a typed product (`upsertProduct`), in the field `mistakenWords`. The item is no longer simply held back, and the record of who said so is kept.
+      - (C) It names each matched word. It is never part of `confirm`, a default, a row, a publish call or a file upload. A word that did not match is refused.
+      - (C) It holds for those words in the item's text as saved then. Another word, or changed text, is checked again, so "Root beer" renamed "Beer" is held back again; a new price asks nothing. It lifts no other hold.
+      - (C) Who: owner and managers, the roles that publish. The contract gives both the same rights on `publishImport`, `saveImportItem` and `upsertProduct`; staff members have none of them.
+      - The record: catalogue-quotes-service keeps the staff member (from the verified session), the time, the word and the item's name as it was then. (C) It is never changed and outlives the import's draft.
+      - Until built, the field is refused. No word of the list is in the contract; the list is still with the owner.
+- **Independent review (general and security, before the commit):** 14 points, none of them wrong, all fixed. The store's "mistake" answer (choice 18) came after it and was read by the coordinating session.
+- **Docs aligned under D-052:** docs/AUTH.md §7. SECURITY and THREAT_MODEL change with the pull requests that build each side.
+- **Status:** contract and refusals only; nothing calls it yet. The choices marked (C) are for the owner to see.
+- **Files:** packages/contracts, services/catalogue-quotes-service, services/messaging-gateway, services/analytics-service and services/api-gateway (tests), docs.

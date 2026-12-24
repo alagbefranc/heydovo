@@ -31,7 +31,8 @@ import { publishAndReport } from "./publisher";
  * - AdminApi (admin-service): getRankingWeights
  * - VendorPortalApi (api-gateway, WEB_ENTRYPOINT): upsertProduct, bulkUpload, upsertService,
  *   listVendorProducts, listVendorServices, getVendorProduct, getVendorService, setProductStock,
- *   uploadProductImage, getProductImages, submitQuote
+ *   uploadProductImage, getProductImages, submitQuote; and the menu import's eight methods, not
+ *   built (UNAVAILABLE, src/handlers.ts `notBuilt`)
  * This service is not guarded in infra/bindings/allow-list.json (owner question): until it is,
  * the entrypoint names are the contract between callers and this Worker.
  * The default export answers `GET /health`, runs the scheduled jobs and takes consumed events
@@ -195,6 +196,38 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
 
   async submitQuote(input: unknown, meta: unknown): Promise<unknown> {
     return written(this.env, this.ctx, handlersFor(this.env).submitQuote(input, meta));
+  }
+
+  async startImport(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).startImport(input, meta);
+  }
+
+  async addImportRows(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).addImportRows(input, meta);
+  }
+
+  async addImportPage(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).addImportPage(input, meta);
+  }
+
+  async getImport(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getImport(input, meta);
+  }
+
+  async listImports(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).listImports(input, meta);
+  }
+
+  async saveImportItem(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).saveImportItem(input, meta);
+  }
+
+  async publishImport(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).publishImport(input, meta);
+  }
+
+  async discardImport(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).discardImport(input, meta);
   }
 }
 

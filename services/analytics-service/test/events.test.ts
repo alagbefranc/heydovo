@@ -60,7 +60,12 @@ describe("the events this service takes", () => {
   it("knows every event the contracts send it: a new one must be given a metric or a reason", () => {
     const ignored = listed.filter((type) => !Object.hasOwn(CONSUMED, type)).sort();
     expect(ignored).toEqual([
+      "booking.cancelled",
+      "booking.completed",
+      "booking.confirmed",
       "consent.changed",
+      "dispute.opened",
+      "dispute.resolved",
       "flag.changed",
       "hold.captured",
       "hold.created",
@@ -87,6 +92,16 @@ describe("the events this service takes", () => {
     "takes %s and keeps nothing of it, without touching the database",
     async (type) => {
       expect(await handleEvent(deps, INBOX, { type, data: { phoneE164: "x" } })).toBe("ignored");
+    },
+  );
+
+  it.each([
+    ["booking.cancelled", { reason: "a customer's own words" }],
+    ["dispute.resolved", { approvalIds: [uuidv7()] }],
+  ])(
+    "drops %s on arrival, with the part of it this service must never keep",
+    async (type, data) => {
+      expect(await handleEvent(deps, INBOX, { type, data })).toBe("ignored");
     },
   );
 

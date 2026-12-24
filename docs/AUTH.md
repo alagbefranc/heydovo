@@ -107,6 +107,9 @@ OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page
 | Vendor approvals, document review | — | — | — | — | — | — | ✓ | ✓ |
 | Settings, fees, flags | — | — | — | — | — | — | — | ✓ |
 | Audit log | — | own activity | — | — | — | view | view | ✓ |
+| Reports (totals over a period, with no id, name or contact; at most 366 days, 24 months back; D-221) | — | — | — | — | — | view | view | view |
+| Menu import: start, check, publish, discard (D-221) | — | ✓ | ✓ | — | — | — | — | — |
+| Say an age-restricted word is a mistake on a product or an imported item, kept with who said so (D-221) | — | ✓ | ✓ | — | — | — | — | — |
 | Staff roles | — | — | — | — | — | — | — | ✓ |
 
 ## 8. Implementation checklist

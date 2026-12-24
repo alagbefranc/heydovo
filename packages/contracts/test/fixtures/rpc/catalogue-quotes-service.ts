@@ -7,6 +7,9 @@ import type { RpcFixtures } from "../types";
 type In<M extends keyof typeof catalogueQuotesMethods> = z.input<
   (typeof catalogueQuotesMethods)[M]["input"]
 >;
+type Out<M extends keyof typeof catalogueQuotesMethods> = z.input<
+  (typeof catalogueQuotesMethods)[M]["output"]
+>;
 
 const key = sample.idempotencyKey;
 const portalActor = sample.portalActor;
@@ -145,6 +148,98 @@ const weights = {
   familiarity: 0.05,
 } as const;
 
+// --- The menu import (the owner, 2026-12-23) ---
+const importId = id(90);
+const itemId = id(91);
+const start = {
+  actor: portalActor,
+  locationId: sample.locationId,
+  source: "csv",
+  idempotencyKey: key,
+} as const;
+const row = {
+  section: "Épicerie",
+  name: "Garri 2 kg",
+  description: "Finely ground cassava",
+  category: "groceries_african",
+  brand: "Ola",
+  sizeLabel: "2 kg",
+  unit: "bag",
+  printedPrice: "12,99 $",
+  taxCategory: "basic_grocery",
+  inStock: true,
+  stockQty: 12,
+} as const;
+const rows: In<"addImportRows"> = {
+  actor: portalActor,
+  importId,
+  rows: [row],
+  idempotencyKey: key,
+};
+const importPage = {
+  actor: portalActor,
+  importId,
+  pageNumber: 1,
+  contentBase64: JPEG,
+  idempotencyKey: key,
+} as const;
+const importSummary = {
+  importId,
+  locationId: sample.locationId,
+  source: "photo",
+  status: "ready",
+  counts: { needsFix: 1, ready: 1, published: 0, dropped: 0 },
+  createdAt: sample.time,
+  expiresAt: sample.later,
+} as const;
+const importItem: Out<"saveImportItem"> = {
+  itemId,
+  position: 1,
+  pageNumber: 1,
+  section: "Mains",
+  kind: "product",
+  name: "Jollof rice",
+  category: "restaurant_african",
+  priceCents: 1450,
+  printedPrice: "14.50",
+  taxCategory: "prepared_food",
+  inStock: true,
+  flags: [],
+  state: "ready",
+};
+/** Read with no price anyone could be charged, so it waits for the store. */
+const importItemToFix: Out<"saveImportItem"> = {
+  itemId: id(92),
+  position: 2,
+  pageNumber: 2,
+  kind: "product",
+  name: "Catch of the day",
+  printedPrice: "market price",
+  flags: ["market_price"],
+  state: "needs_fix",
+};
+const saveItem: In<"saveImportItem"> = {
+  actor: portalActor,
+  importId,
+  itemId,
+  fields: {
+    kind: "product",
+    name: "Saffron 1 g",
+    category: "groceries",
+    priceCents: 1899,
+    taxCategory: "basic_grocery",
+    inStock: true,
+  },
+  confirm: ["unusual_price"],
+  idempotencyKey: key,
+};
+const publish = {
+  actor: portalActor,
+  importId,
+  itemIds: [itemId, id(92)],
+  idempotencyKey: key,
+};
+
 export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMethods> = {
   searchProducts: {
     input: {
@@ -271,8 +366,12 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
           imageKeys: ["products/7/main.webp"],
           active: false,
         },
+        // "example" stands for a word of the owner's list, which is not decided.
+        { ...productInput, mistakenWords: ["example"] },
       ],
       invalid: [
+        { ...productInput, mistakenWords: true },
+        { ...productInput, mistakenWords: ["example", "example"] },
         { ...productInput, priceCents: 0 },
         { ...productInput, priceCents: 7.49 },
         { ...productInput, idempotencyKey: undefined },
@@ -579,6 +678,311 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
         { items: [{ imageKey, contentType: "image/svg+xml", contentBase64: JPEG }] },
         { items: [{ imageKey, contentType: "image/jpeg", contentBase64: "<svg>" }] },
       ],
+    },
+  },
+  startImport: {
+    input: {
+      valid: [
+        start,
+        {
+          ...start,
+          source: "xlsx",
+          fileHash: sample.summaryHash,
+          defaults: { category: "groceries", taxCategory: "basic_grocery" },
+        },
+        { ...start, source: "photo", defaults: { kind: "service", category: "hair_salon" } },
+      ],
+      invalid: [
+        { ...start, source: "google_sheet" },
+        { ...start, locationId: undefined },
+        { ...start, fileHash: "abc" },
+        { ...start, idempotencyKey: undefined },
+        // Every item is priced on its own: no price for the whole batch.
+        { ...start, defaults: { priceCents: 100 } },
+        { ...start, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [
+        { importId, status: "open" },
+        // The same file again: the import already open for it.
+        { importId, status: "ready" },
+      ],
+      invalid: [{ importId }, { importId, status: "done" }],
+    },
+  },
+  addImportRows: {
+    input: {
+      valid: [
+        rows,
+        // What a row does not say is left out, never guessed: the item then waits for the store.
+        { ...rows, rows: [{ name: "Plantain" }, { printedPrice: "4.99" }] },
+        // Longer than a draft keeps: flagged on its item, never a reason to refuse the file.
+        { ...rows, rows: [{ ...row, name: "x".repeat(301), printedPrice: "9".repeat(61) }] },
+        // Hidden characters and line breaks are taken out; a blank cell says nothing.
+        { ...rows, rows: [{ name: "Jol\u200blof\nrice\u202e", brand: "" }] },
+        { ...rows, rows: [{ kind: "service", name: "Silk press", printedPrice: "85" }] },
+      ],
+      invalid: [
+        { ...rows, rows: [] },
+        { ...rows, rows: [{ ...row, name: "x".repeat(32_768) }] },
+        // Nothing in it, or nothing that makes an item.
+        { ...rows, rows: [{}] },
+        { ...rows, rows: [{ name: "\u200b", printedPrice: " " }] },
+        { ...rows, rows: [{ ...row, kind: "service" }] },
+        { ...rows, rows: [{ ...row, priceCents: 1299 }] },
+        { ...rows, rows: [{ ...row, category: "Groceries!" }] },
+        // Which product a row updates is the service's to find, never the file's to say.
+        { ...rows, rows: [{ ...row, productId: sample.productId }] },
+        { ...rows, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [{ importId, accepted: 1, status: "ready" }],
+      invalid: [
+        { importId, accepted: -1, status: "ready" },
+        { importId, accepted: 101, status: "ready" },
+        { importId, status: "ready" },
+      ],
+    },
+  },
+  addImportPage: {
+    input: {
+      valid: [
+        importPage,
+        { ...importPage, pageNumber: 10, contentBase64: PNG },
+        { ...importPage, contentBase64: WEBP },
+        // Exactly 10,000,000 bytes.
+        { ...importPage, contentBase64: `/9j/${"A".repeat(13_333_328)}AA==` },
+      ],
+      invalid: [
+        { ...importPage, pageNumber: 0 },
+        { ...importPage, pageNumber: 11 },
+        // The bytes decide: a PDF (a later step), a GIF, a page of HTML, a WAV sound.
+        { ...importPage, contentBase64: "JVBERi0xLjcKJXRlc3QK" },
+        { ...importPage, contentBase64: "R0lGODlhAQABAA==" },
+        { ...importPage, contentBase64: "PGh0bWw+PHNjcmlwdD4=" },
+        { ...importPage, contentBase64: "UklGRiQAAABXQVZFZm10IA==" },
+        // Not base64, empty, and over 10 MB once decoded.
+        { ...importPage, contentBase64: "/9j/!!!!" },
+        { ...importPage, contentBase64: "" },
+        { ...importPage, contentBase64: `/9j/${"A".repeat(13_333_336)}` },
+        { ...importPage, contentType: "image/jpeg" },
+        { ...importPage, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [{ importId, pageNumber: 1, status: "reading" }],
+      invalid: [
+        { importId, pageNumber: 1, status: "ready" },
+        { importId, status: "reading" },
+      ],
+    },
+  },
+  getImport: {
+    input: {
+      valid: [
+        { actor: portalActor, importId },
+        { actor: portalActor, importId, state: "needs_fix", page: { limit: 50, cursor: "c1" } },
+      ],
+      invalid: [
+        { importId },
+        { actor: portalActor },
+        { actor: portalActor, importId, page: { limit: 51 } },
+        { actor: portalActor, importId, state: "flagged" },
+        { actor: portalActor, importId, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          ...importSummary,
+          pages: [
+            { pageNumber: 1, status: "read" },
+            { pageNumber: 2, status: "read" },
+            { pageNumber: 3, status: "failed", failure: "unreadable" },
+            { pageNumber: 4, status: "failed", failure: "too_many_lines" },
+            { pageNumber: 5, status: "failed", failure: "import_full" },
+          ],
+          items: [importItem, importItemToFix],
+          nextCursor: "c2",
+        },
+        {
+          ...importSummary,
+          source: "csv",
+          status: "published",
+          counts: { needsFix: 0, ready: 0, published: 1, dropped: 1 },
+          pages: [],
+          items: [
+            { ...importItem, state: "published", publishedId: sample.productId },
+            { ...importItemToFix, state: "dropped" },
+          ],
+        },
+        // Still being read: nothing to show yet.
+        {
+          ...importSummary,
+          status: "reading",
+          counts: { needsFix: 0, ready: 0, published: 0, dropped: 0 },
+          pages: [{ pageNumber: 1, status: "reading" }],
+          items: [],
+        },
+      ],
+      invalid: [
+        { ...importSummary, items: [] },
+        // A flagged item is never ready to publish.
+        { ...importSummary, pages: [], items: [{ ...importItemToFix, state: "ready" }] },
+        { ...importSummary, pages: [], items: [{ ...importItem, flags: ["looks_odd"] }] },
+        { ...importSummary, pages: [], items: [{ ...importItem, priceCents: 14.5 }] },
+        { ...importSummary, pages: [], items: [{ ...importItem, position: 501 }] },
+        // Only a page that failed has a reason.
+        {
+          ...importSummary,
+          pages: [{ pageNumber: 1, status: "read", failure: "unreadable" }],
+          items: [],
+        },
+        { ...importSummary, pages: [{ pageNumber: 1, status: "failed" }], items: [] },
+        { ...importSummary, pages: [{ pageNumber: 11, status: "read" }], items: [] },
+      ],
+    },
+  },
+  listImports: {
+    input: {
+      valid: [{ actor: portalActor }, { actor: portalActor, page: { limit: 50 } }],
+      invalid: [
+        {},
+        { actor: portalActor, page: { limit: 51 } },
+        { actor: portalActor, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [{ items: [importSummary], nextCursor: "c2" }, { items: [] }],
+      invalid: [
+        { items: [{ ...importSummary, counts: undefined }] },
+        { items: [{ ...importSummary, source: "email" }] },
+        {},
+      ],
+    },
+  },
+  saveImportItem: {
+    input: {
+      valid: [
+        saveItem,
+        // Not finished: what is still missing is left out, and the item keeps waiting.
+        { ...saveItem, fields: { kind: "product", name: "Plantain" }, confirm: undefined },
+        {
+          ...saveItem,
+          fields: {
+            kind: "service",
+            name: "Silk press",
+            category: "hair_salon",
+            pricingType: "fixed",
+            priceCents: 8500,
+            calloutFeeCents: 0,
+          },
+          confirm: undefined,
+        },
+        { ...saveItem, newItem: true },
+        { ...saveItem, mistakenWords: ["example"] },
+        { actor: portalActor, importId, itemId, drop: true, idempotencyKey: key },
+      ],
+      invalid: [
+        { ...saveItem, fields: undefined },
+        { ...saveItem, drop: true },
+        // A restricted word is named as a mistake, never confirmed with the rest.
+        { ...saveItem, confirm: ["restricted_word"] },
+        { ...saveItem, mistakenWords: [] },
+        {
+          actor: portalActor,
+          importId,
+          itemId,
+          drop: true,
+          mistakenWords: ["example"],
+          idempotencyKey: key,
+        },
+        { ...saveItem, confirm: ["duplicate", "duplicate"] },
+        { ...saveItem, fields: { ...saveItem.fields, hourlyRateCents: 9000 } },
+        { ...saveItem, fields: { kind: "service", name: "Silk press", inStock: true } },
+        { ...saveItem, fields: { name: "Plantain" } },
+        { ...saveItem, fields: { ...saveItem.fields, priceCents: 0 } },
+        { ...saveItem, fields: { ...saveItem.fields, priceCents: 1.99 } },
+        // What was printed stays as it was read: the store sets the price beside it.
+        { ...saveItem, fields: { ...saveItem.fields, printedPrice: "1.99" } },
+        { ...saveItem, fields: { ...saveItem.fields, flags: [] } },
+        { ...saveItem, confirm: ["no_price"] },
+        { ...saveItem, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [
+        importItem,
+        importItemToFix,
+        { ...importItemToFix, state: "dropped" },
+        { ...importItem, matchedProductId: sample.productId },
+        {
+          ...importItemToFix,
+          flags: ["no_price", "restricted_word"],
+          restrictedWords: ["example"],
+        },
+      ],
+      invalid: [
+        { ...importItem, flags: ["duplicate"] },
+        { ...importItem, state: "published" },
+        { ...importItem, flags: undefined },
+        { ...importItem, pricingType: "hourly" },
+        { ...importItemToFix, flags: ["restricted_word"] },
+      ],
+    },
+  },
+  publishImport: {
+    input: {
+      valid: [publish],
+      invalid: [
+        { ...publish, itemIds: [] },
+        { ...publish, itemIds: Array.from({ length: 51 }, (_, n) => id(200 + n)) },
+        { ...publish, itemIds: ["all"] },
+        { ...publish, itemIds: [itemId, itemId] },
+        { ...publish, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          importId,
+          status: "ready",
+          results: [
+            { itemId, result: "created", publishedId: sample.productId },
+            { itemId: id(92), result: "refused", reason: "flagged" },
+            { itemId: id(93), result: "updated", publishedId: id(72) },
+            { itemId: id(94), result: "unchanged", publishedId: id(73) },
+            { itemId: id(95), result: "refused", reason: "dropped" },
+          ],
+        },
+        {
+          importId,
+          status: "published",
+          results: [{ itemId, result: "created", publishedId: serviceId }],
+        },
+      ],
+      invalid: [
+        { importId, status: "ready", results: [{ itemId, result: "created" }] },
+        { importId, status: "ready", results: [{ itemId, result: "refused" }] },
+        { importId, status: "ready", results: [{ itemId, result: "refused", reason: "busy" }] },
+        { importId, status: "ready" },
+      ],
+    },
+  },
+  discardImport: {
+    input: {
+      valid: [{ actor: portalActor, importId, idempotencyKey: key }],
+      invalid: [
+        { actor: portalActor, importId },
+        { actor: portalActor, idempotencyKey: key },
+        { actor: portalActor, importId, reason: "Wrong file", idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ importId, status: "discarded" }],
+      invalid: [{ importId, status: "open" }, { status: "discarded" }],
     },
   },
   createQuoteRequest: {

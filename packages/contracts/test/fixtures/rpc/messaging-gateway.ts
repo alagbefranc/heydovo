@@ -30,6 +30,21 @@ const relayInput = {
   idempotencyKey: sample.idempotencyKey,
 };
 
+/** The first bytes of a JPEG, enough for the type check. */
+const JPEG = "/9j/4AAQSkZJRgABAQ==";
+const menuPage = {
+  vendorId: sample.vendorId,
+  contentBase64: JPEG,
+  idempotencyKey: sample.idempotencyKey,
+};
+const menuLine = {
+  section: "Plats",
+  name: "Poulet DG",
+  printedPrice: "18,50 $",
+  sizeLabel: "pour 2",
+  description: "Contient des arachides",
+};
+
 export const messagingGatewayRpcFixtures: RpcFixtures<typeof messagingGatewayMethods> = {
   lookupNumber: {
     input: {
@@ -203,6 +218,54 @@ export const messagingGatewayRpcFixtures: RpcFixtures<typeof messagingGatewayMet
         { status: "refused" },
         { status: "refused", reason: "busy" },
         { status: "delivered" },
+      ],
+    },
+  },
+  readMenuPage: {
+    input: {
+      valid: [
+        menuPage,
+        // Exactly 3,000,000 bytes.
+        { ...menuPage, contentBase64: `/9j/${"A".repeat(3_999_996)}` },
+      ],
+      invalid: [
+        {},
+        { vendorId: sample.vendorId, contentBase64: JPEG },
+        { contentBase64: JPEG, idempotencyKey: sample.idempotencyKey },
+        // One JPEG, which catalogue-quotes-service re-encoded: no other picture, no PDF.
+        { ...menuPage, contentBase64: "iVBORw0KGgoAAAANSUhEUg==" },
+        { ...menuPage, contentBase64: "JVBERi0xLjcKJXRlc3QK" },
+        { ...menuPage, contentBase64: "/9j/!!!!" },
+        { ...menuPage, contentBase64: `/9j/${"A".repeat(4_000_000)}` },
+        // Nothing else rides along: no person, no prompt, no model.
+        { ...menuPage, userId: sample.userId },
+        { ...menuPage, prompt: "Read this menu" },
+        { ...menuPage, model: "any" },
+      ],
+    },
+    output: {
+      valid: [
+        { status: "ok", lines: [menuLine, { name: "Catch of the day" }, { printedPrice: "9" }] },
+        // Longer than a draft keeps, and on two lines: cleaned here, flagged there.
+        { status: "ok", lines: [{ ...menuLine, name: "x".repeat(301), description: "a\nb" }] },
+        { status: "refused", reason: "month_budget" },
+        { status: "refused", reason: "switched_off" },
+        { status: "refused", reason: "nothing_read" },
+        { status: "refused", reason: "too_many_lines" },
+        { status: "refused", reason: "model_failed" },
+      ],
+      invalid: [
+        { status: "ok" },
+        // A page with nothing on it is `nothing_read`, never an empty success.
+        { status: "ok", lines: [] },
+        { status: "ok", lines: Array.from({ length: 201 }, () => menuLine) },
+        // Neither a name nor a price: no item.
+        { status: "ok", lines: [{ section: "Plats" }] },
+        { status: "ok", lines: [{ ...menuLine, name: "" }] },
+        { status: "ok", lines: [{ ...menuLine, name: "x".repeat(4_001) }] },
+        { status: "ok", lines: [{ ...menuLine, printedPrice: 18.5 }] },
+        { status: "refused", reason: "number_budget" },
+        { status: "refused" },
       ],
     },
   },

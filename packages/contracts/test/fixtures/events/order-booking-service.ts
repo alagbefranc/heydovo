@@ -9,6 +9,15 @@ const badOrder = [
   { ...order, ref: "4821" },
   { ...order, orderId: "o1" },
 ];
+/** A delivery at completion: of the courier's $8.10 the customer paid $6.50, the platform $1.60. */
+const finalAmounts = {
+  itemsSubtotalCents: 2547,
+  commissionCents: 127,
+  serviceFeeCents: 250,
+  deliveryFeeShownCents: 650,
+  deliveryExtraPaidCents: 0,
+  courierFeeCents: 810,
+} as const;
 const badBooking = [{ bookingId: sample.bookingId }, { ...booking, ref: "booking-1" }];
 
 export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents> = {
@@ -149,7 +158,33 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
   },
   "order.collected": { valid: [order], invalid: badOrder },
   "order.delivered": { valid: [order], invalid: badOrder },
-  "order.completed": { valid: [order], invalid: badOrder },
+  "order.completed": {
+    // The first is today's event; the others carry the final amounts, and the times for the
+    // on-time figure (the owner, 2026-12-23).
+    valid: [
+      order,
+      { ...order, finalAmounts },
+      { ...order, finalAmounts, readyAt: sample.later, promisedReadyAt: sample.time },
+      {
+        orderId: sample.orderId,
+        ref: sample.pickupRef,
+        finalAmounts: {
+          itemsSubtotalCents: 2547,
+          commissionCents: 127,
+          serviceFeeCents: 250,
+          deliveryFeeShownCents: 0,
+          deliveryExtraPaidCents: 0,
+        },
+      },
+    ],
+    invalid: [
+      ...badOrder,
+      { ...order, finalAmounts: {} },
+      { ...order, promisedReadyAt: "in 20 min" },
+      { ...order, finalAmounts: { ...finalAmounts, commissionCents: 1.27 } },
+      { ...order, finalAmounts: { ...finalAmounts, courierFeeCents: -1 } },
+    ],
+  },
   "order.cancelled": {
     valid: [
       { ...order, by: "user", reason: "Changed my mind", refundCents: 3564 },
