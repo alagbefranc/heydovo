@@ -4,6 +4,7 @@ import {
   authSecurityEvents,
   orderBookingEvents,
   reviewsDisputesEvents,
+  Uuid,
   vendorServiceEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
@@ -740,6 +741,79 @@ describe.skipIf(setup.skip !== undefined)(
           { reason: "user_asked", end_reason: "user_ended" },
           { reason: "frustration", ended_at: null },
         ]);
+      });
+
+      describe("by a turn that ran again: the same request with another event id", () => {
+        type Sent = ReturnType<typeof envelope>;
+        const again = (event: Sent, laterMs: number, data: object = {}): Sent => ({
+          ...event,
+          id: uuidv7(),
+          occurredAt: new Date(Date.parse(String(event["occurredAt"])) + laterMs).toISOString(),
+          data: { ...(event["data"] as object), ...data },
+        });
+        const asked = () =>
+          sql(
+            `select id, reason, requested_at, end_reason from admin.takeover_sessions
+             where conversation_id = $1`,
+            [conversation],
+          );
+        /** Every order in which a queue can deliver them. */
+        const orders = <T>(all: T[]): T[][] =>
+          all.length < 2
+            ? [all]
+            : all.flatMap((one, i) =>
+                orders([...all.slice(0, i), ...all.slice(i + 1)]).map((rest) => [one, ...rest]),
+              );
+
+        it("waits once in the list, also when both arrive at the same moment", async () => {
+          const first = requested();
+          const second = again(first, 1_000, { reason: "frustration" });
+          expect(await Promise.all([send(first), send(second)])).toEqual(["ack", "ack"]);
+          const [session, ...more] = await asked();
+          expect(more).toEqual([]);
+          expect(session).toMatchObject({ reason: "frustration", end_reason: null });
+          // An id the contracts take, for the staff list that will name it.
+          expect(Uuid.safeParse(session?.["id"]).success).toBe(true);
+          expect(await send(again(first, 2_000))).toBe("ack");
+          expect(await asked()).toMatchObject([
+            { requested_at: new Date(at(2_000)), end_reason: null },
+          ]);
+        });
+
+        it("another request of the same conversation is one of its own", async () => {
+          await send(requested());
+          await send(requested());
+          expect(await asked()).toHaveLength(2);
+        });
+
+        it("the ending it repeats too never ends the request, in any order", async () => {
+          // One turn ended the handoff before and asked for the next, twice.
+          const [end, first] = [ended("timed_out"), requested()];
+          const second = again(first, 1_000, { reason: "frustration" });
+          const events = [end, first, again(end, 1_000), second];
+          for (const order of orders(events)) {
+            conversation = uuidv7();
+            for (const event of order) {
+              expect(await send(again(event, 0, { conversationId: conversation }))).toBe("ack");
+            }
+            expect(await asked()).toMatchObject([
+              { requested_at: new Date(at(1_000)), reason: "frustration", end_reason: null },
+            ]);
+          }
+        });
+
+        it("what ended after it ends it, in any order", async () => {
+          const first = requested();
+          advance(5_000);
+          const events = [first, again(first, 1_000), ended()];
+          for (const order of orders(events)) {
+            conversation = uuidv7();
+            for (const event of order) {
+              expect(await send(again(event, 0, { conversationId: conversation }))).toBe("ack");
+            }
+            expect(await asked()).toMatchObject([{ end_reason: "user_ended" }]);
+          }
+        });
       });
     });
 
