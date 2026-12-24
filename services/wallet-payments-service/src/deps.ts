@@ -110,13 +110,16 @@ export interface Deps {
   logger: (correlationId: string) => Logger;
   urls: Urls;
   payLinkMode: PayLinkMode;
+  /** Whether a store's owner may set up their payout account (PAYOUT_SETUP_ENABLED, D-248). */
+  payoutSetup: boolean;
   /** `prod` takes only live Stripe events; every other environment only test-mode ones. */
   livemode: boolean;
   /**
-   * The vendor owner's contact email for their payout account, from vendor-service's contract
-   * method once it exists (docs/PENDING.md). Absent, Connect onboarding fails closed.
+   * The store owner's confirmed email for their payout account, from vendor-service
+   * (src/vendor-service.ts): given to Stripe only, never logged or stored. Throws FORBIDDEN for a
+   * store vendor-service has as rejected or closed, UNAVAILABLE when it has no answer.
    */
-  payoutEmail?: (vendorId: string) => Promise<string>;
+  payoutEmail: (vendorId: string, correlationId: string) => Promise<string>;
   /**
    * The timezone the store's days and months are cut in, from vendor-service (src/vendor-service.ts):
    * its first location's. Throws UNAVAILABLE when vendor-service has no answer.

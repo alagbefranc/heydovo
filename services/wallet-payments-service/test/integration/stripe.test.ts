@@ -14,7 +14,7 @@ import type { Splits } from "../../src/ledger";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import { STRIPE_V2_API_VERSION, stripeOverFetch } from "../../src/stripe-fetch";
-import { vendorTimezoneFrom } from "../../src/vendor-service";
+import { payoutEmailFrom, vendorTimezoneFrom } from "../../src/vendor-service";
 import { handleStripeWebhook } from "../../src/webhook";
 import type { Integration } from "./global-setup";
 import {
@@ -23,6 +23,7 @@ import {
   seedDb,
   sha256Hex,
   signed,
+  storeWithOwner,
   stripeApi,
   stripeEvent,
 } from "./support";
@@ -58,6 +59,8 @@ const SECRET = `whsec_${"it".repeat(16)}`;
 const CONNECT_SECRET = `whsec_${"ic".repeat(16)}`;
 const meta = () => ({ correlationId: uuidv7() });
 const key = () => `it-${uuidv7()}`;
+/** Stripe's own hosted onboarding, on the two hosts it may answer (D-248). */
+const STRIPE_LINK = /^https:\/\/(?:connect|accounts)\.stripe\.com\//;
 
 // Reported as not run, with the reason (D-126 item 1: skipped, never faked).
 if (skip !== undefined) {
@@ -93,10 +96,12 @@ describe.skipIf(skip !== undefined)(
       stripe: stripeOverFetch({ secretKey: stripeKey, fetch: (i, init) => fetch(i, init) }),
       auth: authSecurityFrom(bindings.AUTH_SECURITY as RpcStub),
       vendorTimezone: vendorTimezoneFrom(bindings.VENDOR_SERVICE as RpcStub, logger),
+      payoutEmail: payoutEmailFrom(bindings.VENDOR_SERVICE as RpcStub, logger),
       now,
       logger,
       urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
       payLinkMode: "checkout",
+      payoutSetup: true,
       livemode: false,
     });
     const deps = depsAt(() => Date.now());
@@ -1140,8 +1145,73 @@ describe.skipIf(skip !== undefined)(
         refreshUrl: "https://vendors.heydovo.com/settings/payouts?refresh=1",
         returnUrl: "https://vendors.heydovo.com/settings/payouts?done=1",
       });
-      expect(link.url.startsWith("https://connect.stripe.com/")).toBe(true);
+      expect(link.url).toMatch(STRIPE_LINK);
       expect(link.expiresAt).toBeGreaterThan(Date.now());
+    });
+
+    it("a store owner's bank set-up link (D-248): two first presses at once end with one Stripe account, one row and one email to the owner; a repeat of a press gets a new link; no link or email is kept or logged", async () => {
+      // The owner's email is the one Supabase Auth has confirmed, through vendor-service.
+      const { vendorId, email } = await storeWithOwner(db, setup);
+      const press = () => ({
+        actor: {
+          kind: "vendor",
+          id: uuidv7(),
+          vendorId,
+          role: "owner",
+          locationIds: [],
+          vendorStatus: "approved",
+          via: "portal",
+        },
+        twoFactorAt: new Date(Date.now() - 60_000).toISOString(),
+        idempotencyKey: key(),
+      });
+      const ask = async (input: ReturnType<typeof press>) =>
+        ((await h.createConnectOnboardingLink(input, meta())) as { url: string }).url;
+      const rows = async () =>
+        (
+          await db.query<{ id: string }>(
+            "select stripe_account_id id from wallet.connect_accounts where vendor_id = $1",
+            [vendorId],
+          )
+        ).rows.map((r) => r.id);
+
+      const presses = [press(), press()] as const;
+      const both = await Promise.allSettled(presses.map(ask));
+      const accountIds = await rows();
+      for (const id of accountIds) accounts.add(id);
+      expect(accountIds).toHaveLength(1);
+      // Stripe may refuse the second of two requests with one key at the same moment (409): that
+      // press is told to try again, and is the same as any other below.
+      const links = both.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      expect(links.length).toBeGreaterThanOrEqual(1);
+      for (const r of both)
+        if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "UNAVAILABLE" });
+
+      // Each press repeated, and one more: a new link each time, for the same one account.
+      for (const input of [...presses, press()]) links.push(await ask(input));
+      expect(new Set(links).size).toBe(links.length);
+      for (const url of links) expect(url).toMatch(STRIPE_LINK);
+      expect(await rows()).toEqual(accountIds);
+      // Stripe answers this store's key with that account: no second one was made under it.
+      expect(
+        await deps.stripe.createRecipientAccount({
+          vendorId,
+          contactEmail: email,
+          idempotencyKey: `wallet:connect:${vendorId}`,
+        }),
+      ).toEqual({ id: accountIds[0] });
+      const told = await db.query<{ envelope: string }>(
+        `select envelope::text envelope from wallet.outbox
+         where envelope->>'type' = 'payout_account.changed' and envelope->'data'->>'vendorId' = $1`,
+        [vendorId],
+      );
+      expect(told.rows).toHaveLength(1);
+
+      for (const secret of [email, ...links]) {
+        expect(await keptInKeyed(secret)).toBe(false);
+        expect(told.rows[0]?.envelope).not.toContain(secret);
+        expect(logs.join("\n")).not.toContain(secret);
+      }
     });
 
     it("Connect: a trades booking at 8% is paid to the vendor's connected account once, for the subtotal less commission", async () => {
@@ -1174,7 +1244,7 @@ describe.skipIf(skip !== undefined)(
       );
 
       // The vendor's connected account: a test account Stripe activates from its test values
-      // (createConnectOnboardingLink cannot make one yet: docs/PENDING.md, step 12 real tests).
+      // (createConnectOnboardingLink's is paid only once its owner has filled in Stripe's pages).
       const account = await api.post("/v1/accounts", {
         country: "CA",
         email: "vendor@example.com",
