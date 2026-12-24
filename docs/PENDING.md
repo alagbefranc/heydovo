@@ -321,6 +321,10 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 16 (agent-orchestrator)
 
+- [ ] Owner: confirm the 10 extra answers for an explicit yes past the reply limit, and one HELP / AIDE reply a day past it (D-225).
+- [ ] Claude, agent-orchestrator (D-225): the emergency word list misses plain sentences such as "there's a fire" (it knows "fire in", "on fire", "house fire"). The model answers those, but past the reply limit they are silent. Widen the list, with tests in both languages.
+- [ ] Claude, the other services that publish every minute with the sdk's default hold of 60 seconds (D-225): that is the cron's own interval, so a run slower than a minute can send a row twice (consumers drop it by event id). Use 15 minutes, as agent-orchestrator does, or change the default in packages/sdk.
+- [ ] Claude, infra (D-225): `reply_limit` and `outbox_publish_failed` from agent-orchestrator are only in the Worker's logs; email them once services can raise a staff alert.
 - [ ] Claude, on staging (D-141 review M1): add one real downtown Toronto address and one in a former borough (Scarborough, North York, Etobicoke) through `addAddress`, and check Mapbox names both `Toronto` (`context.place.name`); if a borough comes back under its own name, list it in `SERVED_CITIES_STAGING` or ask the owner. Also open (review L3): nothing tests that src/index.ts passes the Worker's own config to `servedAreaFor`.
 - [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
 - [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.

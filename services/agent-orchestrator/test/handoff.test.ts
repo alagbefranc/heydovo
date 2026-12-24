@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
+import { noReplies } from "../src/limits";
 import { asksForDovo } from "../src/prechecks";
 import { servicesFrom } from "../src/services";
 import { newState } from "../src/state";
@@ -95,6 +96,7 @@ const turn = (state: ReturnType<typeof newState>, text: string, type: "text" | "
       correlationId: uuidv7(),
       keyBase: "ao-unit",
       bookings: true,
+      replies: noReplies(),
     },
   );
 
