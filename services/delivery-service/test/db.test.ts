@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { Client } from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as db from "../src/db";
-import { postgresDb, postgresStore, postgresTx, withSystem } from "../src/db";
+import { hyperdriveConnect, postgresDb, postgresStore, postgresTx, withSystem } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import pgtap from "../../../infra/db/tests/26_delivery.sql?raw";
@@ -51,7 +52,7 @@ const quoteRecord = {
 
 describe("the data module", () => {
   it("pgTAP 25 runs every statement verbatim as svc_delivery_app", () => {
-    expect(STATEMENTS.length).toBe(20);
+    expect(STATEMENTS.length).toBe(21);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }
@@ -168,5 +169,31 @@ describe("the data module", () => {
       db.KEY_LOCK_SQL,
     ]);
     expect(r.queries[2]?.values).toEqual(["book:k1"]);
+  });
+});
+
+describe("the Hyperdrive connection", () => {
+  const connect = hyperdriveConnect({
+    connectionString: "postgres://nobody@localhost:5432/none",
+  } as Hyperdrive);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("listens for the client's errors, so a dropped socket is no uncaught error", async () => {
+    const opened = vi.spyOn(Client.prototype, "connect").mockImplementation(() => undefined);
+    vi.spyOn(Client.prototype, "end").mockImplementation(() => undefined);
+    const connection = await connect();
+    const client = opened.mock.contexts[0] as Client;
+    expect(client.emit("error", new Error("This socket has been closed"))).toBe(true);
+    await connection.end();
+  });
+
+  it("a connection that fails to open is closed, and its own error is the one reported", async () => {
+    vi.spyOn(Client.prototype, "connect").mockRejectedValue(new Error("timeout expired"));
+    const end = vi.spyOn(Client.prototype, "end").mockRejectedValue(new Error("not connected"));
+    await expect(connect()).rejects.toThrow("timeout expired");
+    expect(end).toHaveBeenCalledTimes(1);
   });
 });

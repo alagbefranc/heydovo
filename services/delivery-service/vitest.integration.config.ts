@@ -4,15 +4,17 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
 
-import type { Integration } from "./test/integration/global-setup";
+import type { Integration, PostgresOnly } from "./test/integration/global-setup";
 
 /**
  * test/integration (D-126): delivery-service's real Worker, bundled by Wrangler, behind the
  * DELIVERY_IT binding of the test Worker, both against a real Postgres (every migration, as
  * `svc_delivery_app`) and Uber Direct's test app over the network (test/integration/global-setup.ts).
  * Nothing is faked. Without Docker or the test app's credentials the tests are skipped with the
- * reason (in CI they fail); when Uber says all couriers are busy, skipped in CI too (D-137). Run with `pnpm test:integration` (not part of `pnpm test`); services/delivery-service
- * CLAUDE.md says how the credentials are given.
+ * reason (in CI they fail); when Uber says all couriers are busy, skipped in CI too (D-137).
+ * test/integration/postgres.test.ts asks Uber nothing and needs only Docker. Run with
+ * `pnpm test:integration` (not part of `pnpm test`); services/delivery-service CLAUDE.md says how
+ * the credentials are given.
  */
 /**
  * Every outbound request of the bundled Workers (and of their Durable Object) passes through this
@@ -40,7 +42,14 @@ export default defineConfig({
   plugins: [
     cloudflareTest(({ inject }) => {
       const it: Integration = inject("integration");
-      if (it.skip !== undefined) return { wrangler: { configPath: "./wrangler.jsonc" } };
+      if (it.skip !== undefined) {
+        // test/integration/postgres.test.ts still has its database when only Uber is missing.
+        const db: PostgresOnly = inject("postgres");
+        return {
+          wrangler: { configPath: "./wrangler.jsonc" },
+          miniflare: db.skip === undefined ? { hyperdrives: { HYPERDRIVE: db.url } } : {},
+        };
+      }
       return {
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
