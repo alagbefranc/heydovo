@@ -170,8 +170,15 @@ export const ENDING_SQL = `select topic, subject_id, ended_at, outcome from admi
   where topic = $1 and subject_id = $2 and ended_at > $3 order by ended_at limit 1`;
 export const ENDINGS_PURGE_SQL = "delete from admin.endings where created_at < $1 returning topic";
 
+/**
+ * Asked again under the same id, it is the same request, waiting from the later moment and for its
+ * reason: an ending in between no longer ends it. The caller then looks for one after it.
+ */
 export const SESSION_INSERT_SQL = `insert into admin.takeover_sessions (id, conversation_id, user_id,
-  reason, requested_at) values ($1, $2, $3, $4, $5)`;
+  reason, requested_at) values ($1, $2, $3, $4, $5)
+  on conflict (id) do update set requested_at = excluded.requested_at,
+    reason = excluded.reason, ended_at = null, end_reason = null
+  where takeover_sessions.requested_at < excluded.requested_at`;
 /** Strictly before, as ENDING_SQL is strictly after. */
 export const SESSIONS_END_SQL = `update admin.takeover_sessions set ended_at = $2, end_reason = $3
   where conversation_id = $1 and ended_at is null and requested_at < $2 returning id`;
