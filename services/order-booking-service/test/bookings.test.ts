@@ -1,6 +1,7 @@
 import { authSecurityEvents, userServiceEvents, walletPaymentsEvents } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
+import { confirmPaid } from "../src/bookings";
 import { Config } from "../src/config";
 import { HOLD_CANCEL_AFTER_MS } from "../src/deadline";
 import { checkEnv } from "../src/lib/env";
@@ -119,6 +120,21 @@ function actBetweenReadAndLock(t: T, bookingId: string, act: () => Promise<unkno
       }
       return out;
     },
+  };
+}
+
+/** Runs `act` as vendor-service is asked for the slot, just before it holds it. */
+function onHold(t: T, act: () => unknown, lost = false) {
+  const stub = t.fakes.vendors.stub as unknown as Record<
+    string,
+    (input: unknown, m: unknown) => Promise<unknown>
+  >;
+  const real = must(stub["holdSlot"]);
+  stub["holdSlot"] = async (input, m) => {
+    await act();
+    const held = await real(input, m);
+    if (lost) throw new Error("connection lost");
+    return held;
   };
 }
 
@@ -340,6 +356,69 @@ describe("the slot checked before BOOKED; a paid booking survives a vendor-servi
       expect(holds(t)).toHaveLength(before);
     });
   }
+
+  it("asked with no transaction open, so a slow vendor-service holds no database connection (D-239)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    const { store } = t.deps;
+    let open = 0;
+    (t.deps as { store: Store }).store = {
+      tx: async (actor, work, access) => {
+        open += 1;
+        try {
+          return await store.tx(actor, work, access);
+        } finally {
+          open -= 1;
+        }
+      },
+    };
+    const during: number[] = [];
+    onHold(t, () => {
+      during.push(open);
+    });
+    await pay(t, d);
+    expect(during).toEqual([0]);
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+  });
+
+  it("cancelled while vendor-service is asked: the money back once, never BOOKED, and the slot just held freed (D-239)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    onHold(t, () => cancel(t, d, "user", true));
+    await pay(t, d);
+    expect(booking(t, d.draftId).status).toBe("CANCELLED");
+    expect(t.events("booking.confirmed")).toHaveLength(0);
+    expect(t.events("booking.cancelled")).toHaveLength(1);
+    expect(refunds(t)).toHaveLength(1);
+    // The cancellation's own release came before this hold: freed again, by this booking's id.
+    const order = t.fakes.vendors.calls.map((c) => c.method);
+    expect(order.lastIndexOf("releaseSlot")).toBeGreaterThan(order.lastIndexOf("holdSlot"));
+    expect(releases(t).at(-1)).toMatchObject({ slotId: t.control.slotId, bookingId: d.draftId });
+    await t.h.runDue(SWEEP);
+    expect(refunds(t)).toHaveLength(1);
+  });
+
+  it("cancelled while vendor-service is asked and its answer lost: the slot is freed all the same (D-239)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    onHold(t, () => cancel(t, d, "user", true), true);
+    await pay(t, d);
+    expect(booking(t, d.draftId).status).toBe("CANCELLED");
+    expect(refunds(t)).toHaveLength(1);
+    const order = t.fakes.vendors.calls.map((c) => c.method);
+    expect(order.lastIndexOf("releaseSlot")).toBeGreaterThan(order.lastIndexOf("holdSlot"));
+    expect(releases(t).at(-1)).toMatchObject({ slotId: t.control.slotId, bookingId: d.draftId });
+  });
+
+  it("a payment already checked asks vendor-service nothing more (D-239)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    await pay(t, d);
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+    const before = t.fakes.vendors.calls.length;
+    await confirmPaid(t.deps, d.draftId, SWEEP);
+    expect(t.fakes.vendors.calls).toHaveLength(before);
+  });
 
   it("paid between the sweep's read and its lock, past the link's expiry: never EXPIRED (the check under the lock)", async () => {
     const t = setup();

@@ -84,7 +84,12 @@ export type Settlement = {
       approvalIds?: string[] | undefined;
     }
   | { kind: "compensate"; amountCents: number }
-  | { kind: "cancel_delivery"; deliveryId: string }
+  /**
+   * The order's courier, cancelled with it: the one it knows (`deliveryId`), or the one a booking
+   * whose answer never came may have booked, found by its quote (`quoteId`; D-239).
+   */
+  | { kind: "cancel_delivery"; deliveryId: string; quoteId?: undefined }
+  | { kind: "cancel_delivery"; quoteId: string; deliveryId?: undefined }
   /**
    * A booking's payment, arrived and not yet confirmed onto its slot (D-173): done once the slot
    * check has booked it or given the money back. Never a wallet step: the sweep runs the check.

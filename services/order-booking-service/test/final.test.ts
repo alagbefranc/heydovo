@@ -561,7 +561,9 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
       refId: d.draftId,
       amountCents: 5_712,
     });
-    expect(captures(t).map((c) => c["idempotencyKey"])).toEqual([`${d.draftId}:capture`]);
+    // Asked once more under the same key before the refusal is believed (D-239), never after.
+    const asked = [`${d.draftId}:capture`, `${d.draftId}:capture`];
+    expect(captures(t).map((c) => c["idempotencyKey"])).toEqual(asked);
     const steps = () => booking(t, d.draftId).settlements.filter((s) => s.kind === "capture");
     expect(steps().every((s) => s.refused === true)).toBe(true);
     expect(booking(t, d.draftId).status).toBe("DONE");
@@ -581,7 +583,7 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
         step: "capture",
       },
     ]);
-    expect(captures(t)).toHaveLength(1);
+    expect(captures(t).map((c) => c["idempotencyKey"])).toEqual(asked);
     expect(booking(t, d.draftId).status).toBe("DONE");
   });
 
@@ -614,6 +616,60 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
     const step = must(booking(t, d.draftId).settlements.find((s) => s.kind === "capture"));
     expect(step.refused).toBeUndefined();
     expect(booking(t, d.draftId).status).toBe("COMPLETED");
+  });
+
+  it("the other caller took the charge and stopped before saving it (CONFLICT, then its own answer under the same key): never refused, and the booking completes (D-239)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 9_900);
+    t.fakes.wallet.failNext("capture", { code: "CONFLICT" });
+    await answer(t, d, "approve");
+    const step = must(booking(t, d.draftId).settlements.find((s) => s.kind === "capture"));
+    expect(step).toMatchObject({ done: true });
+    expect(step.refused).toBeUndefined();
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+    expect(new Set(captures(t).map((c) => c["idempotencyKey"]))).toEqual(
+      new Set([`${d.draftId}:capture`]),
+    );
+    expect(coded(t, "booking_capture_refused")).toEqual([]);
+    expect(logs(t).filter((l) => l["message"] === "settlement refused")).toEqual([]);
+    await t.h.runDue(SWEEP);
+    expect(t.alerts).toEqual([]);
+  });
+
+  it("no answer from the wallet is not a refusal: asked for once in the call, then by the sweep under the same key (D-239)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 9_900);
+    t.control.captureRefusal = "UNAVAILABLE";
+    await answer(t, d, "approve");
+    // One ask is two sends: the client itself sends once more (`same-key-once`).
+    expect(captures(t)).toHaveLength(2);
+    await t.h.runDue(SWEEP);
+    expect(captures(t)).toHaveLength(4);
+    t.control.captureRefusal = undefined;
+    await t.h.runDue(SWEEP);
+    expect(new Set(captures(t).map((c) => c["idempotencyKey"])).size).toBe(1);
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+  });
+
+  it("the other caller took the call-out's charge first: the difference is still charged, once (D-239)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 15_000);
+    await answer(t, d, "approve");
+    t.fakes.wallet.failNext("capture", { code: "CONFLICT" });
+    await t.deliver(walletPaymentsEvents["hold.created"], {
+      holdId: EXTRA_HOLD,
+      userId: USER,
+      refType: "booking",
+      refId: d.draftId,
+      amountCents: 5_712,
+    });
+    expect(captures(t).filter((c) => c["holdId"] === EXTRA_HOLD)).toHaveLength(1);
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+    await t.h.runDue(SWEEP);
+    expect(t.alerts).toEqual([]);
   });
 });
 

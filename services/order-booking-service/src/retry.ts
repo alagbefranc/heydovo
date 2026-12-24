@@ -23,12 +23,21 @@ export const reached = (at: string, now: number, plusMs = 0): boolean =>
 export const untaken = (step: Settlement): boolean =>
   step.done !== true && step.refused !== true && step.kind !== "slot_check";
 
-/** Whether the sweep tries now. Steps are taken in order, so the first one holds back the rest. */
-export function dueNow(steps: readonly Settlement[], now: number): boolean {
-  const first = steps.find(untaken);
-  if (first === undefined) return false;
-  return first.triedAt === undefined || reached(first.triedAt, now, RETRY_EVERY_MS);
+/**
+ * The steps one run tries (src/settle.ts). They are taken in order, so the first one waiting holds
+ * back the rest; but not a courier to cancel, which holds back no money recorded after it (D-239).
+ */
+export function tried(steps: readonly Settlement[]): Settlement[] {
+  const waiting = steps.filter(untaken);
+  const holds = waiting.findIndex((step) => step.kind !== "cancel_delivery");
+  return holds === -1 ? waiting : waiting.slice(0, holds + 1);
 }
+
+/** Whether the sweep tries now: one of the steps it would try is due. */
+export const dueNow = (steps: readonly Settlement[], now: number): boolean =>
+  tried(steps).some(
+    ({ triedAt }) => triedAt === undefined || reached(triedAt, now, RETRY_EVERY_MS),
+  );
 
 /**
  * The step `key` could not be taken now: it keeps when that began, and, once the quick tries are

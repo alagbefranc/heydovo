@@ -2918,6 +2918,24 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Limits:** the page must count bytes, not characters, when it splits rows. On staging, notification-service answers its routes only once its secrets are set (docs/PENDING.md, Step 17).
 - **Files:** services/api-gateway, .github/workflows/deploy-staging.yml. No contract change, no migration, no new dependency, no new variable.
 
+### D-239 No courier left running, no slot held up, no charge wrongly refused (order-booking) (2026-12-24)
+- **Source:** the owner's "Make sure you Priotize dedup and loops please" (2026-12-23); four items D-229 and earlier reviews left open.
+- **Decision:**
+  1. An order cancelled while its courier's booking has no known answer keeps the quote in its cancel step: the courier is found under the booking's own key, then cancelled.
+  2. A courier's event gives the order its courier when our own answer has not come yet. A live order's courier is never cancelled because our answer came second, which could happen before.
+  3. A paid booking's slot is asked for with no database transaction open. The saved `slot_check` marker is the claim, and a booking cancelled meanwhile gives the slot back.
+  4. A booking's charge that is refused is asked for once more, under the same key, before the refusal is believed: the wallet then answers with the charge already made.
+- **Choices made in the build** (C: Claude's, not asked of the owner):
+  - (C) The quote stays on the cancelled order for the sweep, instead of asking before the cancellation: the customer's cancellation and money never wait for delivery-service.
+  - (C) What the customer gets back is decided at the cancellation, as before: with no courier known, the courier fee goes back. With one known from its event, the fee is kept as docs/ALGORITHMS.md §12 says; the missing id used to give it back.
+  - (C) The search asks with the booking's own request, since no read tells us what was booked. So whenever the first request booked nothing and its quote is still valid (it never arrived, or Uber was down or refused it for a moment), the search may book a courier and cancel it at once, as the hold deadline already does. That sends Uber the customer's first name, phone and address for an order already cancelled, and Uber may charge a cancellation fee. A read by order at delivery-service would end this (docs/PENDING.md).
+  - (C) The search ends after two hours without an answer. The step is then marked refused, and staff are told to check with Uber by hand. delivery-service stops asking Uber 50 minutes after the booking, so no answer can come later.
+  - (C) "Quote expired", "no coverage" and "not found" mean no courier was booked. "Conflict" is a refusal, and staff are told.
+  - (C) A courier step that cannot be taken yet holds back no money recorded after it, and staff are told of each of the two on its own.
+  - (C) An event never replaces a courier the order already knows, and never touches an ended order.
+  - (C) Only a booking's capture is asked for twice, so a real refusal reaches the wallet twice, then never again.
+- **Files:** services/order-booking-service, docs. No migration, contract or dependency change; no refund rule or calculation changed.
+
 ### D-240 The monitor says when events get stuck inside a service (2026-12-24)
 An event that cannot be sent waits in its service's outbox and is tried again for ever; nobody was
 told. ops-monitor now asks one database function, `monitor.outbox_waiting()` (migration 0055), for
