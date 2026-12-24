@@ -47,7 +47,13 @@ export function setup(options: { newOrderAlerts?: boolean } = {}) {
     bookFails: false,
     blockedPhones: new Set<string>(),
     recipientsFail: false,
+    tokensFail: false,
+    /** While set, auth-security answers only once this resolves (a Worker stopped half way). */
+    tokensWait: undefined as Promise<undefined> | undefined,
   };
+  /** Another service asked while a database connection is held (D-227): the test fails. */
+  const heldCall = (service: string) =>
+    memory.held() ? Promise.reject(new Error(`${service} asked inside a transaction`)) : undefined;
   const deps: Deps = {
     flags,
     store: memory.store,
@@ -74,19 +80,23 @@ export function setup(options: { newOrderAlerts?: boolean } = {}) {
     recipients: {
       list(locationId) {
         if (control.recipientsFail) return Promise.reject(new Error("vendor-service down"));
-        return Promise.resolve(recipients.get(locationId) ?? []);
+        return heldCall("vendor-service") ?? Promise.resolve(recipients.get(locationId) ?? []);
       },
     },
     actions: {
-      issue(request) {
+      async issue(request) {
+        await heldCall("auth-security");
         // auth-security refuses a ref without its type, or a type without its ref.
         const ref = request as { refType?: string; refId?: string };
         if ((ref.refType === undefined) !== (ref.refId === undefined)) {
-          return Promise.reject(Object.assign(new Error("refused"), { code: "VALIDATION_FAILED" }));
+          throw Object.assign(new Error("refused"), { code: "VALIDATION_FAILED" });
         }
-        if (control.blockedPhones.has(request.phoneE164)) return Promise.resolve("blocked");
+        if (control.blockedPhones.has(request.phoneE164)) return "blocked";
+        if (control.tokensFail) throw new Error("auth-security down");
         issued.push(request);
-        return Promise.resolve({ buttonToken: `tok${String(issued.length).padStart(20, "0")}` });
+        const buttonToken = `tok${String(issued.length).padStart(20, "0")}`;
+        await control.tokensWait;
+        return { buttonToken };
       },
     },
     links: { create: () => Promise.reject(new Error("no secure links in the unit tests")) },
