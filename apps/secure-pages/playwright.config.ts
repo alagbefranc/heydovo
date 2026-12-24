@@ -4,8 +4,9 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * E2E for apps/secure-pages (docs/TESTING.md; apps/secure-pages/CLAUDE.md "Tests"): every page at
  * phone width (390 px) and desktop width (1440 px), in Chromium, WebKit and Firefox. A machine with
- * only Chromium installed runs `pnpm test:e2e --project='chromium-*'`; CI installs WebKit and
- * Firefox for @playwright/test 1.63.0 (as apps/website).
+ * only Chromium installed runs `pnpm test:e2e --project='chromium-*'`; CI runs each browser in a
+ * job of its own by the first word of the project's name (.github/workflows/ci.yml): a new browser
+ * joins its matrix.
  *
  * The server is the production build on the Workers runtime (`pnpm build:worker`, then
  * `wrangler dev`), as the website's. The api-gateway and Turnstile are faked in the browser
