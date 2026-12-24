@@ -227,6 +227,44 @@ describe("the real configuration over RPC", () => {
     expect(res.status).toBe(400);
   });
 
+  it("the vendor's reads over RPC: a manager refused the statement and payouts; no zone without vendor-service", async () => {
+    const actor = {
+      kind: "vendor",
+      id: uuidv7(),
+      vendorId: uuidv7(),
+      role: "manager",
+      locationIds: [],
+      vendorStatus: "approved",
+      via: "portal",
+    };
+    const period = { from: "2026-12-01", to: "2026-12-31" };
+    for (const [method, input] of [
+      ["getVendorStatement", { actor, period, format: "json" }],
+      ["listVendorPayouts", { actor }],
+    ] as const) {
+      await expect(call("VendorPortalApi", method, input)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        status: 403,
+      });
+    }
+    await expect(
+      call("VendorPortalApi", "getVendorEarnings", { actor, period }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE", status: 503 });
+  });
+
+  it("wrangler.jsonc binds vendor-service's WalletApi, and only that, locally and on staging", () => {
+    expect(
+      [
+        ...wranglerText.matchAll(
+          /"service": "heydovo-vendor-service([^"]*)",\s*"entrypoint": "([^"]+)"/g,
+        ),
+      ].map((m) => [m[1], m[2]]),
+    ).toEqual([
+      ["", "WalletApi"],
+      ["-staging", "WalletApi"],
+    ]);
+  });
+
   it("fails closed when auth-security cannot answer: no hold, nothing logged of the input", async () => {
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((line: unknown) => {

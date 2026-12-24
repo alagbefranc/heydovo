@@ -51,6 +51,7 @@ Pseudonymisation, metric calculations on fixtures, late/duplicate events, retent
 
 | Event | Why |
 |---|---|
+| booking.confirmed, booking.completed, booking.cancelled, dispute.opened, dispute.resolved | Received since the owner's decision of 2026-12-23 (docs/CONTRACTS.md, "Changes for the menu import and the reports"); no fact or report of them is built yet. When one is, the free-text `reason` of booking.cancelled and the `approvalIds` of dispute.resolved are still never stored or logged |
 | consent.changed, flag.changed, settings.changed, message.received | No metric in the list uses them |
 | hold.created, hold.captured, hold.released, wallet.topped_up | Payment steps, not sales: the order's own events carry the amounts; there are no top-ups since D-089 |
 | order.collected, order.delivered | `order.completed` follows both |
@@ -78,7 +79,7 @@ No report returns a row about one person or one order. At low volume a day's tot
 
 ### Not computed
 
-Each needs a contract change (the owner's); none is approximated.
+Each needs a contract change (the owner's); none is approximated. The change of 2026-12-23 brings bookings, disputes and, on `order.completed`, the final amounts and the two times for the on-time rate, once order-booking-service sends them, and the read methods for admin-service (`analyticsServiceMethods`). Nothing here uses them yet.
 
 - **Net delivery subsidy per month**, and the delivery cost ratio: no event carries the booked courier fee, so rises within the cap, lower fees kept and extras paid by customers are all unseen. `overCap`'s rises are not the subsidy.
 - **All orders over the absorb cap**: `delivery.over_cap` does not list this service, so an order where the customer paid the extra, chose pickup or cancelled is not in `overCap`.

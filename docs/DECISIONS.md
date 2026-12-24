@@ -525,7 +525,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **Courier booking time** (D-041's open point): book the courier at vendor acceptance, with the pickup time set to the vendor's ready time, where Uber Direct supports a scheduled pickup [CONFIRM]; otherwise book at ready.
   3. **Command words** (follows D-039): the French shortcuts RAMASSAGE, PLUS and REPRENDRE are silent synonyms only, never shown to customers (low priority; the native-speaker check matters for templates, not these). CANCEL is not a shortcut: carriers may treat a lone CANCEL, END or QUIT as an opt-out, so a message that is only one of those words is handled as an opt-out where Telnyx or the carriers do, and Dovo then confirms what happened; "cancel my order" is not a keyword and goes to the agent; Dovo never asks anyone to type CANCEL. RCS: the sender of an inbound RCS message is treated like SMS (spoofable) unless Telnyx confirms senders are verified.
   4. **Database security pass** (docs/OPEN_ITEMS.md "Database"):
-     - Extensions: the mitigations are approved: every service sends single parameterised statements only; a scheduled check of the extension list and the `public` schema; point-in-time recovery. A Supabase support ticket asks to limit supautils' extension list to the privileged role.
+     - Extensions: the mitigations are approved: every service sends single parameterised statements only; a scheduled check of the extension list and the `public` schema; point-in-time recovery. A Supabase support ticket asks to limit supautils' extension list to the privileged role. (Changed by D-219, 2026-12-23: staging refuses it since supautils 4.0.1; the ticket only if production comes with an older version.)
      - A runtime role changing its own password or settings: network restrictions (Hyperdrive and CI only), the rotation job resetting passwords and settings, and the test are approved.
      - Supabase's platform roles reading every schema: accepted and recorded in docs/THREAT_MODEL.md; the dashboard login uses 2FA and is owner-only.
   5. **R2 backups:** option (a): a nightly copy of `docs` and `evidence` to a backup bucket, with a lifecycle that expires copies at the retention period; erasure deletes from both.
@@ -2595,6 +2595,62 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High. Fixed: a cleared alert said "nothing to do now" about a setting someone may have changed; the failed-read email did not say the checks were blind; a negative count was trusted.
 - **Doc aligned under D-052:** docs/ENV.md (OPS_KV).
 - **Files:** infra/workers/ops-monitor, infra/CLAUDE.md; services/messaging-gateway (its own PR); docs.
+
+### D-219 The extension gap is closed on staging, and its tests are strict there (2026-12-23)
+- **Found:** the staging database run of 2026-12-23 applied its migrations and passed every test, then failed because two tests kept as a known gap (a service's role creating or dropping an extension, D-059 item 4) now pass there. heydovo-staging has supautils 4.0.1, which refuses both; the pinned test image has 4.0.0, which does not.
+- **Decision (C):** the two tests are a known gap only where supautils is older than 4.0.1, and only on the throwaway test database. On a database of ours (`db-test.sh --existing`: staging, later production or a restored copy) an open gap fails the run, whatever the version. The image is raised when staging reports a newer one, so that CI keeps testing the Postgres staging has.
+- **Changes D-059 item 4 in one point, for the owner to see:** the Supabase support ticket is no longer asked for now, since staging refuses it already; it is needed only if production's project is created with an older version. The other mitigations stay (single parameterised statements, the daily check of the extension list, point-in-time recovery).
+- **Files:** scripts/db-test.sh, infra/db/tests/01_roles_and_schemas.sql, infra/CLAUDE.md, .github/workflows/infra.yml, docs (SECURITY, OPEN_ITEMS, THREAT_MODEL, TESTING, LAUNCH, PENDING).
+
+### D-220 A store's days end at midnight in its own timezone; statements and payouts for the owner alone (2026-12-23)
+- **Who decided:** the owner, 2026-12-23. The choices marked (C) are Claude's.
+- **Decision:**
+  1. The days of `getVendorEarnings` and `getVendorStatement` run from midnight to midnight in the store's own timezone, 23 or 25 hours on the days the clocks change. The answer says which timezone was used.
+  2. The refund figure on statements and earnings is what refunds took off the store's credit in the ledger, for every reason and every refund, in the month they were made on the store's calendar. Reporting only: payouts, balances and refunds are unchanged.
+  3. Statements and payouts are read by the store's owner alone: at api-gateway, in the wallet and, for payouts, in the database. Managers keep the week's sales, fee and earnings on Home, and the wallet refuses them any other period. Staff read none of it.
+- **Choices (C):**
+  - (C1) A store with locations in different timezones is cut in its first location's, the oldest one, for the whole store: a sale does not record its location in the wallet, and adding a location then never moves a past month. Today every store has one location.
+  - (C2) The wallet reads the timezone from vendor-service on each call and keeps no copy. If it cannot, the answer is `UNAVAILABLE`; it never falls back to UTC.
+  - (C3) A manager's earnings leave out `paidCents`, the total of payouts sent.
+  - (C4) The payout run and finance's ledger still cut UTC days: changing them changes when money is paid.
+  - (C5) "This week" for a manager is, on the store's calendar, 7 days back at most to tomorrow at most: what Home can send, with nothing of a past month beyond that.
+  - (C6) The wallet waits 1.5 seconds for vendor-service's answer and asks once: api-gateway gives the whole read 3 seconds and asks again itself.
+- **Consequences:** wallet-payments-service binds vendor-service's `WalletApi` (new `getVendorTimezone`); migration 0051 narrows the select policy on `wallet.payouts`. This replaces D-167 question 3's "owner and manager" for statements and payouts, and closes D-208's limit on UTC days. A payout's own dates are still UTC days, so its first and last hours can differ from the statement's month.
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium in the code (a manager could read any past month through the earnings), the rest Low. All fixed. Four questions for the owner are in docs/PENDING.md.
+- **Docs aligned under D-052:** docs/AUTH.md §7, docs/RLS_POLICIES.md, docs/ENV.md, docs/ALGORITHMS.md §12 and §13.
+- **Files:** packages/contracts, services/wallet-payments-service, services/vendor-service, services/api-gateway tests, infra/db/migrations/0051_wallet_payouts_owner.sql, infra/db/tests/28_wallet.sql, .github/workflows/deploy-staging.yml, docs.
+
+### D-221 The menu import and the reports: the contracts (2026-12-23)
+- **Question:** what must the contracts gain for the menu import and for the admin reports?
+- **Decision** (the owner, 2026-12-23): the eight import methods and `readMenuPage`; the seven report reads for admin-service; owner, finance and ops read reports, support does not; what reports count from is kept 25 months; analytics-service receives final order amounts, the two times for late orders, bookings and disputes. Additive only.
+- **Choices made in the build (C):**
+  1. (C) Limits as planned: 30 days a draft, 500 items and 10 photos an import, 30 photos a store a day, 100 rows and 50 published items a call. Added: at most 10 imports open at once a store (`startImport` answers CONFLICT).
+  2. (C) A price in a row or read from a photo travels only as printed text; the catalogue's code alone makes cents of it. A flagged item can never be `ready` or `published`: the schema refuses it.
+  3. (C) `confirm` ("this is right") covers `unusual_price` and `duplicate` only. A `restricted_word` item is held back until its words change, it is dropped, or the store names each matched word as a mistake (choice 18).
+  4. (C) A store can drop a draft item, and can say "this is a new item" when it was matched with the wrong product, so a wrong match never changes a live price. An import is finished when every item is published or dropped.
+  5. (C) Text is cleaned by the schema into one plain line: control, bidi, zero-width and tag characters are taken out, line breaks become spaces. Cost: a word in Persian or an Indic script can lose an invisible joiner.
+  6. (C) Drafts take longer text than listings (300 and 2,000 characters). A longer cell never fails the call: it is cut and the item flagged `too_long`; a price cell over 60 characters is `no_price`. A row needs a name or a price.
+  7. (C) The fields follow the kind: a product has no hourly rate or pricing type, a service no stock, brand, size, unit or tax type.
+  8. (C) A photo's items are all kept or none. Over 200 lines on one photo, or an answer cut short by its length, is `too_many_lines`; more than the import has room for is `import_full`.
+  9. (C) `startImport` takes the store's `defaults` (kind, category, tax type), which the plan's table did not list. The tax type never comes from the model, and defaults never touch an existing listing.
+  10. (C) `pdf` and `square` are named as sources and answer VALIDATION_FAILED until built.
+  11. (C) `readMenuPage` takes one JPEG of at most 3,000,000 bytes and the `vendorId`, to count spending per store (never sent to Telnyx). It has its own budget and switch, apart from the conversation relay's.
+  12. (C) `finalAmounts` is one optional object: all amounts or none, with no rule tying them together, because a refused event would stop the order from completing.
+  13. (C) `readyAt` and `promisedReadyAt` come on `order.completed`, not `order.ready`, because `order.ready` carries the pickup code.
+  14. (C) A report covers at most 366 days, the first and last counted, and its actor is owner, finance or ops: the schema refuses the rest. It starts at most 24 months back, which the service checks, so every day in it is still inside the 25 months.
+  15. (C) Reports are totals with no id, name or contact, but a total can be about one order or person when the period or store holds only one. No smallest count, for these three roles.
+  16. (C) Of the booking events analytics receives confirmed, completed and cancelled; of the dispute events, opened and resolved. It drops a cancellation's free-text `reason` and `approvalIds` on arrival, never stored or logged.
+  17. (C, D-119 item 4) The eight import methods (catalogue-quotes-service) and `readMenuPage` (messaging-gateway) are stubs that answer UNAVAILABLE until built. The one exception is analytics-service, for its seven report methods: the reports exist there as code, but it has no entrypoint yet and nothing is bound to it, so nothing can call them. Its next change adds the entrypoint.
+  18. (the owner, 2026-12-23) A store may say a match with the age-restricted words is a mistake ("root beer"), for an imported item (`saveImportItem`) and a typed product (`upsertProduct`), in the field `mistakenWords`. The item is no longer simply held back, and the record of who said so is kept.
+      - (C) It names each matched word. It is never part of `confirm`, a default, a row, a publish call or a file upload. A word that did not match is refused.
+      - (C) It holds for those words in the item's text as saved then. Another word, or changed text, is checked again, so "Root beer" renamed "Beer" is held back again; a new price asks nothing. It lifts no other hold.
+      - (C) Who: owner and managers, the roles that publish. The contract gives both the same rights on `publishImport`, `saveImportItem` and `upsertProduct`; staff members have none of them.
+      - The record: catalogue-quotes-service keeps the staff member (from the verified session), the time, the word and the item's name as it was then. (C) It is never changed and outlives the import's draft.
+      - Until built, the field is refused. No word of the list is in the contract; the list is still with the owner.
+- **Independent review (general and security, before the commit):** 14 points, none of them wrong, all fixed. The store's "mistake" answer (choice 18) came after it and was read by the coordinating session.
+- **Docs aligned under D-052:** docs/AUTH.md §7. SECURITY and THREAT_MODEL change with the pull requests that build each side.
+- **Status:** contract and refusals only; nothing calls it yet. The choices marked (C) are for the owner to see.
+- **Files:** packages/contracts, services/catalogue-quotes-service, services/messaging-gateway, services/analytics-service and services/api-gateway (tests), docs.
 
 ### D-222 A listing that cannot be embedded stops costing money (2026-12-23)
 - **Found** (the loop audit the owner asked for, 2026-12-23): catalogue-quotes-service tried a listing's embedding every 10 minutes for ever when it failed, about 577 paid calls in four days for one bad listing. Two runs at the same moment could pay for the same listing twice, and 20 bad listings could keep every other one waiting. No embedder is connected yet, so nothing has been paid.

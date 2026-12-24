@@ -15,6 +15,7 @@ import { createLogger } from "./lib/logger";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import { lookupRpc } from "./lookup";
+import { menuRpc } from "./menu";
 import { otpRpc } from "./otp";
 import { handleSend, reapSends } from "./outbound";
 import { handleClosed, unbuiltErasureTarget } from "./privacy";
@@ -44,6 +45,8 @@ import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
  *   agent-orchestrator alone. Each entrypoint exposes one method; the default export has none.
  * - RPC, D-142 item 1: `AuthSecurityCodeApi.sendOneTimeCode` (src/otp.ts), texts auth-security's
  *   one-time code, for auth-security alone.
+ * - RPC, the menu import (the owner, 2026-12-23): `CatalogueQuotesMenuApi.readMenuPage`
+ *   (src/menu.ts), for catalogue-quotes-service alone. Not built: it answers UNAVAILABLE.
  * - slice 5, on the same cron: the Telnyx drift check (src/settings.ts) and alert records in OPS_KV
  *   for ops-monitor (src/alerts.ts, D-118 item 2).
  * - slice 6, on the same cron: the daily retention job (src/retention.ts, docs/ALGORITHMS.md §22).
@@ -257,6 +260,17 @@ export class AgentOrchestratorRelayApi extends WorkerEntrypoint<Env> {
         alert: kvAlerter(this.env.OPS_KV, () => Date.now(), log),
       };
     });
+  }
+}
+
+/**
+ * catalogue-quotes-service alone (packages/contracts `readMenuPage.callers` and
+ * `MESSAGING_MENU_ENTRYPOINT`). Not built: it answers UNAVAILABLE (src/menu.ts, D-119 item 4), and
+ * infra/bindings/allow-list.json has no row for it, so no Worker can bind it yet.
+ */
+export class CatalogueQuotesMenuApi extends WorkerEntrypoint<Env> {
+  async readMenuPage(input: unknown, meta: unknown): Promise<unknown> {
+    return menuRpc(input, meta);
   }
 }
 

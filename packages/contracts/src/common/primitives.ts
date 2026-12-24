@@ -31,6 +31,12 @@ export const IsoUtc = z.iso.datetime().meta({ id: "IsoUtc" });
 /** A calendar date in the vendor's or user's local calendar, for example "2026-11-29". */
 export const IsoDate = z.iso.date().meta({ id: "IsoDate" });
 
+/** IANA timezone name, for example "America/Toronto". */
+export const Timezone = z
+  .string()
+  .regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/)
+  .max(64);
+
 /** Any well-formed UUID; the Worker template starts a fresh one when the incoming id is not. */
 export const CorrelationId = z.uuid().meta({ id: "CorrelationId" });
 

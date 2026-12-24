@@ -80,6 +80,6 @@ If the reporting rules apply: vendor-service collects each seller's legal name, 
 | Secret rotation: runbook per secret, one full rotation rehearsed | Claude + You | rehearsal done in staging |
 | Production Terraform: applied through CI with manual approval, no secrets in state | Claude + You | plan reviewed and applied |
 | Production hostnames: `vendors.heydovo.com` and `admin.heydovo.com`, the admin one behind Zero Trust (staging keeps the `-staging` names, D-054) (D-059) | Claude + You | both live, admin reachable only through Zero Trust |
-| Supabase support ticket: ask to limit supautils' extension list to the privileged role (D-059; docs/SECURITY.md, Database) | You | ticket filed, Supabase's answer kept here |
+| Production's Supabase project has supautils 4.0.1 or newer (it limits creating and dropping extensions to the privileged role; staging has it since 2026-12, D-219). Only if it does not: a support ticket asking for it (D-059; docs/SECURITY.md, Database) | Claude, then you | the database tests pass there, both extension tests included |
 | Supabase dashboard login: 2FA, owner-only (D-059) | You | checked for staging and production |
 | Telnyx voice assistant: no call recording, transcript retention set to the minimum Telnyx allows (D-059) [Q10]; each call's conversation deleted at Telnyx once our masked copy is stored (D-078) | You + Claude | set before step 21, the minimum kept here; the deletion tested at step 21 |

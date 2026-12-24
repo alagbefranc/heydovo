@@ -7,7 +7,7 @@ import {
   vendorServiceEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
-import { afterEach, beforeEach, describe, expect, inject, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import type { z } from "zod";
 
 import { uuidv7 } from "../../src/lib/ids";
@@ -15,6 +15,7 @@ import type { Integration } from "./global-setup";
 import {
   advance,
   at,
+  bindings,
   audit,
   call,
   DAY,
@@ -25,6 +26,7 @@ import {
   itemsOf,
   key,
   logged,
+  NOW,
   queueOf,
   sql,
   staff,
@@ -34,9 +36,9 @@ import {
 
 /**
  * The events admin-service consumes, through the real queue handler and Postgres (as
- * `svc_admin_app` under RLS). Faked (D-126 item 1): the producers' queues are not bound to this
- * service yet, so each event is built from packages/contracts and handed to the queue handler as
- * its producer's outbox would publish it.
+ * `svc_admin_app` under RLS). Each event is built from packages/contracts as its producer's outbox
+ * would publish it. "through the real local queues" sends them on the queues this Worker consumes;
+ * the other tests hand them to the queue handler, which shows what became of each message.
  */
 
 const setup: Integration = inject("integration");
@@ -482,7 +484,7 @@ describe.skipIf(setup.skip !== undefined)(
             target_type: "user",
             target_id: user,
             before: null,
-            after: { kind: "frozen" },
+            after: { kind: "frozen", occurredAt: NOW },
           },
         ]);
         expect(await itemsOf(user)).toEqual([]);
@@ -537,6 +539,20 @@ describe.skipIf(setup.skip !== undefined)(
         ]);
         expect(lines.filter((l) => l["level"] === "warn")).toMatchObject([
           { message: "payout.failed", vendorId, payoutId: payout.payoutId },
+        ]);
+      });
+
+      it("a line from an event that waited says when it happened, beside when it was recorded", async () => {
+        const caseId = uuidv7();
+        const def = walletPaymentsEvents["chargeback.closed"];
+        const waiting = envelope(def, { caseId, outcome: "lost", amountCents: 4_200 });
+        advance(12 * DAY);
+        await handle(waiting, queueOf(def));
+        const lines = await sql("select at, after from admin.audit_log where target_id = $1", [
+          caseId,
+        ]);
+        expect(lines).toMatchObject([
+          { at: new Date(at(12 * DAY)), after: { outcome: "lost", occurredAt: NOW } },
         ]);
       });
 
@@ -725,6 +741,46 @@ describe.skipIf(setup.skip !== undefined)(
           { reason: "frustration", ended_at: null },
         ]);
       });
+    });
+
+    it("through the real local queues: the inbox and both lanes reach their handlers", async () => {
+      const user = uuidv7();
+      const caseId = uuidv7();
+      const conversation = uuidv7();
+      await bindings.FROM_AUTH_SECURITY.send(
+        envelope(authSecurityEvents["security.block_set"], {
+          subjectType: "user",
+          subjectId: user,
+          kind: "frozen",
+          cause: "not_me",
+        }),
+      );
+      await bindings.FROM_WALLET.send(
+        envelope(walletPaymentsEvents["chargeback.closed"], {
+          caseId,
+          outcome: "lost",
+          amountCents: 4_200,
+        }),
+      );
+      await bindings.INBOX.send(
+        envelope(agentOrchestratorEvents["handoff.requested"], {
+          userId: user,
+          conversationId: conversation,
+          reason: "user_asked",
+        }),
+      );
+      await vi.waitFor(
+        async () => {
+          expect(await itemsOf(user)).toMatchObject([{ kind: "not_me", status: "open" }]);
+          expect(await audit(caseId)).toMatchObject([{ action: "chargeback.closed" }]);
+          expect(
+            await sql("select reason from admin.takeover_sessions where conversation_id = $1", [
+              conversation,
+            ]),
+          ).toEqual([{ reason: "user_asked" }]);
+        },
+        { timeout: 40_000, interval: 500 },
+      );
     });
   },
 );

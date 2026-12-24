@@ -32,20 +32,22 @@ const METHODS: Record<string, string> = {
   "auth-security-service":
     "createSecureLink consumeSecureLinks resolveLink startOtp verifyOtp setPin verifyPin verifyVaultPin startPinReset getSpendAllowance redeemApproval redeemVaultPass getVaultChangeState issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor startClientLink redeemClientLink getClientAccess endClientLink",
   "vendor-service":
-    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact getSetup saveSetup uploadDocument uploadApplicationDocument getDocumentFile",
+    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact getVendorTimezone getSetup saveSetup uploadDocument uploadApplicationDocument getDocumentFile",
   "catalogue-quotes-service":
-    "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices getVendorProduct getVendorService setProductStock uploadProductImage getProductImages",
+    "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices getVendorProduct getVendorService setProductStock uploadProductImage getProductImages startImport addImportRows addImportPage getImport listImports saveImportItem publishImport discardImport",
   "order-booking-service":
     "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink getFinalQuoteLink getFinalQuote answerFinalQuote",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
-  "messaging-gateway": "lookupNumber relayModel sendOneTimeCode",
+  "messaging-gateway": "lookupNumber relayModel sendOneTimeCode readMenuPage",
   "notification-service":
     "sendSecurityCode sendEmailConfirm sendClientLink savePushSubscription deletePushSubscription getPreferences setPreference",
   "delivery-service": "quote book cancel get",
   "reviews-disputes-service":
     "createReview replyToReview hideReview openDispute addDisputeMessage resolveDispute listVendorReviews",
   "admin-service": "listReviewItems assignReviewItem resolveReviewItem",
+  "analytics-service":
+    "getOrderReport getCustomerReport getOnboardingReport getConfirmationReport getVendorAnswerReport getRefundReport getOverCapReport",
   "mcp-connector-service": "listClients unlinkClient",
 };
 
@@ -75,9 +77,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("186 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(186);
-    expect(ALL_METHODS).toHaveLength(186);
+  it("203 RPC methods across 13 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(203);
+    expect(ALL_METHODS).toHaveLength(203);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

@@ -119,8 +119,15 @@ export function createMemoryStore() {
       },
       requiredDocuments: (kind) =>
         Promise.resolve(clone(s.required.filter((r) => r.vendorKind === kind))),
+      // Oldest first, then by id, as LOCATIONS_SQL.
       locations: (vendorId) =>
-        Promise.resolve(clone([...s.locations.values()].filter((l) => l.vendorId === vendorId))),
+        Promise.resolve(
+          clone(
+            [...s.locations.values()]
+              .filter((l) => l.vendorId === vendorId)
+              .sort((a, b) => +a.createdAt - +b.createdAt || (a.id < b.id ? -1 : 1)),
+          ),
+        ),
       location: (id) => Promise.resolve(clone(s.locations.get(id))),
       insertLocation: (row) => {
         s.locations.set(row.id, clone(row));

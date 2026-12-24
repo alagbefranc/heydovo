@@ -221,6 +221,9 @@ export const LEDGER_SQL = `select e.id::text as id, t.id as transaction_id, t.ki
 export const BALANCE_SQL = `select coalesce(sum(e.amount_cents), 0)::bigint as balance
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)`;
+export const VENDOR_REFUNDS_SQL = `select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3`;
 export const VENDORS_WITH_PAYABLE_SQL = `select distinct substr(account, 16) as vendor_id
   from wallet.ledger_entries where account like 'vendor\\_payable:%' and account > $1
   order by 1 limit $2`;
@@ -731,6 +734,14 @@ export function postgresTx(db: Queryable): Tx {
       ]),
     balance: async (account, at) =>
       (await field(z.object({ balance: Int }), BALANCE_SQL, [account, iso(at)])).balance,
+    vendorRefundCents: async (vendorId, from, to) =>
+      (
+        await field(z.object({ refunds: Int }), VENDOR_REFUNDS_SQL, [
+          `vendor_payable:${vendorId}`,
+          from.toISOString(),
+          to.toISOString(),
+        ])
+      ).refunds,
     vendorsWithPayable: async (after, limit) =>
       (
         await many(z.object({ vendor_id: z.string() }), VENDORS_WITH_PAYABLE_SQL, [

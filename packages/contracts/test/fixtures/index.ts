@@ -12,6 +12,7 @@ import { userServiceEventFixtures } from "./events/user-service";
 import { vendorServiceEventFixtures } from "./events/vendor-service";
 import { walletPaymentsEventFixtures } from "./events/wallet-payments-service";
 import { adminServiceRpcFixtures } from "./rpc/admin-service";
+import { analyticsServiceRpcFixtures } from "./rpc/analytics-service";
 import { authSecurityRpcFixtures } from "./rpc/auth-security-service";
 import { catalogueQuotesRpcFixtures } from "./rpc/catalogue-quotes-service";
 import { deliveryServiceRpcFixtures } from "./rpc/delivery-service";
@@ -56,6 +57,7 @@ interface MethodExamples {
 /** Valid and invalid examples of every method's input and output, by service and method name. */
 export const RPC_FIXTURES: Record<string, Record<string, MethodExamples>> = {
   "admin-service": adminServiceRpcFixtures,
+  "analytics-service": analyticsServiceRpcFixtures,
   "auth-security-service": authSecurityRpcFixtures,
   "catalogue-quotes-service": catalogueQuotesRpcFixtures,
   "delivery-service": deliveryServiceRpcFixtures,

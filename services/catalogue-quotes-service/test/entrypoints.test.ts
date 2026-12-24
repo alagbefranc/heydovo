@@ -33,13 +33,21 @@ const EXPECTED: Record<string, readonly string[]> = {
   OrderBookingApi: ["getProducts", "getService"],
   AdminApi: ["getRankingWeights"],
   VendorPortalApi: [
+    "addImportPage",
+    "addImportRows",
     "bulkUpload",
+    "discardImport",
+    "getImport",
     "getProductImages",
     "getVendorProduct",
     "getVendorService",
+    "listImports",
     "listVendorProducts",
     "listVendorServices",
+    "publishImport",
+    "saveImportItem",
     "setProductStock",
+    "startImport",
     "submitQuote",
     "uploadProductImage",
     "upsertProduct",
@@ -361,6 +369,21 @@ describe("the real configuration over RPC", () => {
       code: "VALIDATION_FAILED",
       status: 400,
     });
+  });
+
+  it("the menu import, not built, answers UNAVAILABLE to the vendor portal", async () => {
+    const actor = {
+      kind: "vendor",
+      id: uuidv7(),
+      vendorId: uuidv7(),
+      role: "owner",
+      locationIds: [],
+      vendorStatus: "approved",
+      via: "portal",
+    };
+    await expect(
+      call("VendorPortalApi", "getImport", { actor, importId: uuidv7() }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE", status: 503 });
   });
 
   it("fails closed without vendor-service or a database, logging no input", async () => {

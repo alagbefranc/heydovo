@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(247);
+select plan(266);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -23,6 +23,7 @@ select plan(247);
 \set card_2 00000000-0000-7000-8000-00000000c832
 \set tx_1 00000000-0000-7000-8000-00000000c841
 \set tx_2 00000000-0000-7000-8000-00000000c842
+\set tx_3 00000000-0000-7000-8000-00000000c843
 \set refund_1 00000000-0000-7000-8000-00000000c851
 \set refund_2 00000000-0000-7000-8000-00000000c852
 \set refund_3 00000000-0000-7000-8000-00000000c853
@@ -1027,6 +1028,44 @@ select is(pg_temp.w($sql$select id, vendor_id, period_from::text as period_from,
     and ($5::uuid is null or id < $5)
   order by id desc limit $6$sql$, :'as_w', array[:'vendor_v', null, null, null, null, '50']), '[]'::jsonb,
   'another vendor lists none of them');
+-- The store's owner alone reads payouts, of an approved, paused or closed store (0051).
+select is(jsonb_array_length(pg_temp.w('select id from wallet.payouts where vendor_id = $1',
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', :'vendor_v', 'vendor_role', c.role, 'vendor_status', c.status),
+    array[:'vendor_v'])), c.rows, format('payouts: the %s of a store %s reads %s', c.role, c.status, c.rows))
+from (values ('owner', 'approved', 1), ('owner', 'paused', 1), ('owner', 'closed', 1),
+  ('owner', 'pending', 0), ('manager', 'approved', 0), ('manager', 'paused', 0),
+  ('manager', 'closed', 0), ('staff', 'approved', 0)) as c(role, status, rows);
+-- What a manager keeps: the sales behind the week's earnings, and the store's payable.
+select is(jsonb_array_length(pg_temp.w('select id from wallet.holds where vendor_id = $1 and captured_at is not null',
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', :'vendor_v', 'vendor_role', 'manager', 'vendor_status', 'approved'),
+    array[:'vendor_v'])), 1, 'a manager still reads the store''s sales');
+-- The store's refund figure (the owner, 2026-12-23): what refunds took off its payable, no other posting.
+select is(pg_temp.w($sql$insert into wallet.ledger_transactions (id, kind, ref_type, ref_id,
+  entry_key, created_at) values ($1, $2, $3, $4, $5, $6)
+  on conflict (entry_key) do nothing returning id$sql$, :'sys',
+  array[:'tx_3', 'refund', 'order', :'order_1', 'refund:order:probe3', now()::text]) -> 0 ->> 'id', :'tx_3',
+  'a refund''s posting');
+select is(pg_temp.w($sql$insert into wallet.ledger_entries (transaction_id, account, amount_cents)
+  select $1, l.account, l.amount_cents
+  from jsonb_to_recordset($2::jsonb) as l(account text, amount_cents bigint)$sql$, :'sys', array[:'tx_3', jsonb_build_array(
+    jsonb_build_object('account', 'vendor_payable:' || :'vendor_v', 'amount_cents', 1900),
+    jsonb_build_object('account', 'refund_expense', 'amount_cents', 691),
+    jsonb_build_object('account', 'stripe_clearing', 'amount_cents', -2591))::text]),
+  '3'::jsonb, '... 1900 of its 2591 from the store');
+select is(pg_temp.w($sql$select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3$sql$,
+    jsonb_build_object('actor_kind', 'vendor', 'vendor_id', c.vendor, 'vendor_role', c.role, 'vendor_status', c.status),
+    array['vendor_payable:' || :'vendor_v', (now() + c.starts)::text, (now() + c.starts + interval '1 day')::text]) -> 0 ->> 'refunds',
+  c.refunds, format('VENDOR_REFUNDS_SQL: %s', c.what))
+from (values (:'vendor_v', 'owner', 'approved', interval '-1 hour', '1900', 'the owner reads the store''s share'),
+  (:'vendor_v', 'manager', 'approved', interval '-1 hour', '1900', 'so does a manager (the week on Home)'),
+  (:'vendor_v', 'owner', 'closed', interval '-1 hour', '1900', 'and a closed store''s owner (D-047)'),
+  (:'vendor_v', 'staff', 'approved', interval '-1 hour', '0', 'staff read none'),
+  (:'vendor_v', 'owner', 'pending', interval '-1 hour', '0', 'nor a vendor not yet approved'),
+  (:'vendor_w', 'owner', 'approved', interval '-1 hour', '0', 'nor another store'),
+  (:'vendor_v', 'owner', 'approved', interval '-2 days', '0', 'a period before it has none'))
+  as c(vendor, role, status, starts, refunds, what);
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format('delete from wallet.payouts where id = %L', :'payout_1')),
   '42501', 'a payout is never deleted');
@@ -1078,6 +1117,9 @@ select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_
   'the money records stay (financial records)');
 
 -- Every statement of src/db.ts prepares as svc_wallet_app ----------------------------------------------
+select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(e.amount_cents), 0)::bigint as refunds
+  from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
+  where e.account = $1 and t.kind = 'refund' and t.created_at >= $2 and t.created_at <= $3$sql$)), 'array', 'VENDOR_REFUNDS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(e.amount_cents), 0)::bigint as balance
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)$sql$)), 'array', 'BALANCE_SQL prepares');
