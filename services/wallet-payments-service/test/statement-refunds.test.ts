@@ -196,6 +196,14 @@ describe("a store's refund figure is what refunds took off its credit (the owner
           ? { approvalIds: [t.auth.staffApprove("staff-1", { action: "refund", ...bound })] }
           : {}),
       };
+      if (reasonKind === "no_courier" || reasonKind === "no_courier_pickup") {
+        // In the contract, not taken yet (D-241): refused, so it takes nothing from anybody.
+        await expect(t.h.refund(input, meta())).rejects.toMatchObject({
+          code: "VALIDATION_FAILED",
+        });
+        expect(moved(t, ["refund"]), reasonKind).toBe(0);
+        continue;
+      }
       await (gift.includes(reasonKind) ? t.h.refundAdmin : t.h.refund)(input, meta());
       const taken = fault.includes(reasonKind) ? 2000 : gift.includes(reasonKind) ? 0 : 1467;
       expect(moved(t, ["refund"]), reasonKind).toBe(taken);

@@ -1230,6 +1230,9 @@ export async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
+  // shortcut: staff's "no courier" cancel (D-241) is in the contract, not built: refused, never taken
+  // for the ordinary cancel below, which keeps the prepared items' price from the customer.
+  if (input.cause !== undefined) throw refuse("UNAVAILABLE");
   // A booking's id: its own rules (§12 trades; src/bookings.ts).
   const isBooking = await deps.store.tx(
     SYSTEM,

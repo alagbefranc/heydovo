@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -86,5 +88,16 @@ describe("erasure (docs/ALGORITHMS.md §22)", () => {
   it("the catalogue is told when an account closes and answers: it holds quote requests (D-212)", () => {
     expect(consumers).toContain("catalogue-quotes-service");
     expect(answers).toContain("catalogue-quotes-service");
+  });
+
+  it("the Muse connector is on the list only once it is a Worker that can answer (D-241)", () => {
+    // It holds nothing and answers nobody until it is built, so an erasure that waited for it would
+    // never complete. The day it has a Worker config it holds links and tokens: put it back on both
+    // lists (and in docs/ALGORITHMS.md §22) in that change.
+    const worker = new URL(
+      "../../../services/mcp-connector-service/wrangler.jsonc",
+      import.meta.url,
+    );
+    expect(consumers.includes("mcp-connector-service")).toBe(existsSync(worker));
   });
 });

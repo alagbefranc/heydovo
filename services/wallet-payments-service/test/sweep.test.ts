@@ -235,7 +235,8 @@ describe("links the sweep cannot settle never hold back the ones after them", ()
         await expiredLink(t, {
           status: "processing",
           id: await stableId(`sweep-test:stuck:${String(i)}`),
-          expiresAt: t.now() - 60 * MIN + i * 1000,
+          // Still in their first hour through every run below, so each run may read any of them.
+          expiresAt: t.now() - 45 * MIN + i * 1000,
         }),
       );
     }
@@ -260,6 +261,134 @@ describe("links the sweep cannot settle never hold back the ones after them", ()
     expect(stripeStatus(t, waiting.intent.id)).toBe("canceled");
     expect(read.size).toBe(61);
     for (const { row } of stuck) expect(linkStatus(t, row.id)).toBe("open");
+  });
+});
+
+describe("a link not settled an hour past its expiry is read every 15 minutes (D-243, item 31 (b))", () => {
+  /** One run a minute, at the cron's scheduled time; how many times Stripe was asked in each. */
+  async function runs(t: Harness, minutes: number, onMinute?: (minute: number) => void) {
+    const reads: number[] = [];
+    for (let i = 0; i < minutes; i++) {
+      t.advance(MIN);
+      onMinute?.(i + 1);
+      const before = t.stripe.linkReads.length;
+      await t.h.sweepLinks(uuidv7(), t.now());
+      reads.push(t.stripe.linkReads.length - before);
+    }
+    return reads;
+  }
+  const lines = (t: Harness, message: string) =>
+    t.logs
+      .map((l) => JSON.parse(l) as { level: string; message: string })
+      .filter((l) => l.message === message)
+      .map((l) => l.level);
+
+  it("read every minute for an hour, then every 15 minutes for as long as it is unsettled: 152 times in its first day, not 1,440; staff hear at each", async () => {
+    const t = harness();
+    // Its expiry 20 seconds into a minute: the spacing counts whole minutes of the cron's.
+    await expiredLink(t, { status: "processing", expiresAt: t.now() + 20_000 });
+    const reads = await runs(t, 1440);
+    expect(reads.slice(0, 60)).toEqual(Array.from({ length: 60 }, () => 1));
+    const later = reads.flatMap((n, i) => (n === 0 || i < 60 ? [] : [i + 1]));
+    expect(later.slice(0, 4)).toEqual([61, 76, 91, 106]);
+    expect(new Set(later.slice(1).map((m, i) => m - (later[i] ?? 0)))).toEqual(new Set([15]));
+    expect(t.stripe.linkReads).toHaveLength(152);
+    expect(lines(t, "link sweep waits")).toEqual(Array.from({ length: 152 }, () => "error"));
+  });
+
+  it("a failing one is told at error in the first minute past the hour, as before, then at each read", async () => {
+    const t = harness();
+    await expiredLink(t, { status: "processing", expiresAt: t.now() + 20_000 });
+    const levels: string[][] = [];
+    await runs(t, 91, () => {
+      t.stripe.failNext("readLinkIntent", "invalid", "resource_missing");
+    });
+    levels.push(lines(t, "link sweep skipped one"));
+    expect(levels[0]).toEqual([
+      ...Array.from({ length: 60 }, () => "warn"),
+      "error",
+      "error",
+      "error",
+    ]);
+  });
+
+  it("it still settles: an authorisation Stripe shows hours later is held within 15 minutes, once", async () => {
+    const t = harness();
+    const { row, intent } = await expiredLink(t, { status: "processing" });
+    await runs(t, 5 * 60 + 7);
+    expect(holdsOf(t, row.refId)).toEqual([]);
+    t.stripe.putLinkIntent({
+      ...intent,
+      status: "requires_capture",
+      amountCapturableCents: AMOUNT,
+      authorisedAt: +row.expiresAt - MIN,
+    });
+    await runs(t, 15);
+    expect(linkStatus(t, row.id)).toBe("paid");
+    expect(holdsOf(t, row.refId)).toEqual([
+      expect.objectContaining({ id: row.holdId, kind: "link_auth", status: "held" }),
+    ]);
+    expect(eventsFor(t, "payment.succeeded", row.refId)).toHaveLength(1);
+  });
+
+  it("one that must go back, Stripe refusing for six days: released before the card authorisation lapses", async () => {
+    const t = harness();
+    const authorisedAt = t.now();
+    const { row, intent } = await expiredLink(t, {
+      status: "requires_capture",
+      authorisedAt, // after the link's expiry: it cannot be held
+    });
+    const lapses = authorisedAt + 7 * DAY_MS;
+    t.advance(6 * DAY_MS + 23 * 60 * MIN);
+    await runs(t, 40, () => {
+      t.stripe.failNext("cancelPaymentIntent", "invalid");
+    });
+    expect(linkStatus(t, row.id)).toBe("open");
+    expect(lines(t, "link sweep skipped one")).toContain("error");
+    // Stripe answers again 20 minutes before the lapse.
+    t.stripe.clearFailures();
+    await runs(t, 15);
+    expect(t.now()).toBeLessThan(lapses);
+    expect(stripeStatus(t, intent.id)).toBe("canceled");
+    expect(linkStatus(t, row.id)).toBe("expired");
+    expect(holdsOf(t, row.refId)).toEqual([]);
+  });
+
+  it("links waiting for their minute take no place in the 50 a run reads, and are each read when it comes", async () => {
+    const t = harness();
+    // 120 links hours old, their minutes spread over the 15; their ids sort before the new one's.
+    for (let i = 0; i < 120; i++) {
+      await expiredLink(t, {
+        status: "processing",
+        id: await stableId(`sweep-test:old:${String(i)}`),
+        expiresAt: t.now() - 3 * 60 * MIN - i * MIN,
+      });
+    }
+    const fresh = await expiredLink(t, {
+      status: "requires_payment_method",
+      id: "ffffffff-ffff-7fff-bfff-ffffffffffff",
+    });
+    const reads = await runs(t, 15);
+    expect(linkStatus(t, fresh.row.id)).toBe("expired");
+    // The new one in the first run; the 120 old ones once each, 8 a run.
+    expect(reads).toEqual([9, ...Array.from({ length: 14 }, () => 8)]);
+    expect(new Set(t.stripe.linkReads).size).toBe(121);
+  });
+
+  it("the minute is the cron's own, so a run a few seconds early or late neither skips a link nor reads it twice", async () => {
+    const t = harness();
+    await expiredLink(t, { status: "processing", expiresAt: t.now() - 180 * MIN });
+    const start = t.now();
+    let clock = start;
+    for (let i = 1; i <= 30; i++) {
+      const at = start + i * MIN;
+      // The run itself starts 10, 20 or 65 seconds after its scheduled minute.
+      const real = at + ([10, 65, 20][i % 3] ?? 0) * 1000;
+      t.advance(real - clock);
+      clock = real;
+      await t.h.sweepLinks(uuidv7(), at);
+    }
+    expect(t.stripe.linkReads).toHaveLength(2);
   });
 });
 

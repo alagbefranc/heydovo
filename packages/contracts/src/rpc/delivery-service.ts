@@ -128,10 +128,17 @@ export const deliveryServiceMethods = defineMethods("delivery-service", {
       etaAt: IsoUtc.optional(),
       trackingUrl: HttpsUrl.optional(),
     }),
-    errors: ["QUOTE_EXPIRED", "NO_COVERAGE", "NOT_FOUND", "CONFLICT", "UNAVAILABLE"],
+    errors: [
+      "QUOTE_EXPIRED",
+      "NO_COVERAGE",
+      "COURIER_REFUSED",
+      "NOT_FOUND",
+      "CONFLICT",
+      "UNAVAILABLE",
+    ],
     sensitive: ["courier"],
     shape: "mixed",
-    note: "`CONFLICT` when the order already has a delivery (order_id is unique). An expired quote is refused with QUOTE_EXPIRED; order-booking re-quotes (§19). Without `courier` (the store's name and public phone, the customer's first name and phone, the items) nothing is booked: UNAVAILABLE. A retry with the same key is matched on the order and the quote only, so `courier` read again (other order, an edited name) still gets the kept answer. `trackingUrl` goes to the agent's code for templates, never to the model (D-128 item 3).",
+    note: "`CONFLICT` when the order already has a delivery (order_id is unique). An expired quote is refused with QUOTE_EXPIRED; order-booking re-quotes (§19). Without `courier` (the store's name and public phone, the customer's first name and phone, the items) nothing is booked: UNAVAILABLE. A retry with the same key is matched on the order and the quote only, so `courier` read again (other order, an edited name) still gets the kept answer. COURIER_REFUSED (D-241): the courier service refused the request itself and booked nothing, so order-booking counts it as a refusal, as NO_COVERAGE; an outage or a lost answer stays UNAVAILABLE. Not answered until delivery-service's own change, which follows order-booking's. `trackingUrl` goes to the agent's code for templates, never to the model (D-128 item 3).",
   },
 
   cancel: {

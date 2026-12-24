@@ -256,6 +256,19 @@ const D136 =
 const vendorDoor = viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] });
 const vendorErrors = ["INVALID_TRANSITION", "NOT_FOUND", "FORBIDDEN"] as const;
 
+/** `cancel` without staff's `cause`: all that Meta Muse's own shape of it is built on. */
+const CancelInput = z.strictObject({
+  refId: Uuid,
+  by: CancelledBy,
+  reason: text(300),
+  /**
+   * false: only work out the refund, so it can be shown first. true: cancel. Designed: the
+   * `cancel` tool must show the refund amount before the customer confirms.
+   */
+  confirm: z.boolean(),
+  idempotencyKey: IdempotencyKey,
+});
+
 export const orderBookingMethods = defineMethods("order-booking-service", {
   createDraft: {
     kind: "write",
@@ -438,16 +451,19 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
   cancel: {
     kind: "write",
     callers: ["agent-orchestrator", "admin-service"],
-    input: z.strictObject({
-      refId: Uuid,
-      by: CancelledBy,
-      reason: text(300),
+    input: CancelInput.extend({
       /**
-       * false: only work out the refund, so it can be shown first. true: cancel. Designed: the
-       * `cancel` tool must show the refund amount before the customer confirms.
+       * Additive (D-241), staff alone: no courier can be had for a READY delivery. Everything goes
+       * back to the customer (`keptCents` 0, refund reason `no_courier`) and Hey Dovo pays the store
+       * for the prepared items. Only once the customer was sent the `delivery.no_courier` offer and no
+       * courier is booked: INVALID_TRANSITION before that, so it is never a way to give back an order
+       * a courier can still take. Without it, a staff cancel of a READY order keeps the prepared items'
+       * price from the customer, as before.
        */
-      confirm: z.boolean(),
-      idempotencyKey: IdempotencyKey,
+      cause: z.literal("no_courier").optional(),
+    }).refine((input) => input.cause === undefined || input.by === "staff", {
+      message: "Only staff may cancel because no courier can be had",
+      path: ["cause"],
     }),
     /** `keptCents` is what the customer does not get back (§12). */
     output: z.object({
@@ -465,7 +481,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: ["INVALID_TRANSITION", "NOT_FOUND"],
     sensitiveOutput: ["cancelUrl"],
     shape: "mixed",
-    note: "D-166 items 6, 16, 17 for bookings: free (a full refund) at least 24 hours before the slot, or for a booking made less than 24 hours ahead until the pro sets off; otherwise late: nothing back, the pro gets the call-out less commission, Hey Dovo keeps the service fee. A customer's late cancel goes through the `late_cancel` page (`cancelUrl`), never this call; staff (`by: staff`) and the system still cancel here. `cancelUrl` is a live link: agent-orchestrator's code texts it (never the model), and mcp-connector-service drops `cancelUrl` from what it gives Meta Muse, which tells the customer Dovo will text them a link (D-169 L6).",
+    note: "D-166 items 6, 16, 17 for bookings: free (a full refund) at least 24 hours before the slot, or for a booking made less than 24 hours ahead until the pro sets off; otherwise late: nothing back, the pro gets the call-out less commission, Hey Dovo keeps the service fee. A customer's late cancel goes through the `late_cancel` page (`cancelUrl`), never this call; staff (`by: staff`) and the system still cancel here. `cancelUrl` is a live link: agent-orchestrator's code texts it (never the model), and mcp-connector-service drops `cancelUrl` from what it gives Meta Muse, which tells the customer Dovo will text them a link (D-169 L6). `cause: no_courier` (D-241) is staff's alone, for a READY delivery with no courier booked: INVALID_TRANSITION on anything else, a booking included. Until order-booking's own change it is UNAVAILABLE and nothing is cancelled, never an ordinary cancel, which would keep money from the customer.",
   },
 
   switchFulfilment: {
@@ -622,7 +638,8 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   chooseOverCapOption: {
     kind: "write",
-    // The customer's reply to the over-cap message, matched in code by agent-orchestrator (a button id
+    // The customer's reply to the over-cap message, or to `delivery.no_courier` (D-241: the same two
+    // choices with the same results), matched in code by agent-orchestrator (a button id
     // or the words PICKUP / CANCEL), never by the model.
     callers: ["agent-orchestrator"],
     input: z.strictObject({
@@ -639,7 +656,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     output: z.object({ ref: OrderRef, status: OrderStatus, refundCents: Cents }),
     errors: ["INVALID_TRANSITION", "NOT_FOUND"],
     shape: "designed",
-    note: "Needs a READY → READY_FOR_PICKUP transition, which docs/ALGORITHMS.md §5 does not have yet.",
+    note: "Needs a READY → READY_FOR_PICKUP transition, which docs/ALGORITHMS.md §5 does not have yet. Also answers `delivery.no_courier` (D-241), its refunds then with the reason `no_courier` (cancel) or `no_courier_pickup`; INVALID_TRANSITION when the order has no open offer (a courier booked meanwhile closes it), and for that one until order-booking's own change.",
   },
 
   requestExtraConfirmation: {
@@ -873,7 +890,7 @@ export const orderBookingMcpMethods = defineMethods("order-booking-service", {
 
   cancel: {
     ...atMcpDoor(orderBookingMethods.cancel),
-    input: orderBookingMethods.cancel.input.safeExtend({ ...onBehalf, by: z.literal("user") }),
+    input: CancelInput.extend({ ...onBehalf, by: z.literal("user") }),
     note: `${OWN_ORDERS_ONLY} Always as the customer. \`confirm: true\` cancels only for a full refund (§24): a booking's late cancel answers \`cancelUrl\`, which goes only to \`sendClientLink\`, and an order's cancel that would keep money is INVALID_TRANSITION until its own page exists.`,
   },
 });
