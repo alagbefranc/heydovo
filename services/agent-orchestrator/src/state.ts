@@ -55,7 +55,11 @@ export interface ConversationState {
   /** Increases by one for every message in or out. */
   seq: number;
   locale: Locale;
-  /** Recent model-visible history (no system message): masked, scrubbed, untrusted parts wrapped. */
+  /**
+   * Recent model-visible history (no system message): masked, scrubbed, untrusted parts wrapped.
+   * What the customer wrote while a person had the conversation is in it, in order, for that person
+   * to read; to the model it is only background (src/prompt.ts `staffTurn`, D-246).
+   */
   history: RelayMessage[];
   /** When each history message was added (ms), for the 12-month retention (§22). */
   historyAt?: number[];
@@ -67,7 +71,7 @@ export interface ConversationState {
   handles: Record<string, string>;
   /** Product id → its price and store from the latest search: a quote's order value (D-128). */
   prices?: Record<string, { priceCents: number; locationId: string; vendorId: string }>;
-  /** A person has taken over: no model, no reply from Dovo. */
+  /** A person has taken over: no model, no reply from Dovo; what the customer writes is kept. */
   handoff: boolean;
   /** When the handoff started (ms), and for which user: the timeout ends it (src/turn.ts). */
   handoffSince?: number;

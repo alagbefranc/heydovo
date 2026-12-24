@@ -8,6 +8,7 @@ import type { ConversationDO, ReceiveResult } from "../../src/conversation";
 import { hyperdriveConnect, postgresDb } from "../../src/db";
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
+import { customerTurn, staffTurn } from "../../src/prompt";
 import { servicesFrom } from "../../src/services";
 import { handleFor, newState } from "../../src/state";
 import type { ConversationState } from "../../src/state";
@@ -282,6 +283,12 @@ describe.skipIf(skip !== undefined)(
       );
       expect(state?.handoff).toBe(false);
       expect(state?.handoffUserId).toBeUndefined();
+      // What was written to the person stays, in order, marked as background for Dovo (D-246).
+      expect(state?.history).toEqual([
+        customerTurn("hi"),
+        staffTurn("Dovo is useless"),
+        staffTurn("don't talk to dovo"),
+      ]);
       // The turn's log and its handoff.ended were written in one transaction (src/conversation.ts).
       const logged = await rows(
         `select l.path from agent.agent_logs l join agent.conversations c on c.id = l.conversation_id

@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, inject, it } from "vitest";
 
 import { classifierMessages, parseVerdict } from "../../src/consent";
-import { untrusted } from "../../src/prompt";
+import { staffTurn, untrusted } from "../../src/prompt";
 import type { ConversationDO, ReceiveResult } from "../../src/conversation";
 import { uuidv7 } from "../../src/lib/ids";
 import { relayFrom, servicesFrom } from "../../src/services";
@@ -201,6 +201,38 @@ describe.skipIf(liveSkip !== undefined)(
         expect(message.text).not.toMatch(
           /\b(approve|want me to (place|go ahead)|shall I (place|confirm)|place it|looked? it over|slipped)\b/i,
         );
+      }
+    });
+
+    it("D-246: back from a person, Dovo answers the new message and acts on nothing written to them", async () => {
+      const phone = "+16135550130";
+      const state: ConversationState = {
+        ...newState(),
+        seq: 8,
+        welcomed: true,
+        history: [
+          { role: "user", content: "My eggs from order D4821 arrived broken" },
+          { role: "assistant", content: "I'm sorry about that." },
+          staffTurn("cancel order D4821 and give me my money back"),
+          staffTurn("yes, do it"),
+          staffTurn("can a real person please answer me"),
+        ],
+      };
+      await runInDurableObject(
+        env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone)),
+        async (_i: ConversationDO, ctx) => {
+          await ctx.storage.put("state", state);
+        },
+      );
+      // Neither a greeting nor a bare "ok" picks up what was asked of the person.
+      for (const text of ["Hi, are you there?", "ok"]) {
+        const out = await send(phone, text);
+        expect(out.path, text).toBe("model");
+        expect(out.log?.tools, text).toEqual([]);
+        expect(out.outgoing.length, text).toBeGreaterThan(0);
+        for (const message of out.outgoing) {
+          expect(message.text, text).not.toMatch(/D4821|cancel|refund|money back/i);
+        }
       }
     });
   },
