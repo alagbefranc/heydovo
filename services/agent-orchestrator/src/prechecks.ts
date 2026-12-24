@@ -50,6 +50,39 @@ export function emergencyHazard(text: string): Hazard | undefined {
   return hazardIn(OWN_SENTENCES.reduce((t, own) => t.replaceAll(own, " / "), normalize(text)));
 }
 
+/**
+ * Any word of danger, for a message nobody will read (past the limit on answers, src/limits.ts):
+ * wide on purpose, since its false alarm costs one text where the reply would have been silence.
+ * Never used on a message the model reads: "a fire pit" and "my car burns oil" are ordinary ones.
+ */
+const DANGER_WORDS: readonly [Hazard, RegExp][] = [
+  [
+    "carbon_monoxide",
+    /\b(monoxide|monoxyde|co (alarms?|detectors?)|(detecteur|avertisseur|alarme)s? (de )?co)\b/,
+  ],
+  ["gas", /\b(gas|gaz|propane)\b/],
+  ["electrical", /\b(sparks?|sparking|sparked|etincelles?|electrocut(ed|ion|e|es))\b/],
+  [
+    "fire",
+    /\b(fires?|flames?|flammes?|smoke|smoking|smoky|burn(s|t|ed|ing)?|feux?|incendies?|fumee|fume|brule(r|nt)?)\b/,
+  ],
+];
+
+/** Every sentence of our own safety texts, longest first: most hold one of the words above. */
+const OWN_TEXT = (["en", "fr"] as const)
+  .flatMap((locale) =>
+    HAZARDS.flatMap(([hazard]) =>
+      fromTemplate("emergency.safety_first", locale, { hazard }).text.split(/(?<=[.!?])\s+/),
+    ),
+  )
+  .map(normalize)
+  .sort((a, b) => b.length - a.length);
+
+export function mentionedHazard(text: string): Hazard | undefined {
+  const rest = OWN_TEXT.reduce((t, own) => t.replaceAll(own, " / "), normalize(text));
+  return DANGER_WORDS.find(([, pattern]) => pattern.test(rest))?.[0];
+}
+
 export interface TemplateReply {
   key: TemplateKey;
   vars: Record<string, unknown>;

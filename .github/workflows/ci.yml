@@ -81,6 +81,9 @@ jobs:
       - name: vendor-service with Supabase Auth
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/vendor-service test:integration
+      - name: notification-service's inbox with vendor-service and user-service
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/notification-service test:integration
       - name: admin-service with its database
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/admin-service test:integration
@@ -92,6 +95,9 @@ jobs:
       - name: analytics-service's facts and reports
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/analytics-service test:integration
+      - name: messaging-gateway erasing a closed account, with user-service
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/messaging-gateway test:integration
       - name: ops-monitor's look at the outboxes
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/ops-monitor test:integration

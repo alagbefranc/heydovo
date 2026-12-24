@@ -131,9 +131,15 @@ export function createMemoryStore(now: () => number = Date.now) {
           s.alerts.some((a) => a.orderId === orderId) || s.tombstones.has(`order:${orderId}`),
         ),
       alertFor: (orderId) => Promise.resolve(s.alerts.find((a) => a.orderId === orderId)),
+      markReadyPrompted(orderId, at) {
+        const alert = s.alerts.find(
+          (a) => a.orderId === orderId && a.readyPromptedAt === undefined,
+        );
+        if (alert !== undefined) alert.readyPromptedAt = at;
+        return Promise.resolve(alert !== undefined);
+      },
       // The paths below run only against the real Postgres (test/integration, D-126): no
       // in-memory copy of them, so a unit test that reaches one fails loudly.
-      markReadyPrompted: notInMemory,
       savePushSubscription: notInMemory,
       deletePushSubscription: notInMemory,
       pushTargets: notInMemory,
@@ -168,19 +174,28 @@ export function createMemoryStore(now: () => number = Date.now) {
 
   // One transaction at a time, as the advisory lock and the unique key make them in Postgres.
   let queue: Promise<unknown> = Promise.resolve();
+  let open = false;
 
   const store: Store = {
     tx(_actor, work) {
       const run = queue.then(async () => {
         const draft = clone(state);
-        const result = await work(txFor(draft));
-        state = draft;
-        return result;
+        open = true;
+        try {
+          const result = await work(txFor(draft));
+          state = draft;
+          return result;
+        } finally {
+          open = false;
+        }
       });
       queue = run.catch(() => undefined);
       return run;
     },
   };
 
-  return { store, state: () => state, faults, locks };
+  /** Whether a transaction (a database connection, in Postgres) is held right now. */
+  const held = () => open;
+
+  return { store, state: () => state, faults, locks, held };
 }

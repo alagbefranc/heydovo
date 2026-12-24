@@ -19,7 +19,7 @@ import {
 } from "../src/settings";
 import type { DriftDeps } from "../src/settings";
 import type { Fetch } from "../src/telnyx-send";
-import { asWorkerd } from "./helpers";
+import { asWorkerd, withoutIds } from "./helpers";
 import { FAKE_OUR_NUMBER, FAKE_PROFILE_ID, FAKE_TELNYX_API_KEY } from "./fake-keys";
 
 const WEBHOOK = "https://messaging-test.heydovo.com/webhooks/messaging";
@@ -402,7 +402,7 @@ describe("compare and re-apply", () => {
     expect(s.alerts).toEqual([
       { kind: "drift_reapplied", settings: ["autoresp_unexpected.start_any"] },
     ]);
-    expect(JSON.stringify(s.alerts) + s.lines.join("")).not.toContain("4821");
+    expect(withoutIds([s.alerts, s.lines])).not.toContain("4821");
   });
 
   it("the profile PATCH sends only the drifted fields", async () => {

@@ -1,8 +1,10 @@
-import { EVENTS } from "@heydovo/contracts";
-import { describe, expect, it } from "vitest";
+import { ALL_EVENTS, EVENTS } from "@heydovo/contracts";
+import { EVENT_FIXTURES } from "@heydovo/contracts/fixtures";
+import { describe, expect, it, vi } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
-import { envelope, MINUTE, setup, START } from "./helpers";
+import { DELIVERIES } from "../src/queue";
+import { DAY, envelope, MINUTE, setup, START } from "./helpers";
 
 /**
  * Vendor new-order alerts (§17, D-074, D-039): one message per on-duty recipient through
@@ -12,9 +14,10 @@ import { envelope, MINUTE, setup, START } from "./helpers";
  */
 
 const LOCATION = uuidv7();
-const OWNER = { staffId: uuidv7(), role: "owner" as const, phoneE164: "+12045550101" };
+const OWNER = { staffId: uuidv7(START), role: "owner" as const, phoneE164: "+12045550101" };
+/** A later staff id than the owner's: people are taken in the order of their ids. */
 const MANAGER = {
-  staffId: uuidv7(),
+  staffId: uuidv7(START + 1),
   role: "manager" as const,
   phoneE164: "+15145550102",
   locale: "fr" as const,
@@ -44,6 +47,15 @@ function confirmed(overrides: Record<string, unknown> = {}) {
     ...overrides,
   });
 }
+
+const cancelled = (orderId: string) =>
+  envelope(EVENTS["order.cancelled"], {
+    orderId,
+    ref: "D4821",
+    by: "user",
+    reason: "changed their mind",
+    refundCents: 0,
+  });
 
 const sends = (t: ReturnType<typeof setup>) =>
   t.state().events.filter((e) => e.type === "message.send");
@@ -129,9 +141,9 @@ describe("order.confirmed: the vendor's new-order alert", () => {
   it("an event stamped after its deadline still keeps the reminder before the deadline", async () => {
     const t = setup();
     t.recipients.set(LOCATION, [OWNER]);
-    const base = confirmed();
+    const base = confirmed({ acceptDeadline: new Date(START + 2 * MINUTE).toISOString() });
     await t.h.handleEvent(
-      envelope(EVENTS["order.confirmed"], base.data as never, START + 20 * MINUTE),
+      envelope(EVENTS["order.confirmed"], base.data as never, START + 4 * MINUTE),
     );
     const alerts = t.state().alerts;
     expect(alerts).toHaveLength(1);
@@ -165,6 +177,28 @@ describe("order.confirmed: the vendor's new-order alert", () => {
     expect(sends(t).map((e) => (e.data as { toE164: string }).toE164)).toEqual([MANAGER.phoneE164]);
   });
 
+  it("two staff entries with one phone: one text to it, not two", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER, { ...MANAGER, phoneE164: OWNER.phoneE164 }]);
+    await t.h.handleEvent(confirmed());
+    expect(sends(t)).toHaveLength(1);
+    expect(t.issued.map((i) => i.staffId)).toEqual([OWNER.staffId]);
+  });
+
+  it("two staff entries with one phone, listed the other way round by the next delivery: the same one is asked for again", async () => {
+    const t = setup();
+    const twin = { ...MANAGER, phoneE164: OWNER.phoneE164 };
+    const event = confirmed();
+    t.recipients.set(LOCATION, [OWNER, twin]);
+    t.faults.add("insertAlert");
+    await expect(t.h.handleEvent(event)).rejects.toThrow("db down");
+    t.faults.clear();
+    t.recipients.set(LOCATION, [twin, OWNER]);
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    expect(t.issued.map((i) => i.staffId)).toEqual([OWNER.staffId, OWNER.staffId]);
+    expect(new Set(t.issued.map((i) => i.idempotencyKey)).size).toBe(1);
+  });
+
   it("a redelivered event sends nothing again and issues no new token (which would void the first)", async () => {
     const t = setup();
     t.recipients.set(LOCATION, [OWNER]);
@@ -189,11 +223,19 @@ describe("order.confirmed: the vendor's new-order alert", () => {
     t.recipients.set(LOCATION, [OWNER]);
     const event = confirmed();
     const { orderId, vendorId } = event.data as { orderId: string; vendorId: string };
-    await t.h.handleEvent(event);
+    /** What a step locked; every transaction of it that writes takes the order's lock. */
+    const locksOf = async (step: () => Promise<unknown>) => {
+      const before = t.locks.length;
+      await step();
+      return t.locks.slice(before);
+    };
+    const lock = `order:${orderId}`;
+    // The alert and the reminder: once to claim their texts, once to write them.
+    expect(await locksOf(() => t.h.handleEvent(event))).toEqual([lock, lock]);
     t.advance(5 * MINUTE);
-    await t.h.sendDueReminders(uuidv7());
-    await t.h.handleEvent(envelope(EVENTS["order.accepted"], { orderId, ref: "D4821", vendorId }));
-    expect(t.locks).toEqual([`order:${orderId}`, `order:${orderId}`, `order:${orderId}`]);
+    expect(await locksOf(() => t.h.sendDueReminders(uuidv7()))).toEqual([lock, lock]);
+    const accepted = envelope(EVENTS["order.accepted"], { orderId, ref: "D4821", vendorId });
+    expect(await locksOf(() => t.h.handleEvent(accepted))).toEqual([lock]);
   });
 
   it("vendor-service failing: the event fails (the queue retries), nothing half-sent", async () => {
@@ -202,6 +244,57 @@ describe("order.confirmed: the vendor's new-order alert", () => {
     await expect(t.h.handleEvent(confirmed())).rejects.toThrow();
     expect(t.state().events).toEqual([]);
     expect(t.state().seen.size).toBe(0);
+  });
+
+  it("any failure is to be tried again before the order's accept deadline (src/queue.ts)", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const until = START + 10 * MINUTE;
+    t.control.recipientsFail = true;
+    await expect(t.h.handleEvent(event)).rejects.toMatchObject({ until });
+    t.control.recipientsFail = false;
+    t.control.tokensFail = true;
+    await expect(t.h.handleEvent(event)).rejects.toMatchObject({ until });
+    t.control.tokensFail = false;
+    t.faults.add("lockKey");
+    await expect(t.h.handleEvent(event)).rejects.toMatchObject({ until });
+  });
+
+  it("an alert that is lost says new_order_unseen with the order's id, whichever way it was lost", async () => {
+    const unseen = (t: ReturnType<typeof setup>) =>
+      t.lines.filter((l) => l.includes('"new_order_unseen"'));
+    const event = confirmed();
+    const { orderId } = event.data as { orderId: string };
+
+    // Too late after a failed try, the database up or down; not at a backlog's first delivery.
+    for (const fault of [undefined, "alertFor"] as const) {
+      const late = setup();
+      if (fault !== undefined) late.faults.add(fault);
+      late.advance(10 * MINUTE);
+      await expect(late.h.handleEvent(event, 1)).resolves.toBe("stale");
+      expect(unseen(late)).toEqual([]);
+      await expect(late.h.handleEvent(event, 2)).resolves.toBe("stale");
+      expect(unseen(late)).toEqual([expect.stringContaining(orderId)]);
+    }
+
+    // The last delivery failed (the queue dead-letters it), not one before it.
+    const failing = setup();
+    failing.control.recipientsFail = true;
+    await expect(failing.h.handleEvent(event, DELIVERIES - 1)).rejects.toThrow();
+    expect(unseen(failing)).toEqual([]);
+    await expect(failing.h.handleEvent(event, DELIVERIES)).rejects.toThrow();
+    expect(unseen(failing)).toEqual([expect.stringContaining(orderId)]);
+  });
+
+  it("an alert that went out is never called unseen, though its acknowledgement was lost", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    await t.h.handleEvent(event);
+    t.advance(10 * MINUTE);
+    await expect(t.h.handleEvent(event, 2)).resolves.toBe("stale");
+    expect(t.lines.join()).not.toContain('"new_order_unseen"');
   });
 
   it("logs each send without the phone number or the text", async () => {
@@ -229,6 +322,371 @@ describe("order.confirmed: the vendor's new-order alert", () => {
     await t.h.handleEvent(confirmed({ acceptDeadline: new Date(START - MINUTE).toISOString() }));
     expect(sends(t)).toEqual([]);
     expect(t.issued).toEqual([]);
+  });
+});
+
+/**
+ * vendor-service and auth-security are asked with no transaction open (D-227; the fakes fail when
+ * one is, test/helpers.ts). So each text is claimed first, in `notification_log`, and the claim is
+ * what keeps "no alert twice, none missed".
+ */
+describe("asking other services outside the transaction", () => {
+  const SECOND = 1000;
+  const claims = (t: ReturnType<typeof setup>) =>
+    t.state().log.filter((row) => row.status === "sending");
+
+  /** A delivery that has claimed its text and waits for auth-security's token. */
+  async function halfWay(t: ReturnType<typeof setup>, start: () => Promise<unknown>) {
+    let answer = (_value: undefined) => undefined as unknown;
+    t.control.tokensWait = new Promise<undefined>((resolve) => {
+      answer = resolve;
+    });
+    const asked = t.issued.length;
+    const work = start();
+    await vi.waitFor(() => {
+      expect(t.issued.length).toBeGreaterThan(asked);
+    });
+    t.control.tokensWait = undefined;
+    return { answer, work };
+  }
+
+  it("while one delivery asks, another is busy: no second token, no second text", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const first = await halfWay(t, () => t.h.handleEvent(event));
+    await expect(t.h.handleEvent(event)).resolves.toBe("busy");
+    expect(t.lines.join()).not.toContain('"new_order_unseen"');
+    first.answer(undefined);
+    await expect(first.work).resolves.toBe("processed");
+    await expect(t.h.handleEvent(event)).resolves.toBe("duplicate");
+    expect(t.issued).toHaveLength(1);
+    expect(sends(t)).toHaveLength(1);
+    expect(claims(t)).toEqual([]);
+  });
+
+  it("a second order.confirmed for the same order is busy too: its token would void the first", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const first = await halfWay(t, () => t.h.handleEvent(event));
+    const again = envelope(EVENTS["order.confirmed"], event.data as never);
+    await expect(t.h.handleEvent(again)).resolves.toBe("busy");
+    first.answer(undefined);
+    await first.work;
+    expect(t.issued).toHaveLength(1);
+  });
+
+  it("a Worker stopped half way: after a minute the next delivery takes over, and the alert goes out once", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER, MANAGER]);
+    const event = confirmed();
+    const stopped = await halfWay(t, () => t.h.handleEvent(event));
+    t.advance(59 * SECOND);
+    await expect(t.h.handleEvent(event)).resolves.toBe("busy");
+    t.advance(SECOND);
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    expect(sends(t)).toHaveLength(2);
+    // Should the first one wake up after all, it finds its claims gone and writes nothing.
+    stopped.answer(undefined);
+    await expect(stopped.work).resolves.not.toBe("processed");
+    expect(sends(t)).toHaveLength(2);
+    expect(t.state().alerts).toHaveLength(1);
+    expect(claims(t)).toEqual([]);
+  });
+
+  it("busy at its last delivery (the one that held the work was stopped): the lost alert is said", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    await halfWay(t, () => t.h.handleEvent(event, DELIVERIES - 1));
+    await expect(t.h.handleEvent(event, DELIVERIES)).resolves.toBe("busy");
+    expect(t.lines.filter((l) => l.includes('"new_order_unseen"'))).toHaveLength(1);
+  });
+
+  it("one that wakes up while another has taken over leaves the other's claims alone", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const slow = await halfWay(t, () => t.h.handleEvent(event));
+    t.advance(60 * SECOND);
+    const next = await halfWay(t, () => t.h.handleEvent(event));
+    slow.answer(undefined);
+    await expect(slow.work).resolves.toBe("busy");
+    expect(sends(t)).toEqual([]);
+    expect(claims(t)).toHaveLength(1);
+    next.answer(undefined);
+    await expect(next.work).resolves.toBe("processed");
+    expect(sends(t).map((e) => JSON.stringify(e.data["buttons"]))).toEqual([
+      expect.stringContaining("va:tok00000000000000000002:accept"),
+    ]);
+  });
+
+  it("auth-security failing for one person: nobody is texted, nothing stays claimed, the next try sends to all", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER, MANAGER]);
+    const event = confirmed();
+    t.control.tokensFail = true;
+    await expect(t.h.handleEvent(event)).rejects.toThrow("auth-security down");
+    expect(t.state()).toMatchObject({ log: [], events: [], alerts: [] });
+    expect(t.state().seen.size).toBe(0);
+    t.control.tokensFail = false;
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    expect(sends(t)).toHaveLength(2);
+  });
+
+  it("the database failing at the last step: nothing sent, nothing stays claimed, the next try sends once", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    t.faults.add("insertAlert");
+    await expect(t.h.handleEvent(event)).rejects.toThrow("db down");
+    expect(sends(t)).toEqual([]);
+    expect(claims(t)).toEqual([]);
+    t.faults.clear();
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    expect(sends(t)).toHaveLength(1);
+  });
+
+  it("an order cancelled while auth-security is asked is never alerted", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const { orderId } = event.data as { orderId: string };
+    const asking = await halfWay(t, () => t.h.handleEvent(event));
+    await t.h.handleEvent(cancelled(orderId));
+    asking.answer(undefined);
+    await expect(asking.work).resolves.toBe("processed");
+    expect(sends(t)).toEqual([]);
+    expect(t.state().log).toEqual([]);
+    expect(t.state().alerts).toEqual([]);
+  });
+
+  it("an order whose time runs out while auth-security is asked is never alerted", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const asking = await halfWay(t, () => t.h.handleEvent(confirmed()));
+    t.advance(10 * MINUTE);
+    asking.answer(undefined);
+    await expect(asking.work).resolves.toBe("stale");
+    expect(sends(t)).toEqual([]);
+    expect(claims(t)).toEqual([]);
+  });
+
+  it("the reminder: a run stopped half way is taken over by a later one, and goes out once", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    await t.h.handleEvent(confirmed());
+    t.advance(5 * MINUTE);
+    const stopped = await halfWay(t, () => t.h.sendDueReminders(uuidv7()));
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(0);
+    t.advance(MINUTE);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(1);
+    stopped.answer(undefined);
+    await expect(stopped.work).resolves.toBe(0);
+    expect(sends(t)).toHaveLength(2);
+    expect(t.lines.join()).not.toContain('"reminder failed"');
+  });
+
+  it("the reminder: an order accepted while auth-security is asked is not reminded", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const { orderId, vendorId } = event.data as { orderId: string; vendorId: string };
+    await t.h.handleEvent(event);
+    t.advance(5 * MINUTE);
+    const asking = await halfWay(t, () => t.h.sendDueReminders(uuidv7()));
+    await t.h.handleEvent(envelope(EVENTS["order.accepted"], { orderId, ref: "D4821", vendorId }));
+    asking.answer(undefined);
+    await expect(asking.work).resolves.toBe(0);
+    expect(sends(t)).toHaveLength(1);
+  });
+});
+
+describe("an old event never texts anybody", () => {
+  it("order.confirmed is too old once its accept time has passed: nobody is asked, nothing is read or kept", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    // Any database call or recipient lookup would fail here.
+    t.control.recipientsFail = true;
+    t.faults.add("lockKey").add("recordEvent").add("orderKnown");
+    const event = confirmed();
+    for (const age of [10 * MINUTE, 60 * MINUTE, 4 * DAY]) {
+      t.advance(age);
+      await expect(t.h.handleEvent(event)).resolves.toBe("stale");
+    }
+    expect(sends(t)).toEqual([]);
+  });
+
+  it("and an hour after it happened at the latest, whatever deadline it claims", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed({ acceptDeadline: new Date(START + 5 * DAY).toISOString() });
+    t.advance(60 * MINUTE - 1);
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    // Its reminder too: halfway to that hour, not to the deadline it claims.
+    expect(t.state().alerts[0]?.acceptDeadline).toEqual(new Date(START + 60 * MINUTE));
+    t.advance(1);
+    const { data } = confirmed({ acceptDeadline: new Date(START + 5 * DAY).toISOString() });
+    await expect(t.h.handleEvent(envelope(EVENTS["order.confirmed"], data as never))).resolves.toBe(
+      "stale",
+    );
+    expect(sends(t)).toHaveLength(1);
+  });
+});
+
+/**
+ * An event dated ahead of our clock would pass every age limit above. A few minutes are two clocks
+ * that differ; more is a wrong or a forged date.
+ */
+describe("an event from the future never reaches anybody", () => {
+  const AHEAD = START + 5 * MINUTE;
+
+  it("order.confirmed and pin.reset: invalid from more than 5 minutes ahead, flag on or off", async () => {
+    for (const on of [true, false]) {
+      const t = setup({ newOrderAlerts: on });
+      t.flags.pinResetEmail = on;
+      t.recipients.set(LOCATION, [OWNER]);
+      const { data } = confirmed();
+      const order = (at: number) => envelope(EVENTS["order.confirmed"], data as never, at);
+      const reset = (at: number) => envelope(EVENTS["pin.reset"], { userId: uuidv7() }, at);
+      await expect(t.h.handleEvent(order(AHEAD + 1))).resolves.toBe("invalid");
+      await expect(t.h.handleEvent(reset(AHEAD + 1))).resolves.toBe("invalid");
+      expect([t.state().events, t.issued, t.addressReads]).toEqual([[], [], []]);
+      await expect(t.h.handleEvent(order(AHEAD))).resolves.toBe(on ? "processed" : "ignored");
+      await expect(t.h.handleEvent(reset(AHEAD))).resolves.toBe(on ? "processed" : "ignored");
+    }
+  });
+
+  it("the end of an order is recorded all the same, without the ready prompt", async () => {
+    const t = setup();
+    t.flags.readyPrompts = true;
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed({ fulfilment: "pickup" });
+    const { orderId, vendorId } = event.data as { orderId: string; vendorId: string };
+    await t.h.handleEvent(event);
+    const data = { orderId, ref: "D4821", vendorId };
+    const accepted = envelope(EVENTS["order.accepted"], data, AHEAD + 1);
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    expect(t.state().alerts[0]?.settledAt).toBeDefined();
+    expect(sends(t)).toHaveLength(1);
+    expect(t.lines.filter((l) => l.includes('"ready_prompt_skipped"')).join()).toContain("future");
+  });
+
+  it("a closing is applied; a consent too, as if given now, so it never outlasts a later choice", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    const consent = (granted: boolean, at: number) =>
+      envelope(
+        EVENTS["consent.changed"],
+        { userId, kind: "marketing_casl", granted, version: "v1" },
+        at,
+      );
+    await expect(t.h.handleEvent(consent(true, START + 100 * DAY))).resolves.toBe("processed");
+    expect(t.state().consents.get(userId)).toEqual({ granted: true, at: new Date(START) });
+    t.advance(MINUTE);
+    await t.h.handleEvent(consent(false, START + MINUTE));
+    expect(t.state().consents.get(userId)?.granted).toBe(false);
+    const closed = envelope(
+      EVENTS["user.closed"],
+      {
+        userId,
+        mode: "delete",
+        closedAt: new Date(START).toISOString(),
+        erasureDueAt: new Date(START + 30 * DAY).toISOString(),
+      },
+      START + 100 * DAY,
+    );
+    await expect(t.h.handleEvent(closed)).resolves.toBe("processed");
+    expect(t.state().consents.has(userId)).toBe(false);
+  });
+});
+
+describe("an old pin.reset never emails anybody (PIN_RESET_EMAIL)", () => {
+  it("from 30 minutes after the reset: the address is not even asked for", async () => {
+    const t = setup();
+    t.flags.pinResetEmail = true;
+    const event = envelope(EVENTS["pin.reset"], { userId: uuidv7() });
+    t.advance(30 * MINUTE - 1);
+    await expect(t.h.handleEvent(event)).resolves.toBe("processed");
+    expect(t.addressReads).toHaveLength(1);
+    t.advance(1);
+    await expect(t.h.handleEvent(event)).resolves.toBe("stale");
+    expect(t.addressReads).toHaveLength(1);
+  });
+});
+
+/** "D4821 accepted. When it's ready, just tell me." (READY_PROMPTS; real Postgres: test/integration). */
+describe("the ready prompt on order.accepted (READY_PROMPTS)", () => {
+  async function alerted(fulfilment = "pickup") {
+    const t = setup();
+    t.flags.readyPrompts = true;
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed({ fulfilment });
+    await t.h.handleEvent(event);
+    const { orderId, vendorId } = event.data as { orderId: string; vendorId: string };
+    const accepted = envelope(EVENTS["order.accepted"], { orderId, ref: "D4821", vendorId });
+    const prompts = () =>
+      sends(t).filter((e) => e.data["templateKey"] === "vendor.accepted_ready_prompt");
+    return { t, orderId, accepted, prompts };
+  }
+
+  it("goes to each person once, however often the event comes", async () => {
+    const { t, accepted, prompts } = await alerted();
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("duplicate");
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("not more than 30 minutes after the vendor accepted; the order is settled all the same", async () => {
+    const { t, accepted, prompts } = await alerted();
+    t.advance(30 * MINUTE);
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    expect(prompts()).toEqual([]);
+    expect(t.state().alerts[0]?.settledAt).toEqual(new Date(t.now()));
+    expect(t.issued).toHaveLength(1);
+  });
+
+  it("never for an order cancelled first: the acceptance came late", async () => {
+    const { t, orderId, accepted, prompts } = await alerted();
+    await t.h.handleEvent(cancelled(orderId));
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    expect(prompts()).toEqual([]);
+    expect(t.issued).toHaveLength(1);
+  });
+
+  it("a failure retries the event for the prompt alone", async () => {
+    const { t, accepted, prompts } = await alerted();
+    t.control.tokensFail = true;
+    await expect(t.h.handleEvent(accepted)).rejects.toThrow("auth-security down");
+    expect(t.state().alerts[0]?.settledAt).toBeDefined();
+    t.control.tokensFail = false;
+    // Processed, not a duplicate: the prompt just written goes out now (src/index.ts), not later.
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("a delivery order gets none", async () => {
+    const { t, accepted, prompts } = await alerted("delivery");
+    await expect(t.h.handleEvent(accepted)).resolves.toBe("processed");
+    expect(prompts()).toEqual([]);
+  });
+});
+
+describe("with every flag off, as on staging", () => {
+  it("no event of any kind makes anything go out to a person, and nobody is asked who to text", async () => {
+    const t = setup({ newOrderAlerts: false });
+    t.control.recipientsFail = true;
+    for (const def of ALL_EVENTS.filter((d) => d.consumers.includes("notification-service"))) {
+      for (const data of EVENT_FIXTURES[def.type]?.valid ?? []) {
+        const outcome = await t.h.handleEvent(envelope(def, data as never));
+        expect(["processed", "ignored"], def.type).toContain(outcome);
+      }
+    }
+    expect(new Set(t.state().events.map((e) => e.type))).toEqual(
+      new Set(["privacy.erasure_completed"]),
+    );
+    expect([t.sent, t.issued, t.addressReads, t.state().log]).toEqual([[], [], [], []]);
   });
 });
 
@@ -283,6 +741,19 @@ describe("the reminder at half the accept time (§17)", () => {
     expect(sends(t)).toHaveLength(4);
   });
 
+  it("after an alert that went out late: at half of what was left then, never right behind it", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    t.advance(6 * MINUTE);
+    await t.h.handleEvent(event, 4);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(0);
+    t.advance(MINUTE);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(0);
+    t.advance(MINUTE);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(1);
+  });
+
   it("two reminder runs at once issue one set of fresh tokens", async () => {
     const t = setup();
     t.recipients.set(LOCATION, [OWNER]);
@@ -315,6 +786,14 @@ describe("the reminder at half the accept time (§17)", () => {
 });
 
 describe("consent and erasure", () => {
+  const closing = (userId: string) =>
+    envelope(EVENTS["user.closed"], {
+      userId,
+      mode: "delete",
+      closedAt: new Date(START).toISOString(),
+      erasureDueAt: new Date(START + 30 * DAY).toISOString(),
+    });
+
   it("keeps the newest marketing consent per person, and nothing for other kinds", async () => {
     const t = setup();
     const userId = uuidv7();
@@ -346,6 +825,28 @@ describe("consent and erasure", () => {
       ),
     );
     expect(t.state().consents.has(userId)).toBe(false);
+  });
+
+  it("a consent and a closing of the same person take turns, so neither misses the other (§22)", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    const consent = { userId, kind: "marketing_casl" as const, granted: true, version: "v1" };
+    await t.h.handleEvent(envelope(EVENTS["consent.changed"], consent));
+    await t.h.handleEvent(closing(userId));
+    expect(t.locks).toEqual([`user:${userId}`, `user:${userId}`]);
+  });
+
+  it("a consent and an erasure are applied whatever their age", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    const consent = { userId, kind: "marketing_casl" as const, granted: false, version: "v1" };
+    const [first, last] = [envelope(EVENTS["consent.changed"], consent), closing(userId)];
+    t.advance(100 * DAY);
+    await expect(t.h.handleEvent(first)).resolves.toBe("processed");
+    expect(t.state().consents.get(userId)).toEqual({ granted: false, at: new Date(START) });
+    await expect(t.h.handleEvent(last)).resolves.toBe("processed");
+    expect(t.state().consents.has(userId)).toBe(false);
+    expect(t.state().events.map((e) => e.type)).toEqual(["privacy.erasure_completed"]);
   });
 
   it("user.closed erases the person's log and consent copy and answers privacy.erasure_completed (§22)", async () => {
@@ -380,6 +881,9 @@ describe("consent and erasure", () => {
     expect(t.state().consents.has(userId)).toBe(false);
     const answer = t.state().events.find((e) => e.type === "privacy.erasure_completed");
     expect(answer?.data).toEqual({ userId, service: "notification-service" });
+    // The queue is not signed (docs/THREAT_MODEL.md), so an erasure leaves a line to trace it by.
+    expect(t.lines.filter((l) => l.includes('"user_erased"'))).toHaveLength(1);
+    expect(t.lines.join()).not.toContain(userId);
   });
 
   it("a message that breaks its contract is invalid (dead-letter it); a consumed type not built yet is acknowledged", async () => {

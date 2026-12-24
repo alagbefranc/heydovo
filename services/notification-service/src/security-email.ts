@@ -236,19 +236,26 @@ export async function sendEmailConfirm(
 }
 
 /**
+ * The owner's limit for late PIN and payment messages (D-158 item 4). A security warning may well
+ * deserve longer; that is the owner's to say (CLAUDE.md, Open).
+ */
+const PIN_RESET_MAX_AGE_MS = 30 * 60_000;
+
+/**
  * `pin.reset` (CLAUDE.md, Events; §18): "Your Hey Dovo PIN was reset. Not you? Tap here." to the
  * person's confirmed address, with a `not_me` link from auth-security, in English and French (the
- * event carries no language). Behind PIN_RESET_EMAIL. No confirmed address, an erased person or a
- * suppressed address: nothing is sent and the event is done. One email per event: the event's key
- * is claimed before the send; a definite refusal drops the claim and retries the event, an unclear
- * failure or a crash keeps it (never a second email). Nothing of the address or the link is kept
- * or logged.
+ * event carries no language). Behind PIN_RESET_EMAIL. No confirmed address, an erased person, a
+ * suppressed address or a reset 30 minutes ago or more: nothing is sent and the event is done. One
+ * email per event: the event's key is claimed before the send; a definite refusal drops the claim
+ * and retries the event, an unclear failure or a crash keeps it (never a second email). Nothing of
+ * the address or the link is kept or logged.
  */
 export async function pinResetEmail(
   deps: Deps,
-  event: { id: string; correlationId: string; userId: string },
-): Promise<"processed" | "duplicate" | "ignored"> {
+  event: { id: string; correlationId: string; occurredAt: string; userId: string },
+): Promise<"processed" | "duplicate" | "ignored" | "stale"> {
   if (!deps.flags.pinResetEmail) return "ignored";
+  if (deps.now() - Date.parse(event.occurredAt) >= PIN_RESET_MAX_AGE_MS) return "stale";
   const { hasher, mailer } = deps;
   if (hasher === undefined || mailer === undefined) throw new Error("email is not configured");
   const key = `pin.reset:${event.id}`;
