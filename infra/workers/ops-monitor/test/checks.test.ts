@@ -59,6 +59,8 @@ const answer =
 const URL_A = "https://template-staging.heydovo.com/health";
 const URL_B = "https://www-staging.heydovo.com/health";
 const now = new Date("2026-12-01T10:00:00Z");
+/** What src/outbox.ts reports for the weekly email while nothing is stuck. */
+const outboxes = { clean: true, lines: ["- internal messages: none stuck"] };
 
 describe("isHealthy", () => {
   it("is up only on a 200 that says ok", async () => {
@@ -150,7 +152,7 @@ describe("runUptime", () => {
     await runUptime([URL_A, URL_B], { ...deps, store: failingReads(good, `uptime:${URL_A}`) });
     expect(good.data.get("uptime:lastRun")).toBe(earlier);
     // The reads work again by Monday, but nobody was told in between.
-    await sendWeekly([URL_A, URL_B], { store: good, mailer, now });
+    await sendWeekly([URL_A, URL_B], { store: good, mailer, now, outboxes });
     expect(mailer.sent.map((m) => m.subject)).toEqual(["Weekly: needs a look"]);
     await runUptime([URL_A, URL_B], { ...deps, store: good });
     expect(good.data.get("uptime:lastRun")).toBe(now.toISOString());
@@ -381,7 +383,7 @@ describe("sendWeekly", () => {
       ...freshBackups,
     });
     const mailer = recordingMailer();
-    await sendWeekly([URL_A], { store, mailer, now });
+    await sendWeekly([URL_A], { store, mailer, now, outboxes });
     expect(mailer.sent[0]?.subject).toBe("Weekly: all clear");
   });
 
@@ -393,6 +395,7 @@ describe("sendWeekly", () => {
       }),
       mailer,
       now,
+      outboxes,
     });
     await sendWeekly([], {
       store: memoryStore({
@@ -400,6 +403,7 @@ describe("sendWeekly", () => {
       }),
       mailer,
       now,
+      outboxes,
     });
     expect(mailer.sent.map((m) => m.subject)).toEqual([
       "Weekly: needs a look",
@@ -422,8 +426,9 @@ describe("sendWeekly", () => {
       }),
       mailer,
       now,
+      outboxes,
     });
-    await sendWeekly([URL_A], { store: memoryStore(base), mailer, now });
+    await sendWeekly([URL_A], { store: memoryStore(base), mailer, now, outboxes });
     expect(mailer.sent.map((m) => m.subject)).toEqual([
       "Weekly: needs a look",
       "Weekly: needs a look",
@@ -439,6 +444,19 @@ describe("sendWeekly with a record that cannot be read", () => {
     ...freshBackups,
   };
 
+  it("all clear with nothing stuck in an outbox; asks for a look when something is (D-240)", async () => {
+    const mailer = recordingMailer();
+    const deps = { store: memoryStore(clean), mailer, now };
+    await sendWeekly([URL_A], { ...deps, outboxes });
+    await sendWeekly([URL_A], { ...deps, outboxes: { clean: false, lines: ["- STUCK: 3"] } });
+    expect(mailer.sent.map((m) => m.subject)).toEqual([
+      "Weekly: all clear",
+      "Weekly: needs a look",
+    ]);
+    expect(mailer.sent[0]?.lines).toContain("- internal messages: none stuck");
+    expect(mailer.sent[1]?.lines).toContain("- STUCK: 3");
+  });
+
   it.each([
     [`uptime:${URL_A}`, `- ${URL_A}: could not be read`],
     [
@@ -452,7 +470,12 @@ describe("sendWeekly with a record that cannot be read", () => {
     ["db:last", "- database check: could not be read"],
   ])("still goes out, asks for a look and says so: %s", async (key, line) => {
     const mailer = recordingMailer();
-    await sendWeekly([URL_A], { store: failingReads(memoryStore(clean), key), mailer, now });
+    await sendWeekly([URL_A], {
+      store: failingReads(memoryStore(clean), key),
+      mailer,
+      now,
+      outboxes,
+    });
     expect(mailer.sent.map((m) => m.subject)).toEqual(["Weekly: needs a look"]);
     expect(mailer.sent[0]?.lines).toContain(line);
   });

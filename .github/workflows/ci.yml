@@ -98,6 +98,9 @@ jobs:
       - name: messaging-gateway erasing a closed account, with user-service
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/messaging-gateway test:integration
+      - name: ops-monitor's look at the outboxes
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/ops-monitor test:integration
 
   e2e-secure-pages:
     name: Secure pages end to end (Playwright; ${{ matrix.browser }})

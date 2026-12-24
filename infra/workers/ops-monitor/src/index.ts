@@ -15,11 +15,13 @@ import {
 import { BaseEnv, checkEnv } from "./env";
 import { createLogger, type Logger } from "./logger";
 import { buildRaw } from "./mail";
+import { lookFailed, outboxReport, type OutboxRow, watchOutboxes } from "./outbox";
 
 /**
  * ops-monitor (D-061, infra/CLAUDE.md "Monitoring"): uptime of every `/health`, the daily database
- * check through its own read-only login, the weekly all-clear, and messaging-gateway's alert records
- * (D-118 item 2) on the 5-minute run. It has no RPC entrypoint and
+ * check through its own read-only login, the weekly all-clear, and on the 5-minute run
+ * messaging-gateway's alert records (D-118 item 2) and, once a quarter of an hour, the events that
+ * wait in the services' outboxes (D-240). It has no RPC entrypoint and
  * answers only its own `/health`. Alerts go by Email Routing's send_email binding to the owner's
  * verified inbox, which is the Worker secret ALERT_TO and never written in the repository.
  */
@@ -75,6 +77,22 @@ export interface MonitorEnv {
 }
 
 const errorName = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
+/** Postgres's five-character code, when the error has one: never its message. */
+const sqlState = (error: unknown): string | undefined => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+};
+
+/** What `monitor.outbox_waiting()` answers (migration 0055): a row for each service. */
+const OutboxRows = z
+  .array(
+    z.object({
+      service: z.string().regex(/^[a-z][a-z-]{1,40}$/),
+      waiting: z.number().int().nonnegative(),
+      oldest: z.date().nullable(),
+    }),
+  )
+  .min(1);
 
 /** A failed read is logged here, by its error's name, since the checks go on without that record. */
 function storeOf(kv: KVNamespace, log: Logger): AlertStore {
@@ -104,19 +122,26 @@ function mailerOf(env: MonitorEnv, from: string, to: string, now: Date): Mailer 
   };
 }
 
-/** The catalog reads, over Hyperdrive as svc_monitor_app; one connection per check. */
-function catalogOf(hyperdrive: Hyperdrive): Catalog & { close(): Promise<void> } {
+/** The database reads, over Hyperdrive as svc_monitor_app; one connection per check, bounded so a
+ * hung one is a failed check rather than running on. */
+function databaseOf(
+  hyperdrive: Hyperdrive,
+  limits: { connectMs: number; queryMs: number },
+): Catalog & { outboxes(): Promise<OutboxRow[]>; close(): Promise<void> } {
   let client: Client | null = null;
   // Built on the first read, so a client that cannot be built is a failed check like any other and
   // the backup check after it still runs.
   const connect = async (): Promise<Client> => {
     client = new Client({
       connectionString: hyperdrive.connectionString,
-      // Bounded, so a hung connection is reported as a failed check rather than running on.
-      connectionTimeoutMillis: 10_000,
+      connectionTimeoutMillis: limits.connectMs,
       // Client-side, so it holds whatever Hyperdrive passes on to Postgres.
-      query_timeout: 15_000,
+      query_timeout: limits.queryMs,
     });
+    // pg reports the socket's closing after `end()` as an `error` event, which without a listener is
+    // an unhandled rejection in the Worker (found by test/integration). A failure while connecting
+    // or during a query rejects that call as well, so nothing is lost here.
+    client.on("error", () => undefined);
     await client.connect();
     return client;
   };
@@ -140,10 +165,53 @@ function catalogOf(hyperdrive: Hyperdrive): Catalog & { close(): Promise<void> }
       );
       return rows.map((row) => row.name);
     },
+    async outboxes() {
+      const db = await ready();
+      const { rows } = await db.query(
+        "select service, waiting, oldest from monitor.outbox_waiting()",
+      );
+      return OutboxRows.parse(rows);
+    },
     async close() {
       await client?.end().catch(() => undefined);
     },
   };
+}
+
+/** Once a quarter of an hour, on the first 5-minute run in it: soon enough for something that waits
+ * half an hour, and the database is asked, and a connection kept warm, no more than that (D-227). */
+const isOutboxRun = (now: Date): boolean => now.getUTCMinutes() % 15 < 5;
+
+/** What waits in the outboxes (D-240). A look that gets no answer is a line in the log, and an email
+ * once none has worked for an hour. The connection is closed before any email. */
+async function outboxRun(
+  hyperdrive: Hyperdrive,
+  deps: { store: AlertStore; mailer: Mailer; now: Date; environment: string },
+  log: Logger,
+): Promise<void> {
+  const database = databaseOf(hyperdrive, { connectMs: 5_000, queryMs: 5_000 });
+  let rows: OutboxRow[] | undefined;
+  try {
+    rows = await database.outboxes();
+  } catch (error) {
+    log.warn("outboxes not read", { error: errorName(error), code: sqlState(error) });
+  } finally {
+    await database.close();
+  }
+  try {
+    if (rows === undefined) {
+      await lookFailed(deps);
+      return;
+    }
+    const result = await watchOutboxes(rows, deps);
+    const waiting = rows.flatMap((row) =>
+      row.waiting > 0 ? [`${row.service}: ${row.waiting}`] : [],
+    );
+    log.info("outboxes checked", { waiting, ...result });
+  } catch (error) {
+    // Something that nobody could be told about, or an email that could not be noted.
+    log.error("outbox watch failed", { error: errorName(error) });
+  }
 }
 
 export default {
@@ -164,7 +232,7 @@ export default {
 
     const job = jobOf(controller.cron);
     if (job === "uptime") {
-      // Two independent parts: an uptime failure never skips the alert emails.
+      // Independent parts: an uptime failure never skips the alert emails.
       try {
         const { down, unsent } = await runUptime(config.HEALTH_URLS, {
           fetcher: fetch,
@@ -188,16 +256,21 @@ export default {
       } catch (error) {
         log.error("alerts failed", { error: errorName(error) });
       }
+      // Last, so a database that is slow to answer holds up nothing else.
+      if (isOutboxRun(now)) {
+        const deps = { store, mailer, now, environment: config.ENVIRONMENT };
+        await outboxRun(env.HYPERDRIVE, deps, log);
+      }
     } else if (job === "database") {
       // Two independent checks: one failing (an email or KV error) never skips the other.
-      const catalog = catalogOf(env.HYPERDRIVE);
+      const database = databaseOf(env.HYPERDRIVE, { connectMs: 10_000, queryMs: 15_000 });
       try {
-        const result = await runDbCheck(catalog, { store, mailer, now });
+        const result = await runDbCheck(database, { store, mailer, now });
         log.info("database checked", { ok: result.ok, problems: result.problems.length });
       } catch (error) {
         log.error("database check failed", { error: errorName(error) });
       } finally {
-        await catalog.close();
+        await database.close();
       }
       try {
         const backups = await runBackupCheck({ store, mailer, now });
@@ -206,7 +279,8 @@ export default {
         log.error("backup check failed", { error: errorName(error) });
       }
     } else if (job === "weekly") {
-      await sendWeekly(config.HEALTH_URLS, { store, mailer, now });
+      const outboxes = await outboxReport({ store, now });
+      await sendWeekly(config.HEALTH_URLS, { store, mailer, now, outboxes });
       log.info("weekly report sent");
     } else {
       log.warn("unknown schedule", { cron: controller.cron });

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/infra/db/migrations/0055_monitor_outbox.sql",
+        "$TURBO_ROOT$/infra/db/tests/01_roles_and_schemas.sql",
+        "$TURBO_ROOT$/services/*/src/publisher.ts"
+      ]
+    }
+  }
+}

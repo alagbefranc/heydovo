@@ -130,6 +130,45 @@ describe("scheduled", () => {
     expect(sent).toEqual([{ from: "monitor@heydovo.com", to: "someone@example.com" }]);
   });
 
+  it("the weekly email says what waits in the outboxes", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    await kv.put(
+      "outbox:last",
+      JSON.stringify({
+        at: "2026-12-07T13:15:00.000Z",
+        waiting: [
+          { service: "messaging-gateway", waiting: 2, oldest: "2026-12-06T09:00:00.000Z" },
+          { service: "user-service", waiting: 19, oldest: "2026-12-01T09:00:00.000Z" },
+        ],
+      }),
+    );
+    const raw: string[] = [];
+    await worker.scheduled(
+      {
+        cron: CRON.weekly,
+        scheduledTime: Date.parse("2026-12-07T13:23:00Z"),
+        noRetry: () => undefined,
+      },
+      {
+        ...good,
+        HEALTH_URLS: "[]",
+        OPS_KV: kv,
+        HYPERDRIVE: {} as Hyperdrive,
+        EMAIL: {
+          send: async (message: { "EmailMessage::raw": BodyInit }) => {
+            raw.push(await new Response(message["EmailMessage::raw"]).text());
+          },
+        } as unknown as SendEmail,
+      },
+    );
+    await kv.delete("outbox:last");
+    expect(raw).toHaveLength(1);
+    expect(raw[0]).toContain(
+      "- STUCK: 2 internal messages of texts (messaging-gateway) since 2026-12-06\r\n" +
+        "- known: 19 internal messages of customer accounts (user-service) wait since 2026-12-01;",
+    );
+  });
+
   it("the 5-minute run emails a messaging-gateway alert record once, and never again", async () => {
     const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
     await kv.put(
@@ -319,6 +358,82 @@ describe("scheduled", () => {
       ok: false,
       problems: ["the check could not read the database (connection or query failed)"],
     });
+  });
+
+  it("asks what waits in the outboxes once a quarter of an hour, after the uptime checks", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      asked.push("health");
+      return Promise.resolve(Response.json({ status: "ok" }));
+    });
+    const run = (time: string) =>
+      worker.scheduled(
+        { cron: CRON.uptime, scheduledTime: Date.parse(time), noRetry: () => undefined },
+        {
+          ...good,
+          OPS_KV: kv,
+          HYPERDRIVE: {
+            get connectionString(): string {
+              asked.push("database");
+              throw new Error("binding not available");
+            },
+          } as unknown as Hyperdrive,
+          EMAIL: { send: () => Promise.reject(new Error("no email")) },
+        },
+      );
+    for (const minute of ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"])
+      await run(`2026-12-24T10:${minute}:07Z`);
+    const quarter = ["health", "database", "health", "health"];
+    expect(asked).toEqual([...quarter, ...quarter, ...quarter, ...quarter]);
+  });
+
+  it("a database that cannot say what waits is a line in the log, and an email after an hour of it", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    // The test before leaves a look that failed.
+    await kv.delete("outbox:first-failed");
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    const sent: string[] = [];
+    const look = (at: string) =>
+      worker.scheduled(
+        { cron: CRON.uptime, scheduledTime: Date.parse(at), noRetry: () => undefined },
+        {
+          ...good,
+          HEALTH_URLS: "[]",
+          OPS_KV: kv,
+          HYPERDRIVE: {
+            get connectionString(): string {
+              throw Object.assign(new Error("detail that stays out of the log"), { code: "3F000" });
+            },
+          } as unknown as Hyperdrive,
+          EMAIL: {
+            send: async (message: { "EmailMessage::raw": BodyInit }) => {
+              sent.push(await new Response(message["EmailMessage::raw"]).text());
+            },
+          } as unknown as SendEmail,
+        },
+      );
+    await look("2026-12-24T11:00:00Z");
+    expect(sent).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      expect.objectContaining({ level: "info", message: "uptime checked" }),
+      expect.objectContaining({ level: "info", message: "alerts sent" }),
+      expect.objectContaining({
+        level: "warn",
+        message: "outboxes not read",
+        error: "Error",
+        code: "3F000",
+      }),
+    ]);
+    expect(await kv.get("outbox:last")).toBeNull();
+    await look("2026-12-24T11:45:00Z");
+    expect(sent).toEqual([]);
+    await look("2026-12-24T12:00:00Z");
+    await look("2026-12-24T12:15:00Z");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("Cannot check for stuck messages inside Dovo");
+    expect([...lines, ...sent].join()).not.toContain("detail that stays");
   });
 
   it("refuses to run with a missing secret, and sends nothing", async () => {
