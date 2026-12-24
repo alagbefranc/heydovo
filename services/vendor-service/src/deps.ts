@@ -116,14 +116,12 @@ export async function requestHash(input: Record<string, unknown>): Promise<strin
  * A keyed write (golden rule 9): a retry with the same key and the same input answers what the
  * first answered, and changes nothing; the same key with another input is IDEMPOTENCY_KEY_REUSED.
  * `prepare` runs outside any transaction (a provider call) only when the key is new; `work` runs
- * in the transaction that records the answer, under a lock on the key. `lookup`: the actor that
- * reads an earlier answer, when the writing actor cannot see it yet (apply's new vendor).
+ * in the transaction that records the answer, under a lock on the key.
  */
 export async function keyedWrite<P, T>(
   deps: Pick<Deps, "store">,
   options: {
     actor: Actor;
-    lookup?: Actor;
     method: string;
     input: Record<string, unknown> & { idempotencyKey: string };
     vendorId: string | undefined | ((response: T) => string);
@@ -138,9 +136,7 @@ export async function keyedWrite<P, T>(
     if (prior.requestHash !== hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
     return { response: prior.response as T };
   };
-  const first = replay(
-    await deps.store.tx(options.lookup ?? actor, (tx) => tx.keyed(method, input.idempotencyKey)),
-  );
+  const first = replay(await deps.store.tx(actor, (tx) => tx.keyed(method, input.idempotencyKey)));
   if (first !== undefined) return first.response;
   const prepared = (options.prepare === undefined ? undefined : await options.prepare()) as P;
   return deps.store.tx(

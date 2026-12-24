@@ -929,6 +929,9 @@ export function postgresTx(db: Queryable): Tx {
       await rows(PHONES_ORPHANED_DELETE_SQL, [people]);
     },
 
+    async actAs(person) {
+      await rows(SET_ACTOR_SQL, contextOf(person));
+    },
     async lockKey(method, key) {
       await rows(KEY_LOCK_SQL, [`${method}:${key}`]);
     },

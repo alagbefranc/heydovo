@@ -573,6 +573,15 @@ For Claude (before slice 2, the orders queue):
 - [x] Claude, vendor-service session: its CLAUDE.md (Entrypoints) and src/index.ts header said it is not a guarded service; both now say it is (D-126 item 4; CLAUDE.md fixed in PR 3c).
 - [ ] Claude, later: staff opting in to alerts and an on-duty list beyond the D-059 defaults; erasing one staff member's data on request (no event names a vendor staff member, §22); the queue consumer for `review.*` and the outbox publisher; the interleaved-requests RLS test through real Hyperdrive on staging; the staging Hyperdrive config with query caching off.
 
+#### Two at the same instant (D-244, 2026-12-24)
+
+- [ ] **Owner:** if saving a new store to the person's sign-in fails and they never press "send" again, who finishes it? Today nobody: they see their application but cannot do the later steps, and cannot open the store once it is approved. (a) vendor-service tries again a few times with growing gaps, then stops and tells staff (a small table change; recommended); (b) finish it when the portal next reads the application; (c) by hand.
+- [ ] **Claude, before the staff-phone codes work** (`noOtp`; those methods answer UNAVAILABLE today, so none of this can happen yet; from the code, not reproduced): two confirms of one code at once tell the second person it expired; a person at two stores can leave a verified number unclaimed; two starts with two keys send two codes.
+- [ ] **Claude, with staff invites:** `apply` writes `vendor_ids` with one store only, so an invite must write every live membership, under the same lock on the sign-in.
+- [ ] **Claude, with the page that places a legal hold:** a hold placed in the seconds a store's files are being deleted is too late for the files. Lock the vendor and mark the erasure as started.
+- [ ] **Claude, contract note:** `apply` promises the existing `vendorId` in APPLICATION_OPEN's details, but the answer carries only the code. Drop the note or carry the id; nothing needs it today.
+- [ ] **Claude:** look on staging, read only, for people who already own two live stores. This change does not merge old doubles. `select s.auth_user_id, count(*) from vendors.vendor_staff s join vendors.vendors v on v.id = s.vendor_id where s.role = 'owner' and v.status not in ('closed', 'rejected') group by 1 having count(*) > 1;`
+
 ### Step 11 (catalogue-quotes-service; built 2026-12-04)
 
 - [x] Owner's yes (2026-12-23, D-212): `catalogue-quotes-service` is among `user.closed`'s consumers and `privacy.erasure_completed`'s producers; `user.closed` erases and is answered. Nothing delivers `user.closed` until user-service's outbox publisher.

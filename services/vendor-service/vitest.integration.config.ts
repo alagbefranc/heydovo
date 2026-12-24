@@ -10,9 +10,36 @@ import type { Integration } from "./test/integration/global-setup";
  * `svc_vendor_app`, and Supabase Auth (GoTrue) on that database. The Worker's outbound fetch does
  * only what Supabase's API gateway does in front of Auth: it takes the `/auth/v1` prefix off and
  * turns the `sb_secret_` key into the service-role token; anything else is refused. Nothing is
- * faked; without Docker the tests are skipped with the reason. `pnpm test:integration`.
+ * faked; without Docker the tests are skipped with the reason. `pnpm test:integration`. Two bindings
+ * are the tests' alone (src never reads them): INSPECT_DB, a superuser connection, and SUPABASE_GATE,
+ * which makes that gateway answer 503 to the next writes of one sign-in, as an outage does, or hold
+ * the next one until it is let go, as a slow network does.
  */
 const SUPABASE_URL = "https://auth.supabase.test";
+
+/** Sign-in id → how many more of its writes the gateway refuses. */
+const refused = new Map<string, number>();
+/** Sign-in id → its next write, held until `letGo`. */
+const held = new Map<string, { arrived: boolean; until: Promise<undefined>; letGo: () => void }>();
+async function gate(request: Request): Promise<Response> {
+  const { authUserId, refuse, hold } = await request.json<{
+    authUserId: string;
+    refuse?: number;
+    hold?: boolean;
+  }>();
+  if (refuse !== undefined) refused.set(authUserId, refuse);
+  if (hold === true) {
+    let letGo: () => void = () => undefined;
+    const until = new Promise<undefined>((resolve) => {
+      letGo = () => {
+        resolve(undefined);
+      };
+    });
+    held.set(authUserId, { arrived: false, until, letGo });
+  }
+  if (hold === false) held.get(authUserId)?.letGo();
+  return Response.json({ arrived: held.get(authUserId)?.arrived ?? false });
+}
 
 /**
  * The outbox publisher (D-197): a sink Worker consumes vendor-service's lane to auth-security, as wrangler.jsonc's
@@ -37,12 +64,13 @@ export default defineConfig({
       return {
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
-          hyperdrives: { HYPERDRIVE: it.vendorDb },
+          hyperdrives: { HYPERDRIVE: it.vendorDb, INSPECT_DB: it.inspectDb },
           bindings: { SUPABASE_URL, SUPABASE_SECRET_KEY: it.secretKey },
-          // r2-backup is not part of these tests (no document is erased here).
+          // r2-backup is not part of these tests (the one that erases gives its answer itself).
           serviceBindings: {
             DOCS_COPIES: () => new Response("r2-backup not running", { status: 503 }),
             INBOX: () => Response.json(inbox),
+            SUPABASE_GATE: gate,
           },
           workers: [
             {
@@ -70,6 +98,17 @@ export default defineConfig({
               request.headers.get("authorization") !== `Bearer ${it.secretKey}`
             ) {
               return new Response("outbound blocked in tests", { status: 599 });
+            }
+            const signIn = url.pathname.split("/").at(-1) ?? "";
+            if (request.method === "PUT") {
+              const left = refused.get(signIn) ?? 0;
+              refused.set(signIn, left - 1);
+              if (left > 0) return new Response("service unavailable", { status: 503 });
+              const wait = held.get(signIn);
+              if (wait?.arrived === false) {
+                wait.arrived = true;
+                await wait.until;
+              }
             }
             const target = `${it.authOrigin}${url.pathname.slice("/auth/v1".length)}${url.search}`;
             return fetch(target, {

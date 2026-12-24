@@ -379,6 +379,19 @@ describe("retention (§22, D-059, D-061)", () => {
     expect(t.lines.some((l) => l.includes("retention_failed"))).toBe(true);
   });
 
+  it("a legal hold placed once the files are being deleted still keeps the rows", async () => {
+    const t = setup();
+    const v = await closedVendor(t);
+    t.control.onDelete = () => {
+      must(t.memory.state.vendors.get(v.vendorId)).legalHold = true;
+    };
+    t.advance(400 * DAY);
+    await t.h.runDaily(uuidv7());
+    expect(t.calls.deleted).toHaveLength(2);
+    expect(t.memory.state.documents.size).toBe(2);
+    expect(t.lines.some((l) => l.includes("retention_hold_after_files"))).toBe(true);
+  });
+
   it("a vendor with more than 50 documents loses every original and every copy", async () => {
     const t = setup();
     const v = await closedVendor(t);

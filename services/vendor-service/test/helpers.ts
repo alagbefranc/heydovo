@@ -59,6 +59,8 @@ export function setup() {
     otpFails: false,
     membershipFails: false,
     r2Fails: false,
+    /** Runs once the originals are deleted. */
+    onDelete: (): void => undefined,
     signerMissing: false,
   };
   const calls = {
@@ -121,6 +123,7 @@ export function setup() {
         if (control.r2Fails) throw new Error("down");
         calls.deleted.push(...keys);
         await realDocs.deleteOriginals(keys);
+        control.onDelete();
       },
       eraseCopies(keys, idempotencyKey) {
         calls.erased.push({ keys, idempotencyKey });

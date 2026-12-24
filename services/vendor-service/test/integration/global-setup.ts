@@ -20,8 +20,9 @@ import { uuidv7 as randomUUID } from "../../src/lib/ids";
  *   two things, and only those, in the Worker's outbound fetch.
  * Rows that no method of this service creates without staff review and Supabase (approved vendors
  * with points, verified staff phones, slots) are seeded as the image's superuser; the sign-ins
- * through GoTrue's admin API. Without Docker nothing starts and the tests are skipped with the
- * reason (in CI a missing Docker fails the run).
+ * through GoTrue's admin API. `inspectDb` is a superuser, for the tests alone: to look at rows no
+ * method shows and to hold a lock while two calls meet. Without Docker nothing starts and the tests
+ * are skipped with the reason (in CI a missing Docker fails the run).
  */
 
 declare module "vitest" {
@@ -35,6 +36,7 @@ export type Integration =
   | {
       skip?: undefined;
       vendorDb: string;
+      inspectDb: string;
       /** GoTrue's local address, and the service-role token Supabase's gateway would add. */
       authOrigin: string;
       authToken: string;
@@ -210,10 +212,12 @@ export default async function setup(project: TestProject): Promise<() => void> {
     });
 
     const venPassword = hex(16);
+    const inspectPassword = hex(16);
     const authDbPassword = hex(16);
     const jwtSecret = hex(32);
     psql(`
       alter role svc_vendor_app password '${venPassword}';
+      create role it_inspect login superuser password '${inspectPassword}';
       alter role supabase_auth_admin password '${authDbPassword}';
     `);
 
@@ -378,6 +382,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
 
     project.provide("integration", {
       vendorDb: `postgres://svc_vendor_app:${venPassword}@127.0.0.1:${port}/postgres`,
+      inspectDb: `postgres://it_inspect:${inspectPassword}@127.0.0.1:${port}/postgres`,
       authOrigin,
       authToken,
       secretKey: `sb_secret_${hex(16)}`,
