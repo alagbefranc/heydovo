@@ -6,6 +6,7 @@ import { CONSUMED, onItsQueue } from "../src/events";
 import worker, { AdminPortalApi } from "../src/index";
 import { uuidv7 } from "../src/lib/ids";
 import { GENERIC_MESSAGE } from "../src/refuse";
+import wranglerText from "../wrangler.jsonc?raw";
 
 /**
  * One entrypoint, for the admin portal through api-gateway, exposing exactly the contract's
@@ -142,6 +143,27 @@ describe("the events consumed", () => {
       }
     }
   });
+
+  it.each(["local", "staging"])(
+    "%s: binds its inbox and both lanes, and no other queue",
+    (name) => {
+      const json = wranglerText.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1");
+      const config = JSON.parse(json) as {
+        queues?: unknown;
+        env: Record<string, { queues?: unknown }>;
+      };
+      const block = name === "local" ? config : config.env[name];
+      const inbox = `heydovo-${name}-admin-service`;
+      expect(block?.queues).toEqual({
+        consumers: [inbox, `${inbox}-from-auth-security`, `${inbox}-from-wallet`].map((queue) => ({
+          queue,
+          max_batch_size: 10,
+          max_retries: 4,
+          dead_letter_queue: `${inbox}-dlq`,
+        })),
+      });
+    },
+  );
 
   it("retries a message it cannot read or does not know, logging no body", async () => {
     const lines = logs();

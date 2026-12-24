@@ -19,7 +19,14 @@ import { uuidv7 } from "../../src/lib/ids";
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 
-export const bindings = env as unknown as { INSPECT_DB: Hyperdrive; CONFIG_KV: KVNamespace };
+export const bindings = env as unknown as {
+  INSPECT_DB: Hyperdrive;
+  CONFIG_KV: KVNamespace;
+  /** The local queues this Worker consumes, sent to by the tests alone. */
+  INBOX: Queue;
+  FROM_AUTH_SECURITY: Queue;
+  FROM_WALLET: Queue;
+};
 
 /** Wednesday 2027-01-06, 10:30 in Toronto. */
 export const NOW = "2027-01-06T15:30:00.000Z";
@@ -68,7 +75,7 @@ export const staff = (
   via: "admin_portal",
 });
 
-/** A contract envelope as the producer's outbox would publish it (no Queue is bound yet). */
+/** A contract envelope as the producer's outbox would publish it. */
 export function envelope<Type extends string, Data extends z.ZodType>(
   def: EventDef<Type, Data>,
   data: z.input<Data>,

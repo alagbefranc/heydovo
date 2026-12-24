@@ -16,7 +16,6 @@ import type { Tx } from "./store";
  * The events this service consumes, each handled once (its id recorded in the handler's own
  * transaction). Queues do not keep order: what ends a handoff, a chargeback case or a block is
  * remembered (`admin.endings`), so it counts whichever of the two arrives first.
- * shortcut: the handlers are built, no queue consumer is bound yet (CLAUDE.md, Open items).
  */
 
 type Data<Type extends KnownEventType> = z.output<(typeof EVENTS)[Type]["data"]>;
@@ -31,7 +30,8 @@ const maskPhone = (phone: string): string => `***${phone.slice(-4)}`;
 /**
  * One audit line for an event that changes nothing else here. Only a lane proves its sender
  * (D-058): any service can write to our inbox, so an actor named there is kept as a claim and the
- * line is the system's.
+ * line is the system's. The line's `at` is when it was recorded; `occurredAt` is when it happened,
+ * which can be days earlier for an event that waited in its queue.
  */
 async function record(
   tx: Tx,
@@ -47,7 +47,11 @@ async function record(
     action: event.type,
     targetType: target.type,
     targetId: target.id,
-    after: proven ? after : { ...after, claimedActor: event.actor },
+    after: {
+      ...after,
+      occurredAt: event.occurredAt,
+      ...(proven ? {} : { claimedActor: event.actor }),
+    },
     correlationId: event.correlationId,
     at: new Date(deps.now()),
   });

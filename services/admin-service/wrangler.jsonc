@@ -30,6 +30,31 @@
   ],
   // The settings cache every service reads (`settings:v1`, D-057): this service alone writes it.
   "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "local-config" }],
+  // Its inbox, and the private lanes of auth-security and the wallet (D-058): an event is taken only
+  // from the queue its sender uses (src/events.ts, `onItsQueue`). It has no producer: `settings.changed`
+  // and `flag.changed` wait in its outbox (CLAUDE.md, Open items).
+  "queues": {
+    "consumers": [
+      {
+        "queue": "heydovo-local-admin-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-admin-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-admin-service-from-auth-security",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-admin-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-admin-service-from-wallet",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-admin-service-dlq",
+      },
+    ],
+  },
   "env": {
     "staging": {
       "name": "heydovo-admin-service-staging",
@@ -44,6 +69,28 @@
       // heydovo-staging-admin (the role-password job; svc_admin_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "d995d30b1952465695e152d03daa8b62" }],
       "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "c1aeeac2786b4819bac95a4e12a48a96" }],
+      "queues": {
+        "consumers": [
+          {
+            "queue": "heydovo-staging-admin-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-admin-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-admin-service-from-auth-security",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-admin-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-admin-service-from-wallet",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-admin-service-dlq",
+          },
+        ],
+      },
     },
   },
 }
