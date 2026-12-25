@@ -1,5 +1,5 @@
 import { MAX_ROWS_BYTES } from "../lib/import-limits";
-import { localeFromAcceptLanguage } from "../lib/locale";
+import { LANG_COOKIE, localeFromAcceptLanguage } from "../lib/locale";
 import {
   FALLBACK_HTML_CSP,
   NON_HTML_CSP,
@@ -107,6 +107,8 @@ export const BACKGROUND_HEADER = "x-vp-background";
 const OWNER_HEADER = "x-vp-owner";
 
 const ROWS_ROUTE = "/api/catalogue-quotes-service/addImportRows";
+/** A page of Stripe's where the owner gives the store's bank account (D-255): the bank page's own. */
+const BANK_ROUTE = "/api/wallet-payments-service/createConnectOnboardingLink";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -126,6 +128,7 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   // Earnings: the month's statement and the payouts (EARNINGS_ROUTES below).
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
+  BANK_ROUTE,
   // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
   // (the owner's, or an applicant's), and read back to be offered as a download only.
   "/api/vendor-service/uploadDocument",
@@ -159,17 +162,23 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/publishImport",
   "/api/catalogue-quotes-service/discardImport",
 ]);
-/**
- * The Earnings page's own routes, refused while its flag is off. Statements and payouts are the
- * owner's alone (D-220; the gateway and the wallet refuse too), so this Worker refuses everyone else
- * before the gateway is asked, with a code nothing else answers: the page can tell it from any other
- * 403. A changed token gets nowhere: the gateway checks its signature, and auth-security that its
- * role is the one the store's team has.
- */
+/** The Earnings page's own routes, refused while its flag is off (as BANK_ROUTE is by its own). */
 const EARNINGS_ROUTES: ReadonlySet<string> = new Set([
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
 ]);
+/**
+ * Statements, payouts and the bank account are the owner's alone (D-220, D-255; the gateway and the
+ * wallet refuse too), so this Worker refuses everyone else before the gateway is asked, with a code
+ * nothing else answers: the page can tell it from any other 403. A changed token gets nowhere: the
+ * gateway checks its signature, and auth-security that its role is the one the store's team has.
+ */
+const OWNER_ROUTES: ReadonlySet<string> = new Set([...EARNINGS_ROUTES, BANK_ROUTE]);
+/** The pages with a flag, as the build has them (scripts/build-stamp.mjs). */
+interface PagesOn {
+  earnings: boolean;
+  payouts: boolean;
+}
 /**
  * The uploads (a document, a product's photo): counted per client IP and read only after the session is checked, with the
  * gateway's own cap (a 10 MB file as base64, 13,333,336 characters, plus 64 KiB; D-194).
@@ -811,11 +820,12 @@ async function api(
   env: PortalEnv,
   cookies: Map<string, string>,
   path: string,
-  earningsOn: boolean,
+  on: PagesOn,
 ): Promise<Response> {
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
-  if (!earningsOn && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
+  if (!on.earnings && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
+  if (!on.payouts && path === BANK_ROUTE) return errorResponse("NOT_FOUND");
   if (path === "/api/vendor-service/apply" || UPLOAD_ROUTES.has(path)) {
     // The gateway sees no client IP through the binding, so apply's and the uploads' per-IP limit
     // is here (the same budget as /auth/*); the gateway still limits them per subject. Fails closed.
@@ -853,7 +863,7 @@ async function api(
   }
 
   const isOwner = tokenClaims(access)?.role === "owner";
-  if (EARNINGS_ROUTES.has(path) && !isOwner) return errorResponse("OWNER_ONLY", set);
+  if (OWNER_ROUTES.has(path) && !isOwner) return errorResponse("OWNER_ONLY", set);
 
   // Read only now, once session cookies are present and well formed (not verified here: the
   // gateway verifies them). An upload's body is up to 13.4 MB (D-194 review M1); a declared
@@ -894,7 +904,10 @@ function redirect(location: string): Response {
   return new Response(null, { status: 303, headers: { Location: location } });
 }
 
-/** Set by the bounce page, so a second cross-site arrival is never bounced again (no loop). */
+/**
+ * Set by the bounce page, so an arrival is never bounced twice (no loop). It goes once the reload
+ * came with its session: the next arrival, a second trip to Stripe say, is bounced again.
+ */
 const BOUNCED = "__Host-vp-b";
 
 /**
@@ -928,17 +941,35 @@ function crossSiteArrival(request: Request, cookies: Map<string, string>): boole
   );
 }
 
+/** The bank page, after the language. */
+const BANK_PAGE = "settings/payouts";
+/**
+ * Where Stripe sends the owner back (the wallet's return and refresh addresses, D-248), which no
+ * wallet knows the language of: the one the page was left in (src/lib/payouts.ts `keepLang`), else
+ * the browser's. Of the query only Stripe's own answer goes on.
+ */
+function backFromStripe(request: Request, cookies: Map<string, string>): Response {
+  const lang =
+    langOf(cookies.get(LANG_COOKIE)) ??
+    localeFromAcceptLanguage(request.headers.get("accept-language"));
+  const asked = new URL(request.url).searchParams;
+  const answer = ["done", "refresh"].find((name) => asked.get(name) === "1");
+  return redirect(`/${lang}/${BANK_PAGE}${answer === undefined ? "" : `?${answer}=1`}`);
+}
+
 /** A page request: the redirects; undefined lets Next.js answer. */
 function pageRedirect(
   request: Request,
   cookies: Map<string, string>,
-  earningsOn: boolean,
+  on: PagesOn,
 ): Response | undefined {
   const { pathname } = new URL(request.url);
   if (pathname === "/") {
     return redirect(`/${localeFromAcceptLanguage(request.headers.get("accept-language"))}`);
   }
-  const [, first, ...rest] = pathname.replace(/\/+$/, "").split("/");
+  const path = pathname.replace(/\/+$/, "");
+  if (on.payouts && path === `/${BANK_PAGE}`) return backFromStripe(request, cookies);
+  const [, first, ...rest] = path.split("/");
   const lang = langOf(first);
   if (lang === undefined) return undefined;
   if (crossSiteArrival(request, cookies)) return bouncePage();
@@ -952,7 +983,8 @@ function pageRedirect(
   if (!signedIn) {
     return redirect(cookies.has(COOKIES.seen) ? `/${lang}/sign-in?r=idle` : `/${lang}/sign-in`);
   }
-  if (page === "earnings" && !earningsOn) return redirect(`/${lang}`);
+  if (page === "earnings" && !on.earnings) return redirect(`/${lang}`);
+  if (page === BANK_PAGE && !on.payouts) return redirect(`/${lang}`);
   return undefined;
 }
 
@@ -1004,15 +1036,15 @@ function log(entry: Record<string, string>): void {
 }
 
 /**
- * `stamp`: what the build was made with (scripts/build-stamp.mjs). `earningsEnabled`: the Earnings
- * page's flag; anything but true refuses the page and its routes, as the build leaves out its menu
- * item.
+ * `stamp`: what the build was made with (scripts/build-stamp.mjs). `earningsEnabled` and
+ * `payoutsEnabled`: the Earnings and bank pages' flags; anything but true refuses the page and its
+ * routes, as the build leaves out the way to it.
  */
 export function portalWorker<Env extends PortalEnv, Ctx>(
   inner: FetchWorker<Env, Ctx>,
-  stamp: { buildEnvironment: unknown; earningsEnabled: unknown },
+  stamp: { buildEnvironment: unknown; earningsEnabled: unknown; payoutsEnabled: unknown },
 ): FetchWorker<Env, Ctx> {
-  const earningsOn = stamp.earningsEnabled === true;
+  const on = { earnings: stamp.earningsEnabled === true, payouts: stamp.payoutsEnabled === true };
   return {
     async fetch(request, env, ctx) {
       const check = checkBuildStamp(stamp.buildEnvironment, env.ENVIRONMENT);
@@ -1031,7 +1063,7 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         }
         if (!sameOrigin(request)) return secureResponse(errorResponse("FORBIDDEN"));
         let res: Response;
-        if (isApi) res = await api(request, env, cookies, pathname, earningsOn);
+        if (isApi) res = await api(request, env, cookies, pathname, on);
         else res = await authRoute(request, env, cookies, pathname);
         if (!res.ok) await logRefusal(res, pathname, isApi);
         // Only this Worker's own cookies (set above, never the gateway's) go to the browser.
@@ -1042,9 +1074,13 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         res.headers.set("Allow", "GET, HEAD");
         return secureResponse(new Response(res.body, { status: 405, headers: res.headers }));
       }
-      const moved = pageRedirect(request, cookies, earningsOn);
+      const moved = pageRedirect(request, cookies, on);
       if (moved !== undefined) return secureResponse(moved, moved.headers.getSetCookie());
-      return secureResponse(await inner.fetch(request, env, ctx));
+      const isThrough = cookies.has(BOUNCED) && cookies.has(COOKIES.refresh);
+      return secureResponse(
+        await inner.fetch(request, env, ctx),
+        isThrough ? [clearCookie(BOUNCED)] : [],
+      );
     },
   };
 }

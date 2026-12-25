@@ -1,5 +1,8 @@
 import type { Locale } from "@heydovo/contracts";
 
+/** The page's language, kept for the way back from Stripe (D-255): "en" or "fr", nothing personal. */
+export const LANG_COOKIE = "__Host-vp-lang";
+
 /**
  * The language of the page before the link is resolved (the link then names its own): French when
  * the browser prefers French over English, else English. Never stored.

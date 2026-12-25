@@ -31,9 +31,10 @@ import { EARNINGS_TEXT } from "../lib/earnings-i18n";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import { money, ordersHref } from "../lib/orders";
-import type { ObjectName } from "../lib/photos";
+import { bankHref } from "../lib/payouts";
 import { type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
 import { type StoreSummary, readVendor } from "../lib/vendor";
+import { Notice } from "./Notice";
 import { StudioObject } from "./PhotoSlot";
 import { PortalShell, accountOf, catalogueItem } from "./PortalShell";
 import { type Load, type Payments, useEarnings } from "./useEarnings";
@@ -169,6 +170,7 @@ export function EarningsPage({ lang }: { lang: Lang }): ReactNode {
             />
             <PayoutsCard
               lang={lang}
+              bankAt={bankHref(lang, store)}
               zone={read.zone}
               payments={read.payments}
               isReadingMore={read.isReadingMore}
@@ -337,6 +339,7 @@ function MonthCard({
 /** What is not paid out yet, then the payouts, newest first. */
 function PayoutsCard({
   lang,
+  bankAt,
   zone,
   payments,
   isReadingMore,
@@ -344,6 +347,8 @@ function PayoutsCard({
   onMore,
 }: {
   lang: Lang;
+  /** The bank page, for who may open it. */
+  bankAt: string | undefined;
   zone: string;
   payments: Load<Payments>;
   isReadingMore: boolean;
@@ -388,6 +393,16 @@ function PayoutsCard({
           onMore={onMore}
         />
       ) : null}
+      {bankAt === undefined ? null : (
+        <List className="vp-rows vp-earn__bank" edge="flush">
+          <ListItem
+            className="vp-order"
+            href={bankAt}
+            label={MESSAGES[lang].bankTitle}
+            description={MESSAGES[lang].bankLead}
+          />
+        </List>
+      )}
     </Card>
   );
 }
@@ -450,32 +465,6 @@ function PayoutList({
         {items.length === 0 ? t.heldNote : `${t.heldNote} ${t.bankNote}`}
       </Text>
     </>
-  );
-}
-
-/** The whole page's state when there are no figures to show. */
-function Notice({
-  object,
-  title,
-  body,
-  action,
-}: {
-  object: ObjectName;
-  title: string;
-  body: string;
-  action: { label: string; href?: string; onClick?: () => void };
-}): ReactNode {
-  return (
-    <EmptyState
-      className="vp-state"
-      headingLevel={2}
-      icon={<StudioObject name={object} />}
-      title={title}
-      description={body}
-      actions={
-        <Button className="vp-btn vp-btn--secondary" variant="secondary" size="lg" {...action} />
-      }
-    />
   );
 }
 

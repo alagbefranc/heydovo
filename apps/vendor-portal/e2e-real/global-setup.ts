@@ -440,7 +440,8 @@ export default async function setup(): Promise<() => Promise<void>> {
       ],
       [
         // Home's week (D-207): getVendorEarnings reads Postgres only. The Stripe values are made up,
-        // of the shape the Worker checks at start; nothing here reaches Stripe.
+        // of the shape the Worker checks at start: a press on "Continue to Stripe" (D-255) is the one
+        // thing that asks Stripe, which knows no such key.
         "wallet-payments-service",
         REAL_PORT + 5,
         {
@@ -502,8 +503,8 @@ export default async function setup(): Promise<() => Promise<void>> {
         NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true",
         NEXT_PUBLIC_VP_IMPORT_ENABLED: "true",
         NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true",
-        // Where "Confirm it's you" is opened until a page needs it (D-249, src/config/test-pages.ts).
-        VP_TEST_PAGES: "true",
+        // The bank page's (D-255), which also opens "Confirm it's you".
+        NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

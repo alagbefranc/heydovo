@@ -100,6 +100,18 @@ describe("deploy-staging.yml", () => {
     expect(build).toMatch(/run: pnpm --filter @heydovo\/vendor-portal build:worker$/m);
   });
 
+  it("offers the bank page there only when the wallet can open Stripe's page", () => {
+    const wallet = readFileSync(
+      new URL("../../../services/wallet-payments-service/wrangler.jsonc", import.meta.url),
+      "utf8",
+    );
+    const staging = wallet.slice(wallet.indexOf('"staging": {'));
+    const opens = /"PAYOUT_SETUP_ENABLED": "(\w+)"/.exec(staging)?.[1];
+    const shows = /^\s+NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "(\w+)"$/m.exec(build ?? "")?.[1];
+    expect(opens).toBeDefined();
+    expect(shows).toBe(opens);
+  });
+
   it("checks the stamp, deploys only after the gateway, and checks the live host", () => {
     expect(workflow).toMatch(
       /working-directory: apps\/vendor-portal\n\s+run: \|\n\s+grep -qxF 'export const BUILD_ENVIRONMENT = "staging";'/,

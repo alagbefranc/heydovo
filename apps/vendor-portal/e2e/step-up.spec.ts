@@ -1,6 +1,7 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 
 import { type Lang, MESSAGES } from "../src/lib/i18n";
+import { bankPath, fakeBank, refuse, toStripe } from "./bank";
 import { fakeStore } from "./fake-store";
 import {
   expectAccessible,
@@ -11,23 +12,28 @@ import {
 } from "./helpers";
 
 /**
- * "Confirm it's you" (D-249) in a real browser without a backend: the dialog, what each answer to a
- * code leads to, and the browser's own lock between two tabs. The two routes are answered here, so
- * an answer can be late, lost or refused on purpose; what Supabase and the gateway make of a fresh
- * code is in e2e-real/step-up.spec.ts. No page needs one yet: the suite opens a page of its own
- * (src/config/test-pages.ts). With E2E_SHOTS_DIR it photographs the dialog.
+ * "Confirm it's you" (D-249) in a real browser without a backend, on the page that needs it (the bank
+ * page, D-255: a press on "Continue to Stripe" whose last code is too old): the dialog, what each
+ * answer to a code leads to, and the browser's own lock between two tabs. The two routes are answered
+ * here, so an answer can be late, lost or refused on purpose; what Supabase and the gateway make of
+ * a fresh code is in e2e-real/step-up.spec.ts, and the rest of the bank page in payouts.spec.ts. With
+ * E2E_SHOTS_DIR it photographs the dialog.
  */
 
 const dir = process.env["E2E_SHOTS_DIR"];
 const lost = (route: Route): Promise<void> => route.abort();
-const refuse =
-  (status: number, code: string) =>
-  (route: Route): Promise<void> =>
-    route.fulfill({ status, json: { error: { code, requestId: "r-1" } } });
 
 /** The Worker's two routes: the newest code's time moves when a code is accepted. */
-async function session(context: BrowserContext) {
+async function session(context: BrowserContext, baseURL: string | undefined) {
+  const bank = await fakeBank(context, new URL(baseURL ?? "http://localhost:8796").origin);
+  bank.isOldCode = true;
   const state = {
+    bank,
+    /** A code was accepted: the bank page's own call is answered from now on. */
+    accept: (): void => {
+      state.acceptedAt += 60;
+      bank.isOldCode = false;
+    },
     asked: [] as string[],
     codes: [] as unknown[],
     acceptedAt: 1_000,
@@ -45,7 +51,7 @@ async function session(context: BrowserContext) {
     if (path === "/auth/step-up") {
       state.codes.push((route.request().postDataJSON() as { code: unknown }).code);
       if (state.onCode !== undefined) return state.onCode(route);
-      state.acceptedAt += 60;
+      state.accept();
       return route.fulfill({ json: { ok: true } });
     }
     // Signing out: the session cookie goes, so the next page is sign-in.
@@ -58,15 +64,25 @@ async function session(context: BrowserContext) {
 const boxes = (page: Page, lang: Lang) => page.getByLabel(MESSAGES[lang].codeLabel);
 const dialogOf = (page: Page, lang: Lang) =>
   page.getByRole("dialog", { name: MESSAGES[lang].stepUpTitle });
-const opener = (page: Page) => page.getByRole("button", { name: "Ask for a fresh code" });
-const said = (page: Page) => page.getByRole("main").locator("p[role=status]");
+type Worker = Awaited<ReturnType<typeof session>>;
+/** "done": the page sent its own call once more, under the same key, and left for Stripe. */
+async function expectDone(page: Page, { bank }: Worker, asks = 2): Promise<void> {
+  await expect(page).toHaveURL(/^https:\/\/connect\.stripe\.com\//, { timeout: 15_000 });
+  expect(bank.keys).toHaveLength(asks);
+  expect(bank.keys.at(-1)).toBe(bank.keys.at(-2));
+}
+/** Neither done nor cancelled: the question is still open, and the page asked nothing more. */
+async function expectStillAsking(page: Page, { bank }: Worker, asks = 1): Promise<void> {
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(bank.keys).toHaveLength(asks);
+}
 /** Under the boxes: Astryx says it a second time in the dialog's live region. */
 const problem = (page: Page, text: string) =>
   page.getByRole("dialog").locator("form").getByText(text);
 
 async function open(page: Page, lang: Lang = "en"): Promise<void> {
-  await page.goto(`/${lang}/e2e/step-up`);
-  await opener(page).click();
+  await page.goto(bankPath(lang));
+  await toStripe(page, lang).click();
   await expect(boxes(page, lang)).toBeFocused();
 }
 
@@ -79,16 +95,17 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 test.beforeEach(async ({ context }) => {
-  await fakeStore(context);
+  await fakeStore(context, { isOwner: true });
 });
 
 for (const lang of ["en", "fr"] as const) {
   test(`${lang}: asks for the code over the page, and answers "done" once it is accepted`, async ({
     page,
     context,
+    baseURL,
   }) => {
     const csp = await watchCsp(page);
-    const worker = await session(context);
+    const worker = await session(context, baseURL);
     await open(page, lang);
     const t = MESSAGES[lang];
     await expect(boxes(page, lang)).toHaveAttribute("autocomplete", "one-time-code");
@@ -106,26 +123,35 @@ for (const lang of ["en", "fr"] as const) {
     await expectErrorUnder(boxes(page, lang), problem(page, t.errCode));
     await expect(boxes(page, lang)).toBeFocused();
     await expect(boxes(page, lang)).toHaveValue("");
-    await expect(said(page)).toBeEmpty();
+    await expectStillAsking(page, worker);
     await shot(page, `step-up-wrong-${lang}`);
     await expectAccessible(page);
 
     worker.onCode = undefined;
+    let answer: () => void = () => undefined;
+    const late = new Promise<void>((resolve) => (answer = resolve));
+    worker.bank.onAsk = async (route) => {
+      await late;
+      await route.fulfill({ json: { url: worker.bank.url } });
+    };
     await boxes(page, lang).pressSequentially("222222");
-    await expect(said(page)).toHaveText("done");
+    await expect.poll(() => worker.bank.keys).toHaveLength(2);
     await expect(dialogOf(page, lang)).toHaveCount(0);
-    // Back where the person was.
-    await expect(opener(page)).toBeFocused();
-    expect(worker.codes).toEqual(["111111", "222222"]);
+    // Back where the person was, the button busy while the page sends its call again.
+    await expect(page.locator(".vp-bank__say button[aria-busy=true]")).toBeFocused();
     await expectNoCspViolations(page, csp);
+    answer();
+    await expectDone(page, worker);
+    expect(worker.codes).toEqual(["111111", "222222"]);
   });
 }
 
 test('leaving it by any way answers "cancelled", sends nothing, and it can be opened again', async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   await open(page);
   const ways = [
     () => page.getByRole("button", { name: MESSAGES.en.stepUpCancel, exact: true }).click(),
@@ -133,25 +159,27 @@ test('leaving it by any way answers "cancelled", sends nothing, and it can be op
     () => dialogOf(page, "en").getByRole("button", { name: /close/i }).click(),
   ];
   for (const [i, leave] of ways.entries()) {
-    if (i > 0) await opener(page).click();
+    if (i > 0) await toStripe(page, "en").click();
     await boxes(page, "en").pressSequentially("123");
     await leave();
     await expect(dialogOf(page, "en")).toHaveCount(0);
-    await expect(said(page)).toHaveText(
-      Array(i + 1)
-        .fill("cancelled")
-        .join(" "),
-    );
-    await expect(opener(page)).toBeFocused();
+    await expect(toStripe(page, "en")).toBeFocused();
+    await expect(toStripe(page, "en")).toBeEnabled();
+    // Nothing to say about it, and nothing sent again.
+    await expect(page.locator(".vp-notice")).toHaveCount(0);
+    expect(worker.bank.keys).toHaveLength(i + 1);
   }
+  // Each press is its own request.
+  expect(new Set(worker.bank.keys).size).toBe(3);
   expect(worker.asked).toEqual([]);
 });
 
 test("too few digits are asked for again, every time, and nothing is sent", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   await open(page);
   const verify = page.getByRole("button", { name: MESSAGES.en.verifyButton });
   await boxes(page, "en").pressSequentially("123");
@@ -165,12 +193,14 @@ test("too few digits are asked for again, every time, and nothing is sent", asyn
 test("a double tap sends one code once, and it cannot be left while it is checked", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   let answer: () => void = () => undefined;
   const late = new Promise<void>((resolve) => (answer = resolve));
   worker.onCode = async (route) => {
     await late;
+    worker.accept();
     await route.fulfill({ json: { ok: true } });
   };
   await open(page);
@@ -183,19 +213,20 @@ test("a double tap sends one code once, and it cannot be left while it is checke
   await page.keyboard.press("Escape");
   await expect.poll(() => worker.codes).toEqual(["123456"]);
   await expect(dialogOf(page, "en")).toBeVisible();
-  await expect(said(page)).toBeEmpty();
+  await expectStillAsking(page, worker);
   await expectNoBlue(page);
   await shot(page, "step-up-checking");
   answer();
-  await expect(said(page)).toHaveText("done");
+  await expectDone(page, worker);
   expect(worker.asked).toEqual(["/auth/refresh", "/auth/step-up"]);
 });
 
 test("an answer that is lost is settled by asking the session, never by sending the code again", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   await open(page);
   const t = MESSAGES.en;
   // It never reached Supabase: said so, and the next code goes on.
@@ -205,19 +236,20 @@ test("an answer that is lost is settled by asking the session, never by sending 
   expect(worker.asked).toEqual(["/auth/refresh", "/auth/step-up", "/auth/refresh"]);
   // It was accepted, and only the answer was lost: done.
   worker.onCode = (route) => {
-    worker.acceptedAt += 60;
+    worker.accept();
     return route.abort();
   };
   await boxes(page, "en").pressSequentially("222222");
-  await expect(said(page)).toHaveText("done");
+  await expectDone(page, worker);
   expect(worker.codes).toEqual(["111111", "222222"]);
 });
 
 test("too many tries and an outage are said in words, and the person stays signed in", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   await open(page);
   const t = MESSAGES.en;
   worker.onCode = refuse(429, "RATE_LIMITED");
@@ -228,12 +260,12 @@ test("too many tries and an outage are said in words, and the person stays signe
   await boxes(page, "en").pressSequentially("222222");
   await expectErrorUnder(boxes(page, "en"), problem(page, t.stepUpFailed));
   expect(worker.codes).toEqual(["111111"]);
-  await expect(page).toHaveURL(/\/en\/e2e\/step-up$/);
+  await expect(page).toHaveURL(/\/en\/settings\/payouts$/);
   expect((await context.cookies()).map((c) => c.name)).toEqual(["__Host-vp-rt"]);
 });
 
-test("a session that is over goes to sign-in, saying so", async ({ page, context }) => {
-  const worker = await session(context);
+test("a session that is over goes to sign-in, saying so", async ({ page, context, baseURL }) => {
+  const worker = await session(context, baseURL);
   worker.onRefresh = refuse(401, "SESSION_INVALID");
   await open(page);
   await boxes(page, "en").pressSequentially("111111");
@@ -262,13 +294,15 @@ const shownAgain = (tab: Page) =>
 test("the orders list in another tab waits while a code is checked, and goes on after it", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   const { tab, left } = await ordersTab(context);
   let answer: () => void = () => undefined;
   const late = new Promise<void>((resolve) => (answer = resolve));
   worker.onCode = async (route) => {
     await late;
+    worker.accept();
     await route.fulfill({ json: { ok: true } });
   };
   await open(page);
@@ -279,15 +313,16 @@ test("the orders list in another tab waits while a code is checked, and goes on 
   await tab.waitForTimeout(1_500);
   expect(left).toHaveLength(before);
   answer();
-  await expect(said(page)).toHaveText("done");
+  await expectDone(page, worker);
   await expect.poll(() => left.length).toBeGreaterThanOrEqual(before + 2);
 });
 
 test("a code waits for the calls on their way in another tab, and says so if they do not end", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   const { tab, left } = await ordersTab(context);
   let answer: () => void = () => undefined;
   let late = new Promise<void>((resolve) => (answer = resolve));
@@ -303,14 +338,15 @@ test("a code waits for the calls on their way in another tab, and says so if the
   await page.waitForTimeout(1_500);
   expect(worker.asked).toEqual([]);
   answer();
-  await expect(said(page)).toHaveText("done");
+  await expectDone(page, worker);
 
   // One that never ends: a quarter of a minute, then its words, and nothing was sent.
   late = new Promise<void>((resolve) => (answer = resolve));
   const then = left.length;
   await shownAgain(tab);
   await expect.poll(() => left.length).toBeGreaterThanOrEqual(then + 2);
-  await opener(page).click();
+  worker.bank.isOldCode = true;
+  await open(page);
   await boxes(page, "en").pressSequentially("222222");
   const busy = problem(page, MESSAGES.en.stepUpBusy);
   await expect(busy).toBeVisible({ timeout: 25_000 });
@@ -322,13 +358,15 @@ test("a code waits for the calls on their way in another tab, and says so if the
 test("signing out in another tab waits for the code's answer, and is the last word", async ({
   page,
   context,
+  baseURL,
 }) => {
-  const worker = await session(context);
+  const worker = await session(context, baseURL);
   const { tab, left } = await ordersTab(context);
   let answer: () => void = () => undefined;
   const late = new Promise<void>((resolve) => (answer = resolve));
   worker.onCode = async (route) => {
     await late;
+    worker.accept();
     await route.fulfill({ json: { ok: true } });
   };
   await open(page);

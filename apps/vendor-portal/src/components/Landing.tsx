@@ -253,7 +253,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
 }
 
 /** Loading: the store bar's shape in grey; Skeletons are sized by class (CSP: no inline style). */
-function LoadingStore({ label }: { label: string }): ReactNode {
+export function LoadingStore({ label }: { label: string }): ReactNode {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);

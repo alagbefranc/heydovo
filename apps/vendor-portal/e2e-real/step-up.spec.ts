@@ -1,17 +1,20 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 
+import { bankPath, refuse, toStripe } from "../e2e/bank";
 import { expectAccessible, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { type Lang, MESSAGES } from "../src/lib/i18n";
+import { STRIPE_LINK } from "../src/lib/payouts";
 import { seedApplicant, seedVendorPerson, sql } from "./db";
 import { type Person, REAL_PORT, asOwnClient, signInByApi, signedIn, totp } from "./stack";
 
 /**
- * A fresh code without signing out (D-249) on the real stack: Supabase Auth, the gateway and
- * auth-security-service say when a code is too old for the payout account (docs/AUTH.md §3, 10
- * minutes) and that one given in the portal's dialog makes it new, on the same session. Then a lost
- * answer and a code given twice, neither of which signs anyone out; and the token a store's owner
- * has right after applying. The payout call goes to the gateway itself: the portal does not route
- * it until the bank page is built.
+ * A fresh code without signing out (D-249) on the real stack, asked for by the bank page (D-255):
+ * Supabase Auth, the gateway and auth-security-service say when a code is too old for the payout
+ * account (docs/AUTH.md §3, 10 minutes) and that one given in the portal's dialog makes it new, on
+ * the same session. Then a lost answer and a code given twice, neither of which signs anyone out;
+ * and the token a store's owner has right after applying. Stripe's values are made up here, so a
+ * call that is let in ends in the page's "We couldn't open Stripe": the way there and back is in
+ * e2e/payouts.spec.ts. What a token is worth is also asked of the gateway itself.
  */
 
 test.skip(process.env["E2E_REAL_SKIP"] !== undefined, process.env["E2E_REAL_SKIP"] ?? "");
@@ -71,10 +74,36 @@ async function signedInAWhileAgo(context: BrowserContext, person: Person): Promi
 }
 
 const boxes = (page: Page, lang: Lang) => page.getByLabel(MESSAGES[lang].codeLabel);
-const answers = (page: Page) => page.getByRole("main").locator("p[role=status]");
+/** What each of the page's own calls for the payout account was answered, in order. */
+function answersTo(page: Page): string[] {
+  const codes: string[] = [];
+  page.on("response", (response) => {
+    if (!response.url().endsWith(STRIPE_LINK)) return;
+    void response.json().then(
+      (body: { error?: { code?: string } }) => codes.push(body.error?.code ?? "none"),
+      () => codes.push("unread"),
+    );
+  });
+  return codes;
+}
+const cantOpen = (page: Page, lang: Lang) =>
+  page.getByRole("alert").getByText(MESSAGES[lang].errPayoutsOpen);
+/**
+ * The page's call was let in with the new code, and got as far as made-up Stripe values do. The
+ * words are the same when a code is refused once more, so the answer itself is read.
+ */
+async function expectLetIn(page: Page, lang: Lang, answers: string[]): Promise<void> {
+  await expect(cantOpen(page, lang)).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => answers.slice(-2)).toEqual(["TWO_FACTOR_REQUIRED", "UNAVAILABLE"]);
+}
 async function open(page: Page, lang: Lang): Promise<void> {
-  await page.getByRole("button", { name: "Ask for a fresh code" }).click();
-  await expect(boxes(page, lang)).toBeFocused();
+  await toStripe(page, lang).click();
+  await expect(boxes(page, lang)).toBeFocused({ timeout: 30_000 });
+}
+/** The code is new by now, so the page is told once that it is not: it asks for another. */
+async function openAgain(page: Page, lang: Lang): Promise<void> {
+  await page.route(`**${STRIPE_LINK}`, refuse(403, "TWO_FACTOR_REQUIRED"), { times: 1 });
+  await open(page, lang);
 }
 
 for (const lang of ["en", "fr"] as const) {
@@ -102,7 +131,8 @@ for (const lang of ["en", "fr"] as const) {
     expect(Date.now() / 1000 - codeAt(old)).toBeGreaterThan(600);
     expect(await payoutAccount(old)).toBe("TWO_FACTOR_REQUIRED");
 
-    await page.goto(`/${lang}/e2e/step-up`);
+    const answers = answersTo(page);
+    await page.goto(bankPath(lang));
     await open(page, lang);
     const right = totp(secret);
     await boxes(page, lang).pressSequentially(right === "000000" ? "111111" : "000000");
@@ -114,7 +144,7 @@ for (const lang of ["en", "fr"] as const) {
     const before = await cookies(context);
     const code = totp(secret);
     await boxes(page, lang).pressSequentially(code);
-    await expect(answers(page)).toHaveText("done", { timeout: 30_000 });
+    await expectLetIn(page, lang, answers);
 
     const after = await cookies(context);
     expect(after.access).not.toBe(before.access);
@@ -127,14 +157,10 @@ for (const lang of ["en", "fr"] as const) {
 
     // The same code again, as a second tap on a slow phone would send it: Supabase takes it, or
     // says no; the person is signed in either way.
-    await open(page, lang);
+    await openAgain(page, lang);
     await boxes(page, lang).pressSequentially(code);
     const refusal = page.getByRole("dialog").locator("form").getByText(t.errCode);
-    await expect
-      .poll(async () => (await answers(page).innerText()) === "done done" || refusal.isVisible(), {
-        timeout: 30_000,
-      })
-      .toBe(true);
+    await expect(cantOpen(page, lang).or(refusal)).toBeVisible({ timeout: 60_000 });
     // Past the ten seconds in which Supabase forgives an older token.
     await page.waitForTimeout(12_000);
     const still = await page.request.post("/auth/refresh", { headers: { origin }, data: {} });
@@ -172,19 +198,20 @@ test("an accepted code whose answer is lost still answers done, and nobody is si
 }) => {
   const person = await seedVendorPerson();
   await signedInAWhileAgo(context, person);
-  await page.goto("/en/e2e/step-up");
+  const answers = answersTo(page);
+  await page.goto(bankPath("en"));
   const statuses: number[] = [];
   await page.route("**/auth/step-up", answerLost(statuses));
   await open(page, "en");
   await boxes(page, "en").pressSequentially(totp(person.secret ?? ""));
-  await expect(answers(page)).toHaveText("done", { timeout: 30_000 });
+  await expectLetIn(page, "en", answers);
   expect(statuses).toEqual([200]);
   expect(Date.now() / 1000 - codeAt((await cookies(context)).access)).toBeLessThan(60);
 
   // The answer after it lost as well: this browser is then one token behind, for a long time.
   const lostToo: number[] = [];
   await page.route("**/auth/refresh", answerLost(lostToo));
-  await open(page, "en");
+  await openAgain(page, "en");
   await boxes(page, "en").pressSequentially(totp(person.secret ?? ""));
   const words = page.getByRole("dialog").locator("form").getByText(MESSAGES.en.stepUpFailed);
   await expect(words).toBeVisible({ timeout: 30_000 });
@@ -195,7 +222,7 @@ test("an accepted code whose answer is lost still answers done, and nobody is si
   await page.unroute("**/auth/refresh");
   await page.unroute("**/auth/step-up");
   await boxes(page, "en").pressSequentially(totp(person.secret ?? ""));
-  await expect(answers(page)).toHaveText("done done", { timeout: 30_000 });
+  await expectLetIn(page, "en", answers);
   await page.goto("/en");
   await expect(page).toHaveURL(/\/en$/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
