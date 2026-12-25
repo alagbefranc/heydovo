@@ -716,7 +716,6 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, auth-security-service, its own session: the seconds after applying. The new token names the store before auth-security knows it, and the vendor and applicant routes both refuse meanwhile. The portal asks again for a minute, then says "We can't reach your store right now" with Try again. Better at the source: such a token may use the applicant routes, or gets `UNAVAILABLE` rather than `FORBIDDEN`.
 - [ ] Claude, on staging before the bank page opens (D-255): one fresh code (that project's refresh-token reuse interval and limits may differ from the local one), and the dialog on a real iPhone (keyboard, code autofill, a second tab).
 - [ ] Claude (Low, from the review): a sign-out in another tab that waits past its 5 seconds, while Supabase is slow with a code, can be undone by the code's late answer. The other tab should hear of the sign-out and drop its call.
-- [ ] Claude: `e2e-real/earnings.spec.ts` `pickMonth` clicks a list that still moves and failed once; it should call `pick` (`e2e/helpers.ts`).
 - [ ] A native speaker's look at the dialog's French.
 
 **The bank page (D-255, 2026-12-24), what is left:**

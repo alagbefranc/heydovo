@@ -9,7 +9,13 @@ import {
   test,
 } from "@playwright/test";
 
-import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
+import {
+  expectAccessible,
+  expectNoBlue,
+  expectNoCspViolations,
+  pick,
+  watchCsp,
+} from "../e2e/helpers";
 import { catalogueWords } from "../src/lib/catalogue-i18n";
 import { monthPeriod, monthText, monthTitle, monthsOf } from "../src/lib/earnings";
 import { EARNINGS_TEXT } from "../src/lib/earnings-i18n";
@@ -137,10 +143,8 @@ async function menuItem(page: Page, lang: Lang): Promise<Locator> {
   await expect(item(MESSAGES[lang].help)).toBeVisible(LONG);
   return item(EARNINGS_TEXT[lang].title);
 }
-const pickMonth = async (page: Page, lang: Lang, month: string): Promise<void> => {
-  await page.getByRole("combobox", { name: EARNINGS_TEXT[lang].month }).click();
-  await page.getByRole("option", { name: monthTitle(month, lang) }).click();
-};
+const pickMonth = (page: Page, lang: Lang, month: string): Promise<void> =>
+  pick(page.getByRole("combobox", { name: EARNINGS_TEXT[lang].month }), monthTitle(month, lang));
 
 /** The calls this page made to the wallet, as [method, status]. */
 function watchWallet(page: Page): [string, number][] {
