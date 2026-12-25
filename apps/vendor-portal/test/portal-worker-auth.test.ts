@@ -56,7 +56,11 @@ const inner = {
       }),
     ),
 };
-const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
+const worker = portalWorker(inner, {
+  buildEnvironment: "local",
+  earningsEnabled: true,
+  payoutsEnabled: true,
+});
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -381,12 +385,13 @@ describe("M1: the refresh path and a gateway 401", () => {
   });
 });
 
-describe("statements and payouts are the owner's alone", () => {
+describe("statements, payouts and the bank account are the owner's alone", () => {
   const sid = "55555555-5555-4555-8555-555555555555";
   const ROUTES = [
     "/api/wallet-payments-service/getVendorStatement",
     "/api/wallet-payments-service/listVendorPayouts",
   ];
+  const BANK = "/api/wallet-payments-service/createConnectOnboardingLink";
   const as = (vendor_role: unknown, expIn = 3_600) =>
     jwt({
       aal: "aal2",
@@ -396,15 +401,15 @@ describe("statements and payouts are the owner's alone", () => {
     });
 
   it("lets the owner through to the gateway", async () => {
-    for (const path of ROUTES) {
+    for (const path of [...ROUTES, BANK]) {
       const res = await post(path, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
       expect(res.status, path).toBe(200);
     }
-    expect(gatewayCalls).toBe(ROUTES.length);
+    expect(gatewayCalls).toBe(ROUTES.length + 1);
   });
 
   it("refuses a manager, staff and an unreadable role before the gateway, and keeps them signed in", async () => {
-    for (const path of ROUTES) {
+    for (const path of [...ROUTES, BANK]) {
       for (const role of ["manager", "staff", undefined, ["owner"], "Owner"]) {
         const res = await post(path, {}, `${COOKIES.access}=${as(role)}; ${rt("rt")}`);
         expect(res.status, `${path} ${JSON.stringify(role)}`).toBe(403);
@@ -422,6 +427,16 @@ describe("statements and payouts are the owner's alone", () => {
     const res = await post(ROUTES[0] ?? "", {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
     expect(res.status).toBe(403);
     expect((await errorOf(res)).code).toBe("FORBIDDEN");
+  });
+
+  it("passes on that the code is too old for the bank account, and the person stays signed in", async () => {
+    gatewayAnswer = () =>
+      Response.json({ error: { code: "TWO_FACTOR_REQUIRED" } }, { status: 403 });
+    const res = await post(BANK, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe("TWO_FACTOR_REQUIRED");
+    expect(cleared(res, COOKIES.access)).toBe(false);
+    expect(cleared(res, COOKIES.refresh)).toBe(false);
   });
 
   it("goes by the renewed token's role, not the expired one's", async () => {
@@ -469,7 +484,10 @@ describe("statements and payouts are the owner's alone", () => {
       to.fetch(new Request(`${ORIGIN}${path}`, { headers: signedIn ? { cookie } : {} }), env, {});
     // Anything but a build made with the flag on is off.
     for (const earningsEnabled of [false, undefined, "true"]) {
-      const off = portalWorker(inner, { buildEnvironment: "local", earningsEnabled });
+      const off = portalWorker(inner, {
+        ...{ buildEnvironment: "local", earningsEnabled },
+        payoutsEnabled: true,
+      });
       for (const path of ROUTES) {
         const res = await post(path, {}, cookie, {}, off);
         expect(res.status, path).toBe(404);
@@ -489,6 +507,31 @@ describe("statements and payouts are the owner's alone", () => {
       gatewayCalls = 0;
     }
     expect((await page("/en/earnings", worker)).status).toBe(200);
+  });
+
+  it("with the bank page's flag off, answers neither the page nor its route, whoever asks", async () => {
+    const cookie = `${COOKIES.access}=${as("owner")}; ${rt("rt")}`;
+    const page = (path: string, to: typeof worker) =>
+      to.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie } }), env, {});
+    for (const payoutsEnabled of [false, undefined, "true"]) {
+      const off = portalWorker(inner, {
+        ...{ buildEnvironment: "local", earningsEnabled: true },
+        payoutsEnabled,
+      });
+      const res = await post(BANK, {}, cookie, {}, off);
+      expect(res.status).toBe(404);
+      expect((await errorOf(res)).code).toBe("NOT_FOUND");
+      expect(gatewayCalls).toBe(0);
+      const moved = await page("/fr/settings/payouts?done=1", off);
+      expect([moved.status, moved.headers.get("location")]).toEqual([303, "/fr"]);
+      // Stripe's way back is no address of ours then: Next.js's own "not found".
+      expect((await page("/settings/payouts?done=1", off)).headers.get("location")).toBeNull();
+      // Earnings and step 4 are not this flag's.
+      for (const path of ["/en/earnings", "/en/setup/payouts"]) {
+        expect((await page(path, off)).status, path).toBe(200);
+      }
+    }
+    expect((await page("/en/settings/payouts", worker)).status).toBe(200);
   });
 });
 
@@ -638,6 +681,38 @@ describe("L5 and M3: pages", () => {
     expect(res.headers.getSetCookie()).toEqual([
       "__Host-vp-b=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax",
     ]);
+  });
+
+  it("brings a person back from Stripe signed in: to their language, then through the bounce", async () => {
+    const headers = {
+      "sec-fetch-site": "cross-site",
+      "sec-fetch-mode": "navigate",
+      // What a cross-site arrival carries: the language's cookie is Lax, the session's Strict.
+      cookie: "__Host-vp-lang=fr",
+    };
+    const back = await page("/settings/payouts?done=1", { headers });
+    expect(back.headers.get("location")).toBe("/fr/settings/payouts?done=1");
+    const bounced = await page("/fr/settings/payouts?done=1", { headers });
+    expect(bounced.status).toBe(200);
+    // The same address again, with its query: a refresh with no address of its own.
+    expect(await bounced.text()).toContain('<meta http-equiv="refresh" content="0">');
+  });
+
+  it("bounces the next arrival too, once the last one came through with its session", async () => {
+    const marker = "__Host-vp-b";
+    const reload = (cookie: string) =>
+      page("/en/settings/payouts?done=1", {
+        headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", cookie },
+      });
+    // The reload has the session: the marker did its work and goes, so that a second trip to
+    // Stripe within its half minute does not end on the sign-in page.
+    const through = await reload(`${marker}=1; ${rt("rt")}`);
+    expect(through.status).toBe(200);
+    expect(cleared(through, marker)).toBe(true);
+    expect(through.headers.getSetCookie()).toHaveLength(1);
+    // Without a session it stays (no loop), and nobody else is sent one.
+    expect((await reload(`${marker}=1`)).headers.getSetCookie()).toEqual([]);
+    expect((await reload(rt("rt"))).headers.getSetCookie()).toEqual([]);
   });
 
   it("does not bounce twice, the reload (same-origin), or a visit that has its cookies", async () => {

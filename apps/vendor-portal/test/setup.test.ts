@@ -112,7 +112,8 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
 });
 
 describe("readStanding: who may open a step that needs a store", () => {
-  type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+  type Reply =
+    { ok: true; status: number; body: unknown; isOwner?: boolean } | { ok: false; status: number };
   const answers =
     (by: Record<string, Reply>) =>
     (path: string): Promise<Reply> => {
@@ -125,10 +126,11 @@ describe("readStanding: who may open a step that needs a store", () => {
 
   it("is the store when the token carries it (the application is never asked for)", async () => {
     const body = { displayName: "Corner Market" };
-    expect(await readStanding(answers({ getVendor: { ok: true, status: 200, body } }))).toEqual({
-      kind: "store",
-      body,
-    });
+    const read = (over: { isOwner?: boolean }) =>
+      readStanding(answers({ getVendor: { ok: true, status: 200, body, ...over } }));
+    expect(await read({})).toEqual({ kind: "store", body, isOwner: false });
+    // The Worker's word, passed on: what only the owner is offered.
+    expect(await read({ isOwner: true })).toEqual({ kind: "store", body, isOwner: true });
   });
 
   it.each([403, 404, 503])(

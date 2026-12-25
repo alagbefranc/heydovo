@@ -822,6 +822,45 @@
     padding-top: 48px;
   }
 
+  /* The bank page (D-255): what to do on the left, the jar beside it where there is room. */
+  .vp-bank {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    max-width: 44rem;
+  }
+
+  .vp-bank__say {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+  }
+
+  .vp-bank .vp-card__body {
+    max-width: 30rem;
+    text-wrap: pretty;
+  }
+
+  .vp-bank__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  /* What went wrong, on the card's white (the page's grey is too dark under it) by its button. */
+  .vp-bank .vp-notice {
+    justify-self: stretch;
+    margin: 8px 0 0;
+  }
+
+  @media (max-width: 767px) {
+    .vp-bank .vp-object {
+      display: none;
+    }
+  }
+
   .vp-loading__shape {
     display: flex;
     flex-direction: column;
