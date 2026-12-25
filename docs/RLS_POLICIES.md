@@ -207,7 +207,7 @@ create policy inbox_delete on notify.vendor_inbox for delete to svc_notify_app
 
 alter publication supabase_realtime add table notify.vendor_inbox;
 ```
-`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`. It is written when the owner applies, before review, and the JWT carries no vendor status, so an applicant's JWT already lists its vendor id. That is why rows exist only for approved vendors, and why every detail is fetched through api-gateway, which refuses a vendor that is not approved (a paused or closed one may only read, above).
+`app_metadata.vendor_ids` is written only by vendor-service with the server-side key (on staging alone, the seed links one sign-in to the sample grocer as the database login, D-258). Never trust `user_metadata`. It is written when the owner applies, before review, and the JWT carries no vendor status, so an applicant's JWT already lists its vendor id. That is why rows exist only for approved vendors, and why every detail is fetched through api-gateway, which refuses a vendor that is not approved (a paused or closed one may only read, above).
 
 ## Table-by-table summary
 | Table | SELECT | INSERT | UPDATE | DELETE |

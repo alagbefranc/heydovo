@@ -1,8 +1,9 @@
-import { orderBookingMethods } from "@heydovo/contracts";
-import { createRpcClient } from "@heydovo/sdk";
+import { orderBookingMethods, vendorServiceEvents } from "@heydovo/contracts";
+import { createRpcClient, parseEvent } from "@heydovo/sdk";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import { hyperdriveConnect, withActor } from "../../src/db";
 import { boundClients } from "../../src/index";
 import { ADDRESS_ID, key, meta, must, USER } from "../helpers";
 
@@ -120,5 +121,29 @@ describe("the staging seed, read through the real services", () => {
       meta(),
     );
     expect(emergency.calloutFeeCents).toBe(14900);
+  });
+
+  it("the owner part's event keeps vendor-service's contract, so auth-security takes it (D-258)", async () => {
+    const [row, ...others] = await withActor(
+      hyperdriveConnect((env as unknown as Record<string, unknown>)["VENDOR_DB"] as Hyperdrive),
+      { kind: "system" },
+      async (db) =>
+        (
+          await db.query(
+            `select envelope from vendors.outbox
+             where type = 'vendor.updated' and envelope->'data'->>'vendorId' = $1`,
+            [GROCER],
+          )
+        ).rows as { envelope: unknown }[],
+      "write",
+    );
+    expect(others).toEqual([]);
+    const parsed = parseEvent(vendorServiceEvents["vendor.updated"], must(row).envelope);
+    expect(parsed).toMatchObject({
+      ok: true,
+      event: {
+        data: { vendorId: GROCER, status: "approved", staff: [{ role: "owner", active: true }] },
+      },
+    });
   });
 });
