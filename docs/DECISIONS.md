@@ -1587,7 +1587,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. **(a) "Staging setting (Recommended)":** a staging-only setting lists the served cities, Toronto to start: user-service's var `SERVED_CITIES_STAGING="ON:toronto"` in `env.staging` of its wrangler.jsonc, comma-separated `PROVINCE:city` as delivery-service's regions, validated at start-up (a malformed value refuses to serve). It is matched against the geocoded city and province, and ignored unless `ENVIRONMENT` is `staging`: production and local still refuse (`addAddress` UNAVAILABLE) until admin-service exists.
   2. **(b) "Auto-accept on staging (Recommended)":** the sample shops accept orders at once on staging. Built in order-booking-service on another branch.
   3. **(c) "Yes, that's fine (Recommended)":** confirms D-139's reading: the staging seed logs in as the database owner, then uses `SET LOCAL ROLE` into each service's runtime role (no superuser, no BYPASSRLS).
-- **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here.
+- **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here. D-258 (2026-12-25) takes the grocer off item (b).
 
 ### D-142 Finishing sign-up and paying on staging; the nonce CSP on the secure pages
 
@@ -3070,3 +3070,19 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** apps/vendor-portal; docs/PENDING.md; docs/AUTH.md, docs/THREAT_MODEL.md and docs/ENV.md under D-052. No contract, service, migration, dependency or money change.
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
+
+### D-258 The owner runs the sample grocer on staging (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to linking the store sign-in of 10 December to the Sample Corner Grocer as its owner and turning off that shop's automatic accept, so the owner can accept test orders; then "I did December 10": that sign-in is the owner's.
+- **Decision:**
+  1. `scripts/staging-seed.py owner --signed-up <day>` makes one sign-in the grocer's owner, run by "Staging seed (staging)" with the input `owner_signed_up_on`. Staging only, with the seed's own guards (D-139).
+  2. The grocer leaves `AUTO_ACCEPT_VENDOR_IDS` (amends D-141 (b)). The plumber stays.
+- **Readings (Claude):**
+  1. (C) The repository is public, so the sign-in is named by the day it was made, never by an id or an address; the script prints neither. It takes only a sign-in made that day (UTC) that is confirmed, has a working authenticator, is neither banned nor deleted, has no store, and is not Hey Dovo staff (a store's claim would lock staff out, D-080). None or more than one: it stops and changes nothing. The grocer already has an owner: it does nothing. A database error prints its code alone.
+  2. (C) The staff row and a `vendor.updated` event are written as `svc_vendor_app`, with vendor-service's own insert, in one transaction. auth-security-service learns of the owner from that event, as for any store; its tables are not written here.
+  3. (C) The sign-in's `vendor_ids` and `vendor_role` are written by the database login, because no service's role may touch Supabase's tables and vendor-service has no Supabase key on staging yet (docs/PENDING.md). On production only vendor-service does this, through Supabase's admin API.
+  4. (C) The owner's phone stays unverified: nothing here says otherwise.
+- **Tests:** `scripts/test_staging_seed.py` (refusals); `scripts/check-staging-seed.py` on a throwaway database (none, two, one, a sign-in that got a store meanwhile, an error half-way, a second run); order-booking's `test/bindings/staging-seed.test.ts` (the event keeps vendor-service's contract).
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
+- **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
+- **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".

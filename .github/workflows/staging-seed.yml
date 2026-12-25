@@ -8,8 +8,17 @@ name: Staging seed (staging)
 # branch, in `staging-infra` (the owner approves each run), with the same connection and network
 # steps as "Database (staging)". delivery-service's `settings:v1` is Terraform's
 # (infra/CLAUDE.md, KV), not this seed's.
+# With `owner_signed_up_on` it also makes the one confirmed store sign-in of that day (UTC) the
+# sample grocer's owner (D-258), then never again. No id or address is asked for or printed: a
+# run's inputs and log are public.
 on:
   workflow_dispatch:
+    inputs:
+      owner_signed_up_on:
+        description: "Link the store sign-in made on this day (YYYY-MM-DD, UTC) to the sample grocer. Empty: seed only."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -55,12 +64,16 @@ jobs:
       - name: Seed
         env:
           PGPASSWORD: ${{ secrets.SUPABASE_DB_OWNER_PASSWORD }}
+          OWNER_SIGNED_UP_ON: ${{ inputs.owner_signed_up_on }}
         run: |
           if [ -z "$PGPASSWORD" ]; then
             echo "::error::Add SUPABASE_DB_OWNER_PASSWORD to the staging-infra environment."
             exit 1
           fi
           python3 scripts/staging-seed.py db
+          if [ -n "$OWNER_SIGNED_UP_ON" ]; then
+            python3 scripts/staging-seed.py owner --signed-up "$OWNER_SIGNED_UP_ON"
+          fi
       - name: Allow Cloudflare only again
         if: always()
         env:

@@ -73,6 +73,51 @@ class StagingGuard(unittest.TestCase):
             run.assert_not_called()
 
 
+class OwnerPart(unittest.TestCase):
+    """`owner`: the sample grocer's owner is the one sign-in made on the day given (D-258)."""
+
+    def test_main_refuses_before_any_connection(self):
+        with mock.patch.object(seed, "psql", side_effect=AssertionError("connected")), \
+                mock.patch.dict(os.environ, {"PGHOST": "127.0.0.1"}, clear=True):
+            with self.assertRaises(SystemExit):
+                seed.main(["owner", "--signed-up", "2026-12-10"])
+
+    def test_the_day_is_required_and_a_real_date(self):
+        for args in (["owner"], ["owner", "--signed-up", ""], ["owner", "--signed-up", "2026-13-01"],
+                     ["owner", "--signed-up", "2026-12-10' or true --"],
+                     ["db", "--signed-up", "2026-12-10"]):
+            with self.subTest(args), mock.patch.dict(os.environ, STAGING, clear=True), \
+                    mock.patch.object(seed, "psql", side_effect=AssertionError("connected")), \
+                    mock.patch("sys.stderr"):
+                with self.assertRaises(SystemExit):
+                    seed.main(args)
+
+    def test_stops_unless_exactly_one_sign_in_fits(self):
+        one = "0193a4b2-0000-4000-8000-0000000000a1"
+        for found in ("", f"{one}\n0193a4b2-0000-4000-8000-0000000000a2\n", "not an id\n"):
+            with self.subTest(found), mock.patch.object(seed, "psql", side_effect=["system\n||||\nowners 0\n", found]):
+                with self.assertRaises(SystemExit) as stopped:
+                    seed.link_owner("2026-12-10")
+                self.assertNotIn(one, str(stopped.exception))
+
+    def test_a_store_that_has_an_owner_is_left_alone(self):
+        with mock.patch.object(seed, "psql", side_effect=["system\n||||\nowners 1\n"]) as psql:
+            self.assertEqual(seed.link_owner("2026-12-10"), "owner already there")
+        self.assertEqual(psql.call_count, 1)
+
+    def test_stops_when_the_store_cannot_be_read(self):
+        with mock.patch.object(seed, "psql", side_effect=["system\n||||\n"]) as psql:
+            with self.assertRaises(SystemExit):
+                seed.link_owner("2026-12-10")
+        self.assertEqual(psql.call_count, 1)
+
+    def test_ids_are_new_version_7_uuids(self):
+        a, b = seed.uuid7(), seed.uuid7()
+        self.assertNotEqual(a, b)
+        for value in (a, b):
+            self.assertRegex(value, r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
 class ServiceSql(unittest.TestCase):
     def test_reads_a_statement_and_its_interpolations(self):
         sql = seed.service_sql("catalogue-quotes-service", "PRODUCT_INSERT_SQL")
