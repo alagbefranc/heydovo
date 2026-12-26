@@ -17,5 +17,7 @@ export default portalWorker(openNextWorker as FetchWorker<PortalEnv, unknown>, {
   payoutsEnabled: PAYOUTS_ENABLED as unknown,
 });
 
+/** The Durable Object that counts wrong codes from someone already signed in (D-257). */
+export { CodeCapObject } from "./src/worker/code-cap-object";
 // @ts-expect-error: generated at build time, as above.
 export { BucketCachePurge, DOQueueHandler, DOShardedTagCache } from "./.open-next/worker.js";

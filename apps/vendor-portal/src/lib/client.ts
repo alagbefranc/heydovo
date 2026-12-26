@@ -8,7 +8,14 @@ import { apart, together } from "./session-lock";
 export type Answer =
   /** `isOwner`: the person signed in is the store's owner (the Worker's X-VP-Owner, on `/api/`). */
   | { ok: true; status: number; body: unknown; isOwner?: boolean }
-  | { ok: false; status: number; code: string; requestId?: string | undefined };
+  /** `retryAfterS`: the seconds until it can be asked again, when the Worker gave them. */
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      requestId?: string | undefined;
+      retryAfterS?: number;
+    };
 
 /**
  * A refusal's code and the id the Worker and the gateway log it under (support finds it by that).
@@ -91,7 +98,13 @@ async function send(
       const isOwner = res.headers.get("x-vp-owner") === "1";
       return { ok: true, status: res.status, body: parsed, ...(isOwner ? { isOwner } : {}) };
     }
-    return { ok: false, status: res.status, ...refusalOf(parsed) };
+    const wait = res.headers.get("retry-after") ?? "";
+    return {
+      ok: false,
+      status: res.status,
+      ...refusalOf(parsed),
+      ...(/^\d{1,6}$/.test(wait) ? { retryAfterS: Number(wait) } : {}),
+    };
   } catch {
     return signal.aborted ? undefined : LOST;
   }

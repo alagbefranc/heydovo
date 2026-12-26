@@ -175,6 +175,85 @@ for (const lang of ["en", "fr"] as const) {
   });
 }
 
+test("ten wrong codes stop codes for that session, the right one too, and it stays signed in (D-257)", async ({
+  page,
+  context,
+}, info) => {
+  // Nothing here depends on the width (the words at both are in e2e/step-up.spec.ts), and it is slow.
+  test.skip(info.project.name !== "chromium-mobile-390", "once is enough");
+  test.setTimeout(300_000);
+  const person = await seedVendorPerson();
+  const secret = person.secret ?? "";
+  await signedInAWhileAgo(context, person);
+  await page.goto(bankPath("en"));
+  await open(page, "en");
+  const wrongOne = (): string => (totp(secret) === "000000" ? "111111" : "000000");
+  /** One code in the dialog, and what the Worker answered. */
+  const give = async (code: string): Promise<{ code: string; wait: number; cookies: string }> => {
+    await expect(boxes(page, "en")).toBeEnabled();
+    await expect(boxes(page, "en")).toHaveValue("");
+    const answered = page.waitForResponse("**/auth/step-up", { timeout: 40_000 });
+    await boxes(page, "en").pressSequentially(code);
+    const res = await answered;
+    const { error } = (await res.json()) as { error?: { code: string } };
+    const { "retry-after": wait, "set-cookie": set = "" } = await res.allHeaders();
+    return { code: error?.code ?? "none", wait: Number(wait), cookies: set };
+  };
+  // The minute's own limit of five stays, and what it refuses is not one of the ten.
+  let minutes = 0;
+  for (let wrong = 0; wrong < 9;) {
+    const { code } = await give(wrongOne());
+    if (code === "RATE_LIMITED") {
+      minutes += 1;
+      await page.waitForTimeout(60_200 - (Date.now() % 60_000));
+      continue;
+    }
+    expect(code, `wrong code ${String(wrong + 1)}`).toBe("CODE_INVALID");
+    wrong += 1;
+  }
+  expect(minutes).toBeGreaterThanOrEqual(1);
+  // Room for three more codes in this minute, whatever the nine left of it.
+  await page.waitForTimeout(60_200 - (Date.now() % 60_000));
+
+  const before = await cookies(context);
+  const tenth = await give(wrongOne());
+  expect(tenth).toEqual({ code: "TOO_MANY_CODES", wait: 3_600, cookies: "" });
+  const words = page
+    .getByRole("dialog")
+    .locator("form")
+    .getByText(/^Too many wrong codes\. You're still/);
+  await expect(words).toBeVisible();
+  const right = await give(totp(secret));
+  expect(right.code).toBe("TOO_MANY_CODES");
+  expect(right.wait).toBeGreaterThan(3_500);
+  expect(right.cookies).toBe("");
+  await expect(words).toBeVisible();
+  await expectAccessible(page);
+
+  // Still signed in, on the same session, whose newest code is still the old one.
+  await page.getByRole("button", { name: MESSAGES.en.stepUpCancel, exact: true }).click();
+  await page.goto("/en/orders");
+  await expect(page).toHaveURL(/\/en\/orders$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+  const { access } = await cookies(context);
+  expect(claims(access).session_id).toBe(claims(before.access).session_id);
+  expect(Date.now() / 1000 - codeAt(access)).toBeGreaterThan(600);
+
+  // The same person's other session is not paused.
+  const elsewhere = await fetch(`${origin}/auth/step-up`, {
+    method: "POST",
+    headers: {
+      origin,
+      cookie: await signInByApi(origin, person),
+      "content-type": "application/json",
+      "cf-connecting-ip": "10.249.0.3",
+    },
+    body: JSON.stringify({ code: wrongOne() }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  expect(await elsewhere.json()).toMatchObject({ error: { code: "CODE_INVALID" } });
+});
+
 /** Sends the call as the browser would and gives the page nothing: what the Worker did stands. */
 const answerLost =
   (statuses: number[]) =>

@@ -7,9 +7,9 @@ import { STRIPE_LINK } from "../src/lib/payouts";
 export const STRIPE_PAGE = "https://connect.stripe.com/setup/e/acct_made_up/link";
 
 export const refuse =
-  (status: number, code: string) =>
+  (status: number, code: string, headers: Record<string, string> = {}) =>
   (route: Route): Promise<void> =>
-    route.fulfill({ status, json: { error: { code, requestId: "r-1" } } });
+    route.fulfill({ status, headers, json: { error: { code, requestId: "r-1" } } });
 
 /** The wallet's side of the bank page: each ask, by its key, and how it is answered. */
 export async function fakeBank(context: BrowserContext, origin: string) {

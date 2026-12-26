@@ -3089,6 +3089,22 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together, before the commit: nothing critical or high, one medium, eight low. Fixed: an owner whose store was closed or rejected since the page opened was told they are not the owner (medium); "Its bank account" under "Your application wasn't approved"; six French texts; the browser tests now prove the press's own guard, the page a browser keeps, and that a call was let in; a wider list of words the page may never use; docs/THREAT_MODEL.md; two comments; a store not open yet has "Back to Get started" once back from Stripe. Left: Safari and Firefox on the way back (docs/PENDING.md).
 - **Status:** Built (branch `claude/vendor-portal-payouts`).
 
+### D-257 Ten wrong codes in an hour from someone signed in: no more codes for an hour (vendor portal) (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to: after 10 wrong security codes in an hour from someone already signed in, no more codes for that session for an hour, still signed in (asked in docs/PENDING.md under D-249).
+- **Decision:** `POST /auth/step-up` on the vendor portal's Worker counts each session's wrong codes. After the tenth within an hour it answers `TOO_MANY_CODES` with the time left, for an hour from that tenth code, to right codes too. No cookie is touched, and the dialog says when to try again. The limit of 5 a minute stays.
+- **Readings (Claude):**
+  1. (C) The count is a small Durable Object per session (`VP_CODE_CAP`), because the Workers rate limits count a minute at most and KV would let tries made at once pass together. It is named by a hash of the session id from the verified token, keeps only the times of the tries, and deletes them an hour after the last.
+  2. (C) A try is counted before its code is checked. It is given back only when the code was right, was never sent, or was turned away unread by Supabase's own rate limit. When Supabase does not answer, the try stays counted: the code may have been right, and a guesser could find out.
+  3. (C) A right code forgives none of the wrong ones. Otherwise someone guessing beside the owner would start again at zero each time the owner typed a code.
+  4. (C) No counter, no code: it fails closed (`UNAVAILABLE`).
+  5. (C) Sign-in and sign-up keep their own rule (5 wrong codes end them), and now refuse a signed-in session's token put into their cookies, which would have been a way around the count.
+- **Limit:** it binds codes sent through the portal. Someone holding the session's token can still ask Supabase directly, under Supabase's own limit (docs/PENDING.md).
+- **Tests:** unit tests of the count on its own clock and of the route; the real Durable Object in Wrangler's test server (forty tries at once let ten through); the dialog in English and French at both widths, with axe; ten wrong codes against the real Supabase Auth.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: Supabase's own rate limit no longer costs a try, two tests that proved too little, and the docs.
+- **Files:** apps/vendor-portal; docs/AUTH.md, ENV.md and THREAT_MODEL.md under D-052. No contract, migration or dependency change. Once deployed, the portal cannot be rolled back to a version from before the Durable Object.
+- **Status:** Built. Nothing asks for such a code on staging until the bank page opens (D-255).
+
 ### D-258 The owner runs the sample grocer on staging (2026-12-25)
 
 - **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to linking the store sign-in of 10 December to the Sample Corner Grocer as its owner and turning off that shop's automatic accept, so the owner can accept test orders; then "I did December 10": that sign-in is the owner's.
