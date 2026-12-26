@@ -3089,6 +3089,23 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together, before the commit: nothing critical or high, one medium, eight low. Fixed: an owner whose store was closed or rejected since the page opened was told they are not the owner (medium); "Its bank account" under "Your application wasn't approved"; six French texts; the browser tests now prove the press's own guard, the page a browser keeps, and that a call was let in; a wider list of words the page may never use; docs/THREAT_MODEL.md; two comments; a store not open yet has "Back to Get started" once back from Stripe. Left: Safari and Firefox on the way back (docs/PENDING.md).
 - **Status:** Built (branch `claude/vendor-portal-payouts`).
 
+### D-256 Where a store's payout set-up stands: a read-only method (contracts, wallet) (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to `getPayoutSetup` (asked in docs/PENDING.md, "The bank page", D-255).
+- **Decision:** `getPayoutSetup({actor})` on the wallet's `VendorPortalApi`, for the store's owner alone, with no fresh code. It answers `not_started`, `action_needed` (with `dueBy` when Stripe gives a date), `in_review`, `ready`, `blocked` or `unknown`. It writes nothing and moves no money. The Stripe account comes only from the store's own row; no account id, email, requirement or link is answered or logged.
+- **Readings (Claude):**
+  1. (C) `ready` needs every part read and saying so. A part Stripe left out, or a word not known here, is `in_review`.
+  2. (C) `action_needed` is what Stripe marks `currently_due` or `past_due` and waiting on the user. `eventually_due` does not count: Stripe's form does not ask for it by default, so the owner could never clear it. `dueBy` is left out once anything is past due, because it would then be a later item's date.
+  3. (C) `blocked`: Stripe says unsupported, rejected or closed, for the money we send or for the bank payouts, or `restricted_other` alone with nothing due (how Stripe tells of a rejected account at the version pinned here).
+  4. (C) `unknown` is an answer, not an error. The gateway repeats a read that answers UNAVAILABLE, so an error would call Stripe up to three times for one page view. Stripe is asked once, for 2 seconds at most.
+  5. (C) A rejected or closed store is refused, as for the bank link (D-248). It answers with `PAYOUT_SETUP_ENABLED` off too: that switch stops accounts and links being made, and this makes nothing.
+- **Also here, a fix to D-248:** making the account at Stripe may take 6 seconds, not 4 (still 8 in all, inside the gateway's 10). It often takes close to 4, and 2 of 11 sandbox runs on 2026-12-25 ended a first press with "try again". When too little time is left for the link, the account is kept and the next press only asks for the link.
+- **Limit:** until the pinned Stripe version moves, a rejected account that still has something due from its owner reads `action_needed`.
+- **Tests:** contracts; wallet unit tests (each guard broken by hand once and caught), real Postgres, and Stripe's sandbox in CI (a new account waits for its owner; a finished one reads `ready`); api-gateway's role, status and token tests.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: rejected accounts read as in review, the gateway's repeats, a finished account whose list Stripe leaves empty, and closed stores.
+- **Files:** packages/contracts, services/wallet-payments-service, services/api-gateway (tests and CLAUDE.md), docs/CONTRACTS.md; docs/ENV.md and THREAT_MODEL.md under D-052. No migration, dependency or configuration change.
+- **Status:** Built. No page uses it yet (docs/PENDING.md, "The bank page").
+
 ### D-258 The owner runs the sample grocer on staging (2026-12-25)
 
 - **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to linking the store sign-in of 10 December to the Sample Corner Grocer as its owner and turning off that shop's automatic accept, so the owner can accept test orders; then "I did December 10": that sign-in is the owner's.

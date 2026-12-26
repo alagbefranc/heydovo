@@ -43,7 +43,7 @@ import type { WebhookSecrets } from "./webhook";
  *   Vault page's getVault, startCardSetup, setDefaultCard, removeCard, and the approve page's
  *   listCards (D-156; src/vault.ts; none writes an event, so none runs the publisher)
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
- *   createConnectOnboardingLink
+ *   createConnectOnboardingLink, getPayoutSetup
  * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
  * the outbox publisher every minute (also after each call or webhook that may write an event).
  */
@@ -337,6 +337,10 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
       .finally(() => {
         publishLater(this.env, this.ctx);
       });
+  }
+
+  async getPayoutSetup(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).getPayoutSetup(input, meta);
   }
 }
 

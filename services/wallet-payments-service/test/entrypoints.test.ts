@@ -227,7 +227,7 @@ describe("the real configuration over RPC", () => {
     expect(res.status).toBe(400);
   });
 
-  it("the vendor's reads over RPC: a manager refused the statement and payouts; no zone without vendor-service", async () => {
+  it("the vendor's reads over RPC: a manager refused the statement, the payouts and the payout set-up; no zone without vendor-service", async () => {
     const actor = {
       kind: "vendor",
       id: uuidv7(),
@@ -241,6 +241,7 @@ describe("the real configuration over RPC", () => {
     for (const [method, input] of [
       ["getVendorStatement", { actor, period, format: "json" }],
       ["listVendorPayouts", { actor }],
+      ["getPayoutSetup", { actor }],
     ] as const) {
       await expect(call("VendorPortalApi", method, input)).rejects.toMatchObject({
         code: "FORBIDDEN",
