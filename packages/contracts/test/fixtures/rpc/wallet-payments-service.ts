@@ -383,6 +383,30 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
       invalid: [{ url: "connect.stripe.com" }, {}],
     },
   },
+  getPayoutSetup: {
+    input: {
+      valid: [{ actor: sample.portalActor }],
+      invalid: [
+        {},
+        { vendorId: sample.vendorId },
+        { actor: sample.staffActor },
+        { actor: sample.portalActor, vendorId: sample.vendorId },
+        { actor: sample.portalActor, accountId: "acct_12345678" },
+      ],
+    },
+    output: {
+      valid: [
+        { state: "not_started" },
+        { state: "action_needed", dueBy: sample.later },
+        { state: "action_needed" },
+        { state: "in_review" },
+        { state: "ready" },
+        { state: "blocked" },
+        { state: "unknown" },
+      ],
+      invalid: [{}, { state: "active" }, { state: "action_needed", dueBy: "2027-01-31" }],
+    },
+  },
   closeWallet: {
     input: {
       valid: [

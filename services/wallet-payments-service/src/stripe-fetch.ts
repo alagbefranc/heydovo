@@ -55,6 +55,62 @@ const ErrorBody = z.object({
   error: z.object({ type: z.string().max(100).optional(), code: z.string().max(100).optional() }),
 });
 
+/** One of Stripe's words. One that is missing is no word we know, so nothing is decided from it. */
+const word = z
+  .string()
+  .max(100)
+  .nullish()
+  .transform((w) => w ?? "unknown");
+const CapabilityBody = z
+  .object({ status: word, status_details: z.array(z.object({ code: word })).nullish() })
+  .nullish()
+  .transform((c) => c && { status: c.status, codes: (c.status_details ?? []).map((d) => d.code) });
+/**
+ * An Accounts v2 account, only what `getRecipientAccount` reads. `closed` and `rejection` are in
+ * Stripe's current reference and not in the pinned version, which may never send them.
+ */
+const RecipientBody = z.object({
+  closed: z.boolean().nullish(),
+  rejection: z.object({ platform_rejection: z.object({}).nullish() }).nullish(),
+  configuration: z
+    .object({
+      recipient: z
+        .object({
+          capabilities: z
+            .object({
+              stripe_balance: z
+                .object({ stripe_transfers: CapabilityBody, payouts: CapabilityBody })
+                .nullish(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+  requirements: z
+    .object({
+      entries: z
+        .array(
+          z.object({
+            awaiting_action_from: word,
+            minimum_deadline: z.object({ status: word }).nullish(),
+          }),
+        )
+        .nullish(),
+      summary: z
+        .object({
+          minimum_deadline: z
+            .object({
+              status: word,
+              time: z.iso.datetime({ offset: true }).optional().catch(undefined),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+});
+
 const metadataOf = (m: PaymentMetadata) => ({
   purpose: m.purpose,
   hold_id: m.holdId,
@@ -538,6 +594,35 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
         },
       );
       return { url: out.url, expiresAt: Date.parse(out.expires_at) };
+    },
+
+    async getRecipientAccount({ accountId, timeoutMs }) {
+      const out = await call(RecipientBody.extend({ id: z.literal(accountId) }), {
+        method: "GET",
+        // Both come back null unless they are asked for.
+        path: `/v2/core/accounts/${pathId(accountId)}?include[0]=configuration.recipient&include[1]=requirements`,
+        timeoutMs,
+      });
+      const balance = out.configuration?.recipient?.capabilities?.stripe_balance;
+      const entries = out.requirements?.entries;
+      const soonest = out.requirements?.summary?.minimum_deadline ?? undefined;
+      return {
+        closed: out.closed === true || Boolean(out.rejection?.platform_rejection),
+        transfers: balance?.stripe_transfers ?? undefined,
+        payouts: balance?.payouts ?? undefined,
+        // Null inside `requirements` is an empty list; `requirements` itself null is not said.
+        requirements:
+          entries === null
+            ? []
+            : entries?.map((entry) => ({
+                awaiting: entry.awaiting_action_from,
+                deadline: entry.minimum_deadline?.status ?? "unknown",
+              })),
+        soonest: soonest && {
+          status: soonest.status,
+          at: soonest.time === undefined ? undefined : Date.parse(soonest.time),
+        },
+      };
     },
 
     async stageDisputeEvidence({ disputeId, evidence, idempotencyKey }) {

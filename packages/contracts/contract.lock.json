@@ -1191,6 +1191,10 @@
     "status": "draft",
     "fingerprint": "7e43c3baa7898314"
   },
+  "rpc:wallet-payments-service.getPayoutSetup@1": {
+    "status": "draft",
+    "fingerprint": "1fe9427028ca3929"
+  },
   "rpc:wallet-payments-service.getVault@1": {
     "status": "draft",
     "fingerprint": "5dec27fd744438dc"

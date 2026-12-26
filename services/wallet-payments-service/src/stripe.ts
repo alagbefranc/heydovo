@@ -172,6 +172,11 @@ export interface Stripe {
     returnUrl: string;
     timeoutMs?: number | undefined;
   }): Promise<{ url: string; expiresAt: number }>;
+  /** A recipient account as Stripe has it now (D-256). Nothing personal is taken from the answer. */
+  getRecipientAccount(input: {
+    accountId: string;
+    timeoutMs?: number | undefined;
+  }): Promise<RecipientAccount>;
   /**
    * Stages evidence on a dispute without submitting it (`submit=false`): Stripe takes evidence
    * once, so staff attach the files and submit in Stripe's dashboard (docs/overnight decision 16).
@@ -181,6 +186,29 @@ export interface Stripe {
     evidence: Record<string, string>;
     idempotencyKey: string;
   }): Promise<void>;
+}
+
+/** A capability's status, and Stripe's short codes for why (never its text). */
+export interface Capability {
+  status: string;
+  codes: string[];
+}
+
+/**
+ * What Stripe says of a recipient account, in its own words (src/payout-setup.ts reads them).
+ * Undefined is what Stripe left out: never "nothing due", never "active".
+ */
+export interface RecipientAccount {
+  /** Closed, or rejected by the platform. */
+  closed: boolean;
+  /** `stripe_transfers`: whether we can pay the account. */
+  transfers: Capability | undefined;
+  /** `payouts`: whether Stripe can pay its bank account. */
+  payouts: Capability | undefined;
+  /** What Stripe asks for: from whom (`user`, `stripe`), and how soon. Empty: nothing. */
+  requirements: { awaiting: string; deadline: string }[] | undefined;
+  /** Across all of them: the strictest status, and the soonest time one has an effect. */
+  soonest: { status: string; at: number | undefined } | undefined;
 }
 
 export interface StripeRefund {

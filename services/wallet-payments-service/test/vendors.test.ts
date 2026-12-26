@@ -984,27 +984,46 @@ describe("payout account (D-036, D-248): owner only, a 2FA in the last 10 minute
       return t;
     };
 
-    it("4 seconds for each of the two calls to Stripe", async () => {
+    it("6 seconds to make the account, which Stripe is slow at; 4 for the link", async () => {
       const t = slow(0, 0);
       await ask(t);
       expect(t.stripe.onboardingTimeouts).toEqual([
-        { method: "createRecipientAccount", timeoutMs: 4_000 },
+        { method: "createRecipientAccount", timeoutMs: 6_000 },
         { method: "createAccountLink", timeoutMs: 4_000 },
       ]);
     });
 
-    it("everything as slow as it may be: the link has what is left of 8 seconds, two kept for our own database", async () => {
-      const t = slow(1_500, 4_000);
+    it("an account made in 5 seconds is a first press answered: the link has what is left of 8, two kept for our own database", async () => {
+      const t = slow(0, 5_000);
       await ask(t);
-      expect(t.stripe.onboardingTimeouts.map((c) => c.timeoutMs)).toEqual([4_000, 2_500]);
+      expect(t.stripe.onboardingTimeouts.map((c) => c.timeoutMs)).toEqual([6_000, 3_000]);
+      expect(t.stripe.accountLinks).toHaveLength(1);
     });
 
-    it("no time left for the link: UNAVAILABLE, the account kept; the next press only makes the link", async () => {
+    it("everything as slow as it may be: the email's 1.5 seconds and the account's 6 leave the link half a second", async () => {
+      const t = slow(1_500, 6_000);
+      await ask(t);
+      expect(t.stripe.onboardingTimeouts.map((c) => c.timeoutMs)).toEqual([6_000, 500]);
+    });
+
+    it("the account never has more than what is left of 8 seconds either", async () => {
+      const t = slow(3_000, 0);
+      await ask(t);
+      expect(t.stripe.onboardingTimeouts.map((c) => c.timeoutMs)).toEqual([5_000, 4_000]);
+    });
+
+    it("no time left for the link: UNAVAILABLE, the account's row kept; the next press goes straight to the link", async () => {
       const t = slow(0, 8_000);
       await expect(ask(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
       expect(t.stripe.accountLinks).toHaveLength(0);
       expect(warnings(t)).toEqual([{ message: "connect_onboarding_out_of_time" }]);
+      expect([...t.db.state.connect]).toEqual([[VENDOR, t.stripe.accounts[0]?.id]]);
+      const before = t.stripe.onboardingTimeouts.length;
       await ask(t);
+      // Stripe is asked for the link alone, with the whole of its time.
+      expect(t.stripe.onboardingTimeouts.slice(before)).toEqual([
+        { method: "createAccountLink", timeoutMs: 4_000 },
+      ]);
       expect(t.stripe.accounts).toHaveLength(1);
       expect(t.stripe.accountLinks).toHaveLength(1);
       expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);

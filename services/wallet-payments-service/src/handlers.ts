@@ -33,6 +33,7 @@ import {
 import {
   createConnectOnboardingLink,
   getLedger,
+  getPayoutSetup,
   getVendorEarnings,
   getVendorStatement,
   listVendorPayouts,
@@ -67,6 +68,7 @@ const METHODS: Record<Method, Work> = {
   getLedger: (deps, input: Parameters<typeof getLedger>[1]) => getLedger(deps, input),
   runPayouts,
   createConnectOnboardingLink,
+  getPayoutSetup,
   closeWallet: (deps, input: { userId: string }) => closeWallet(deps, input),
   getVendorStatement,
   getCheckoutUrl: (deps, input: Parameters<typeof getCheckoutUrl>[1]) =>
