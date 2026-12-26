@@ -1333,6 +1333,8 @@ describe.skipIf(skip !== undefined)(
         "individual[address][city]": "Winnipeg",
         "individual[address][state]": "MB",
         "individual[address][postal_code]": "R3C 1A1",
+        // Without it Stripe pays the account but not its bank, and asks the owner for it (D-256).
+        "individual[relationship][title]": "Owner",
         "external_account[object]": "bank_account",
         "external_account[country]": "CA",
         "external_account[currency]": "cad",
