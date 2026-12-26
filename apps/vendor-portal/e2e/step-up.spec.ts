@@ -160,6 +160,8 @@ test('leaving it by any way answers "cancelled", sends nothing, and it can be op
   ];
   for (const [i, leave] of ways.entries()) {
     if (i > 0) await toStripe(page, "en").click();
+    // Keys pressed before the dialog is there would go to the page behind it.
+    await expect(boxes(page, "en")).toBeFocused();
     await boxes(page, "en").pressSequentially("123");
     await leave();
     await expect(dialogOf(page, "en")).toHaveCount(0);
@@ -262,6 +264,61 @@ test("too many tries and an outage are said in words, and the person stays signe
   expect(worker.codes).toEqual(["111111"]);
   await expect(page).toHaveURL(/\/en\/settings\/payouts$/);
   expect((await context.cookies()).map((c) => c.name)).toEqual(["__Host-vp-rt"]);
+});
+
+/** After ten wrong codes in an hour (D-257), in the words a person reads, on a clock that stands. */
+const PAUSED = {
+  en: [
+    "Too many wrong codes. You're still signed in, and after 2:12\u00a0p.m. you can try again.",
+    "Too many wrong codes. You're still signed in, and after 1:14\u00a0p.m. you can try again.",
+  ],
+  fr: [
+    "Trop de codes erronés. Vous êtes toujours connecté, et après 14\u00a0h\u00a012 vous pourrez réessayer.",
+    "Trop de codes erronés. Vous êtes toujours connecté, et après 13\u00a0h\u00a014 vous pourrez réessayer.",
+  ],
+} as const;
+
+test.describe("ten wrong codes in an hour", () => {
+  test.use({ timezoneId: "America/Toronto" });
+  for (const lang of ["en", "fr"] as const) {
+    test(`${lang}: says so, that they are still signed in, and when to try again`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      const csp = await watchCsp(page);
+      await page.clock.setFixedTime(new Date("2026-12-25T18:12:00Z"));
+      const worker = await session(context, baseURL);
+      await open(page, lang);
+      worker.onCode = refuse(429, "TOO_MANY_CODES", { "retry-after": "3600" });
+      await boxes(page, lang).pressSequentially("111111");
+      await expectErrorUnder(boxes(page, lang), problem(page, PAUSED[lang][0]));
+      await expect(boxes(page, lang)).toHaveValue("");
+      await expect(boxes(page, lang)).toBeFocused();
+      await expectStillAsking(page, worker);
+      await shot(page, `step-up-paused-${lang}`);
+      await expectAccessible(page);
+      await expectNoBlue(page);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      ).toBeLessThanOrEqual(0);
+
+      // Another code inside the hour: the time left, said again. Nothing asked the session about it.
+      worker.onCode = refuse(429, "TOO_MANY_CODES", { "retry-after": "61" });
+      await boxes(page, lang).pressSequentially("222222");
+      await expectErrorUnder(boxes(page, lang), problem(page, PAUSED[lang][1]));
+      const once = ["/auth/refresh", "/auth/step-up"];
+      expect(worker.asked).toEqual([...once, ...once]);
+      await expect(page).toHaveURL(new RegExp(`${bankPath(lang)}$`));
+      expect((await context.cookies()).map((c) => c.name)).toEqual(["__Host-vp-rt"]);
+
+      // Over: a code goes on as ever.
+      worker.onCode = undefined;
+      await boxes(page, lang).pressSequentially("333333");
+      await expectDone(page, worker);
+      await expectNoCspViolations(page, csp);
+    });
+  }
 });
 
 test("a session that is over goes to sign-in, saying so", async ({ page, context, baseURL }) => {

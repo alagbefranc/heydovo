@@ -8,7 +8,7 @@ import { type ReactNode, type SyntheticEvent, useCallback, useId, useRef, useSta
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES } from "../lib/i18n";
-import { type CodeAnswer, stepUp } from "../lib/step-up";
+import { type CodeAnswer, pausedText, stepUp } from "../lib/step-up";
 import { CodeBoxes } from "./CodeBoxes";
 
 export type StepUpAnswer = "done" | "cancelled";
@@ -61,7 +61,7 @@ const PROBLEMS = {
   limited: "errRateLimited",
   busy: "stepUpBusy",
   failed: "stepUpFailed",
-} as const satisfies Partial<Record<CodeAnswer, string>>;
+} as const satisfies Partial<Record<Extract<CodeAnswer, string>, string>>;
 
 /** Sign-in's six boxes (`CodeForm`) in the dialog Orders uses: sent at six digits, or by the button. */
 function StepUpDialog({
@@ -104,7 +104,11 @@ function StepUpDialog({
     }
     sending.current = false;
     setBusy(false);
-    setError(t[PROBLEMS[answer]]);
+    setError(
+      typeof answer === "string"
+        ? t[PROBLEMS[answer]]
+        : pausedText(lang, answer.pausedS, Date.now()),
+    );
     code.current = "";
     setResetKey((k) => k + 1);
   };

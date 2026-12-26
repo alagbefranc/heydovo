@@ -713,7 +713,11 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, after 2026-12-31: take the `vp-import` line out of `SignInForm.tsx`.
 
 **A fresh code while signed in (D-249, 2026-12-24), what is left:**
-- [ ] **Owner, before the bank page opens to stores:** wrong codes from someone already signed in. Today 5 tries a minute and nobody is signed out, so whoever holds an open session could keep guessing (about 2% a day to hit one). Recommended: after 10 wrong codes in an hour, no more codes for that session for an hour, still signed in. The same code works twice while it is valid (about a minute), as Supabase allows: recommended to leave it, and ask Supabase.
+- [x] Wrong codes from someone already signed in (the owner, 2026-12-25; D-257): after 10 in an hour, no more codes for that session for an hour, still signed in.
+- [ ] Claude, then the owner: that count binds codes sent through the portal. Someone who takes the session's token out of an open browser can send codes straight to Supabase, under Supabase's own limit alone. Find out whether Supabase's hook on each code is in our plan and can hold the same count, and what it costs.
+- [ ] The same code works twice while it is valid (about a minute), as Supabase allows: recommended to leave it, and ask Supabase.
+- [ ] Claude (Low): `scripts/check-bindings.mjs` does not pin Durable Object bindings; the vendor portal's is pinned by its own `test/wrangler-config.test.ts`.
+- [ ] Claude, vendor portal (Low): a store open until midnight reads "Closed now" on Home for the last minute, because a closing at midnight is saved as 23:59 (D-191). The real-backend Home tests fail when they run in that minute.
 - [ ] Claude, auth-security-service, its own session: the seconds after applying. The new token names the store before auth-security knows it, and the vendor and applicant routes both refuse meanwhile. The portal asks again for a minute, then says "We can't reach your store right now" with Try again. Better at the source: such a token may use the applicant routes, or gets `UNAVAILABLE` rather than `FORBIDDEN`.
 - [ ] Claude, on staging before the bank page opens (D-255): one fresh code (that project's refresh-token reuse interval and limits may differ from the local one), and the dialog on a real iPhone (keyboard, code autofill, a second tab).
 - [ ] Claude (Low, from the review): a sign-out in another tab that waits past its 5 seconds, while Supabase is slow with a code, can be undone by the code's late answer. The other tab should hear of the sign-out and drop its call.

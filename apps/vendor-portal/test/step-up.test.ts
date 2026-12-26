@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Answer, Ask } from "../src/lib/client";
-import { checkCode } from "../src/lib/step-up";
+import { checkCode, pausedText } from "../src/lib/step-up";
 
 /**
  * How a fresh code ends (D-249), for every answer the Worker can give or lose. The session's tokens
@@ -15,7 +15,7 @@ const no = (status: number, code: string): Answer => ({ ok: false, status, code 
 const at = (twoFactorAt: number): Answer => ok({ ok: true, twoFactorAt });
 const lost = no(0, "UNAVAILABLE");
 
-async function run(...answers: Answer[]): Promise<{ result: string; asked: unknown[] }> {
+async function run(...answers: Answer[]): Promise<{ result: unknown; asked: unknown[] }> {
   const asked: unknown[] = [];
   const ask: Ask = (path, body) => {
     asked.push(body === undefined ? path : [path, body]);
@@ -48,6 +48,16 @@ describe("a fresh code", () => {
     expect((await run(at(100), no(429, "RATE_LIMITED"))).result).toBe("limited");
   });
 
+  it("is one of too many in an hour by the Worker's own word, with the time left (D-257)", async () => {
+    const paused: Answer = { ok: false, status: 429, code: "TOO_MANY_CODES", retryAfterS: 1_500 };
+    expect(await run(at(100), paused)).toEqual({
+      result: { pausedS: 1_500 },
+      asked: ["/auth/refresh", CODE],
+    });
+    // Without the time, the longest it can be.
+    expect((await run(at(100), no(429, "TOO_MANY_CODES"))).result).toEqual({ pausedS: 3_600 });
+  });
+
   it("whose answer was lost was accepted when the newest code is now a newer one", async () => {
     const asked = ["/auth/refresh", CODE, "/auth/refresh"];
     expect(await run(at(100), lost, at(160))).toEqual({ result: "done", asked });
@@ -68,5 +78,22 @@ describe("a fresh code", () => {
     expect(
       (await run(at(100), no(401, "SESSION_INVALID"), no(401, "SESSION_INVALID"))).result,
     ).toBe("ended");
+  });
+});
+
+describe("what too many wrong codes say (D-257)", () => {
+  // The device's own zone: the time is built from its clock, as the page reads it.
+  const at = (hour: number, minute: number, second = 0): number =>
+    new Date(2026, 11, 25, hour, minute, second).getTime();
+
+  it("names the minute from which a code is taken again, never a minute early", () => {
+    expect(pausedText("en", 3_600, at(14, 12))).toBe(
+      "Too many wrong codes. You're still signed in, and after 3:12\u00a0p.m. you can try again.",
+    );
+    expect(pausedText("en", 3_600, at(14, 12, 1))).toContain("after 3:13\u00a0p.m. you");
+    expect(pausedText("en", 1, at(23, 59, 30))).toContain("after 12:00\u00a0a.m. you");
+    expect(pausedText("fr", 3_600, at(14, 12))).toBe(
+      "Trop de codes erronés. Vous êtes toujours connecté, et après 15\u00a0h\u00a012 vous pourrez réessayer.",
+    );
   });
 });

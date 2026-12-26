@@ -7,6 +7,7 @@ import {
   STATIC_SECURITY_HEADERS,
 } from "../lib/security-headers";
 import { checkBuildStamp, stampMismatchResponse } from "./build-stamp";
+import type { CodeCaps } from "./code-cap";
 import {
   ACCESS_MAX_AGE_S,
   COOKIES,
@@ -48,6 +49,8 @@ import {
  * - `/auth/step-up` (D-249): another authenticator code on the session the browser already has, for
  *   what needs one from the last 10 minutes (docs/AUTH.md §3); `/auth/refresh`: new tokens for that
  *   session. Neither ever clears a cookie: only the page's calls to `/api/*` and signing out do.
+ *   After 10 wrong codes in an hour from a session that is signed in, it takes no more codes for an
+ *   hour and stays signed in (D-257; VP_CODE_CAP, code-cap.ts). A missing counter fails closed.
  * - `/api/<service>/<method>`, only the routes in API_ROUTES: the access token from the cookie (or a
  *   fresh one from the refresh token) as `Authorization: Bearer`, through the API_GATEWAY service
  *   binding. The browser's cookies never reach the gateway.
@@ -92,6 +95,8 @@ export interface PortalEnv {
    * (the emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
    */
   VP_AUTH_CODE_LIMIT?: RateLimit;
+  /** Wrong codes from someone already signed in, one counter per session (code-cap-object.ts). */
+  VP_CODE_CAP?: CodeCaps;
 }
 
 /** A Workers rate limiting binding. */
@@ -320,13 +325,41 @@ export function clientIpKey(request: Request): string | undefined {
     .join(":")}::/64`;
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function accountKey(email: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(email.trim().toLowerCase()),
-  );
-  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `account|${hex}`;
+  return `account|${await sha256Hex(email.trim().toLowerCase())}`;
+}
+
+/** The counter of wrong codes answers in milliseconds; one that does not is not waited for. */
+const CAP_TIMEOUT_MS = 3_000;
+
+/** One call to a session's counter; undefined (and logged) when it failed or did not answer. */
+async function askCap<T>(call: () => Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("no answer"));
+      }, CAP_TIMEOUT_MS);
+    });
+    return await Promise.race([call(), late]);
+  } catch {
+    log({ event: "code_cap_failed" });
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Too many wrong codes from someone signed in: no cookie is touched, and when to come back. */
+function pausedResponse(waitS: number): Response {
+  const res = errorResponse("TOO_MANY_CODES");
+  res.headers.set("Retry-After", String(waitS));
+  return res;
 }
 
 /**
@@ -679,9 +712,12 @@ async function verify(
   const name = COOKIES[step];
   const maxAge = step === "enrol" ? ENROL_MAX_AGE_S : PENDING_MAX_AGE_S;
   const pending = unpackPending(cookies.get(name));
+  // Only a token from before the code step belongs in this cookie. A signed-in session's codes are
+  // counted at `/auth/step-up` (D-257), and not taken here.
+  if (pending === undefined || isAal2(pending.a))
+    return errorResponse("SESSION_INVALID", [clearCookie(name)]);
   // An enrolment not started yet has no factor to check a code against.
-  if (pending === undefined || pending.f === "" || pending.w !== undefined)
-    return errorResponse("SESSION_INVALID", pending === undefined ? [clearCookie(name)] : []);
+  if (pending.f === "" || pending.w !== undefined) return errorResponse("SESSION_INVALID");
   const body = await readJson(request);
   const code = body?.["code"];
   if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
@@ -756,6 +792,13 @@ async function refreshSession(env: PortalEnv, cookies: Map<string, string>): Pro
  * answer leaves this browser one token behind, which Supabase still takes; two behind would end
  * the session. An access token about to run out is therefore refused, not renewed here (the page
  * asks `/auth/refresh` first). No refusal touches a cookie: a wrong code signs nobody out.
+ *
+ * The session's wrong codes are counted too (D-257): a try is taken from its counter before the code
+ * is checked, and only once Supabase has answered for the token (`factorId`), so a made-up one
+ * cannot spend another session's tries. It is given back when the code was right, never sent, or
+ * turned away by Supabase's own rate limit unread. Without Supabase's answer about a code it stays
+ * taken: the code may have been right, and `/auth/refresh` would say so, which would make every such
+ * guess a free one.
  */
 async function stepUp(
   request: Request,
@@ -777,7 +820,19 @@ async function stepUp(
   const factor = await auth.factorId(access);
   if (!factor.ok) return errorResponse(factor.code);
   if (factor.factorId === undefined) return errorResponse("TWO_FACTOR_REQUIRED");
+  const name = await sha256Hex(sessionId);
+  const cap = () => {
+    if (env.VP_CODE_CAP === undefined) throw new Error("no counter");
+    return env.VP_CODE_CAP.getByName(name);
+  };
+  const taken = await askCap(async () => cap().take());
+  if (taken === undefined) return errorResponse("UNAVAILABLE");
+  if (!taken.isAllowed) return pausedResponse(taken.waitS);
   const verified = await auth.verifyCode(access, factor.factorId, code);
+  const isFree = verified.ok || "neverSent" in verified || verified.code === "RATE_LIMITED";
+  if (isFree) await askCap(async () => cap().giveBack(taken.at));
+  else if (verified.code === "CODE_INVALID" && taken.waitS !== undefined)
+    return pausedResponse(taken.waitS);
   if (!verified.ok) return errorResponse(verified.code);
   if (!isAal2(verified.accessToken)) return errorResponse("TWO_FACTOR_REQUIRED");
   return okResponse({ ok: true }, sessionCookies(verified));

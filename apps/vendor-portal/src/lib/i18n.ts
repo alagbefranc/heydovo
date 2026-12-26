@@ -44,6 +44,7 @@ const en = {
   stepUpBusy:
     "Something from your portal is still being sent. Let it finish, then enter the newest code.",
   stepUpFailed: "We couldn't check that code. Enter the newest one to try again.",
+  stepUpPaused: "Too many wrong codes. You're still signed in, and after {time} you can try again.",
   stepUpCancel: "Cancel",
 
   // Sign up (D-023, D-203): the email, a password, the emailed code, the authenticator app
@@ -517,6 +518,8 @@ const fr: Messages = {
   stepUpBusy:
     "Un envoi est encore en cours dans votre portail. Laissez-le se terminer, puis entrez le code le plus récent.",
   stepUpFailed: "Nous n'avons pas pu vérifier ce code. Entrez le plus récent pour réessayer.",
+  stepUpPaused:
+    "Trop de codes erronés. Vous êtes toujours connecté, et après {time} vous pourrez réessayer.",
   stepUpCancel: "Annuler",
 
   signUpLead: `Nouveau sur Hey Dovo${NBSP}?`,
