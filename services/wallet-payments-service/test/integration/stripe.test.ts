@@ -2227,6 +2227,25 @@ describe.skipIf(skip !== undefined)(
       async () => {
         const accountId = finishedAccount ?? "";
         expect(accountId, "the trades booking above made no account").not.toBe("");
+        // Finished by the v1 API's own word first, which needs no wait: a field Stripe still asks
+        // for is named here (names only; the account is made up).
+        const v1 = (await api.get(`/v1/accounts/${accountId}`)) as {
+          payouts_enabled: boolean;
+          requirements: Record<"currently_due" | "past_due" | "pending_verification", string[]> & {
+            disabled_reason: string | null;
+            errors: { code: string; requirement: string }[];
+          };
+        };
+        const due = v1.requirements;
+        expect(
+          {
+            payouts: v1.payouts_enabled,
+            due: [...due.currently_due, ...due.past_due, ...due.pending_verification],
+            disabled: due.disabled_reason,
+            errors: due.errors.map((e) => `${e.requirement} ${e.code}`),
+          },
+          "the test's account is not finished",
+        ).toEqual({ payouts: true, due: [], disabled: null, errors: [] });
         const until = Date.now() + 10 * 60_000;
         let said: RecipientAccount | undefined;
         while (said === undefined) {
@@ -2244,9 +2263,25 @@ describe.skipIf(skip !== undefined)(
               return undefined;
             });
         }
-        expect(payoutSetup(said), `Stripe said ${JSON.stringify(said)}`).toEqual({
-          state: "ready",
-        });
+        // What Stripe calls each thing it asks for, which the wallet never reads.
+        const whole = await fetch(
+          `https://api.stripe.com/v2/core/accounts/${accountId}?include[0]=requirements`,
+          {
+            headers: {
+              authorization: `Bearer ${stripeKey}`,
+              "stripe-version": STRIPE_V2_API_VERSION,
+            },
+            signal: AbortSignal.timeout(20_000),
+          },
+        );
+        const { requirements } = await whole.json<{
+          requirements?: { entries?: { description?: string }[] | null } | null;
+        }>();
+        const asked = requirements?.entries?.map((entry) => entry.description);
+        expect(
+          payoutSetup(said),
+          `Stripe said ${JSON.stringify(said)} and asks for ${JSON.stringify(asked)}`,
+        ).toEqual({ state: "ready" });
       },
     );
   },
