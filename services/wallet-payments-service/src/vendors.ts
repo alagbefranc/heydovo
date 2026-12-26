@@ -5,6 +5,8 @@ import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { payoutLines, vendorPayable } from "./ledger";
 import { isUuid } from "./lib/ids";
+import { payoutSetup } from "./payout-setup";
+import type { PayoutSetup } from "./payout-setup";
 import { refuse } from "./refuse";
 import { storeDays } from "./store-days";
 import { StripeError } from "./stripe";
@@ -226,8 +228,14 @@ export async function listVendorPayouts(
  * past 8, so 2 are left for this service's own database.
  */
 const ONBOARDING_MS = 8_000;
-/** What each of its two calls to Stripe may take, never more than what is left of that. */
-const ONBOARDING_STRIPE_MS = 4_000;
+/**
+ * What each of its two calls to Stripe may take, never more than what is left of that. Making an
+ * account is slow at Stripe, often near 4 seconds: with 4, 2 of 11 sandbox runs (2026-12-25) ended
+ * a first press with nothing. When that leaves the link too little, the account's row is kept and
+ * the next press has only the link to ask for.
+ */
+const ONBOARDING_ACCOUNT_MS = 6_000;
+const ONBOARDING_LINK_MS = 4_000;
 
 /**
  * The payout account (Accounts v2, a recipient with the Express dashboard; PENDING recommended
@@ -261,8 +269,12 @@ export async function createConnectOnboardingLink(
   const log = deps.logger(correlationId);
   const answerBy = deps.now() + ONBOARDING_MS;
   /** One call to Stripe in the time left. Its failure is logged in Stripe's short code alone. */
-  const askStripe = async <T>(failed: string, call: (timeoutMs: number) => Promise<T>) => {
-    const timeoutMs = Math.min(ONBOARDING_STRIPE_MS, answerBy - deps.now());
+  const askStripe = async <T>(
+    failed: string,
+    atMostMs: number,
+    call: (timeoutMs: number) => Promise<T>,
+  ) => {
+    const timeoutMs = Math.min(atMostMs, answerBy - deps.now());
     if (timeoutMs <= 0) {
       log.warn("connect_onboarding_out_of_time");
       throw refuse("UNAVAILABLE");
@@ -291,7 +303,7 @@ export async function createConnectOnboardingLink(
       const known = await accountOf();
       if (known !== undefined) return known;
       const contactEmail = await deps.payoutEmail(vendorId, correlationId);
-      const made = await askStripe("connect_account_failed", (timeoutMs) =>
+      const made = await askStripe("connect_account_failed", ONBOARDING_ACCOUNT_MS, (timeoutMs) =>
         deps.stripe.createRecipientAccount({
           vendorId,
           contactEmail,
@@ -319,7 +331,7 @@ export async function createConnectOnboardingLink(
 
   const accountId = await accountOf();
   if (accountId === undefined) throw new Error("a payout account's key without its row");
-  const link = await askStripe("connect_link_failed", (timeoutMs) =>
+  const link = await askStripe("connect_link_failed", ONBOARDING_LINK_MS, (timeoutMs) =>
     deps.stripe.createAccountLink({
       accountId,
       refreshUrl: `${deps.urls.vendorPortal}/settings/payouts?refresh=1`,
@@ -328,6 +340,51 @@ export async function createConnectOnboardingLink(
     }),
   );
   return { url: link.url, expiresAt: new Date(link.expiresAt).toISOString() };
+}
+
+/**
+ * The caller gives a read 3 seconds a try (packages/sdk): Stripe is never waited for past 2, the
+ * time our own row took included.
+ */
+const PAYOUT_SETUP_MS = 2_000;
+
+/**
+ * Where the store's payout set-up stands, read from Stripe now and kept nowhere (D-256). The owner
+ * alone, of a store that is not rejected or closed, as for the link above. The account is the one in
+ * the store's own row, never one the caller names. It makes nothing, so it answers with
+ * PAYOUT_SETUP_ENABLED off too.
+ *
+ * Stripe is asked once. Whatever keeps it from saying is the answer `unknown`, not a refusal: the
+ * caller asks again after UNAVAILABLE, up to twice more, and would call Stripe each time.
+ * UNAVAILABLE is our own database alone, and then Stripe has not been asked.
+ */
+export async function getPayoutSetup(
+  deps: Deps,
+  { actor }: { actor: VendorActorInput },
+  correlationId: string,
+): Promise<PayoutSetup> {
+  if (actor.role !== "owner") throw refuse("FORBIDDEN");
+  if (["rejected", "closed"].includes(actor.vendorStatus)) throw refuse("FORBIDDEN");
+  const log = deps.logger(correlationId);
+  const answerBy = deps.now() + PAYOUT_SETUP_MS;
+  // The system reads the row: no store's own session may (the table's RLS).
+  const accountId = await deps.store.tx(SYSTEM, (tx) => tx.connectAccount(actor.vendorId), "read");
+  if (accountId === undefined) return { state: "not_started" };
+  const timeoutMs = answerBy - deps.now();
+  if (timeoutMs <= 0) {
+    log.warn("payout_setup_out_of_time");
+    throw refuse("UNAVAILABLE");
+  }
+  try {
+    return payoutSetup(await deps.stripe.getRecipientAccount({ accountId, timeoutMs }));
+  } catch (error) {
+    const failure = error instanceof StripeError ? error.failure : "error";
+    const reason = error instanceof StripeError ? (error.stripeCode ?? null) : null;
+    // A definite no stays one however often the page asks: a person has to look.
+    if (failure === "invalid") log.error("payout_setup_unread", { failure, reason });
+    else log.warn("payout_setup_unread", { failure, reason });
+    return { state: "unknown" };
+  }
 }
 
 /**

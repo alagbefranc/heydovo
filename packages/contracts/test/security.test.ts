@@ -16,6 +16,7 @@ import {
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
+  inputFields,
   MESSAGING_CODE_ENTRYPOINT,
   messagingGatewayMethods,
   NOTIFICATION_SECURITY_ENTRYPOINT,
@@ -171,6 +172,7 @@ describe("what a browser can reach", () => {
       "createTopUpLink",
       "getCheckoutUrl",
       "getPaymentSession",
+      "getPayoutSetup",
       "getVault",
       "getVendorEarnings",
       "getVendorStatement",
@@ -280,6 +282,7 @@ describe("what a browser can reach", () => {
       "vendor-service.updateProfile",
       "vendor-service.uploadDocument",
       "wallet-payments-service.createConnectOnboardingLink",
+      "wallet-payments-service.getPayoutSetup",
     ]);
     // D-194: a document upload is the owner's alone and strictly limited, on both doors.
     for (const name of ["uploadDocument", "uploadApplicationDocument"] as const) {
@@ -336,9 +339,37 @@ describe("what a browser can reach", () => {
       "getVendorStatement",
       "listVendorPayouts",
       "createConnectOnboardingLink",
+      "getPayoutSetup",
     ] as const) {
       expect(rolesOf(name), name).toEqual(["owner"]);
     }
+  });
+
+  it("where a store's payout set-up stands (D-256): a plain read, answering a state and a date alone", () => {
+    const { getPayoutSetup } = RPC["wallet-payments-service"];
+    expect(getPayoutSetup).toMatchObject({
+      kind: "read",
+      callers: [],
+      web: {
+        app: "vendor-portal",
+        rateLimit: "standard",
+        supplied: ["actor"],
+        proof: { vendorStatus: "any", freshTwoFactor: false },
+      },
+    });
+    // The store is the actor's own: an account or a vendor id in the body is refused.
+    expect(inputFields(getPayoutSetup)).toEqual(["actor"]);
+    // `unknown` is an answer, so api-gateway does not ask (and Stripe is not called) again.
+    expect(getPayoutSetup.output.parse({ state: "unknown" })).toEqual({ state: "unknown" });
+    expect(getPayoutSetup.errors).toEqual(["FORBIDDEN"]);
+    // What the wallet might add by mistake never leaves the gateway.
+    expect(
+      getPayoutSetup.output.parse({
+        state: "action_needed",
+        accountId: "acct_x",
+        requirements: ["identity.individual.id_numbers"],
+      }),
+    ).toEqual({ state: "action_needed" });
   });
 
   it("the store's days are cut in its own zone, which the wallet reads itself: never sent by a page", () => {
@@ -560,6 +591,7 @@ describe("what a browser can reach", () => {
         "wallet-payments-service.createTopUpLink <- secure-pages",
         "wallet-payments-service.getCheckoutUrl <- secure-pages",
         "wallet-payments-service.getPaymentSession <- secure-pages",
+        "wallet-payments-service.getPayoutSetup <- vendor-portal",
         "wallet-payments-service.getVault <- secure-pages",
         "wallet-payments-service.getVendorEarnings <- vendor-portal",
         "wallet-payments-service.getVendorStatement <- vendor-portal",
@@ -709,6 +741,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       "mcp-connector-service",
     ]);
     expect(callers(wallet.createConnectOnboardingLink)).toEqual([]);
+    expect(callers(wallet.getPayoutSetup)).toEqual([]);
     expect(callers(wallet.closeWallet)).toEqual(["admin-service", "user-service"]);
     expect(callers(wallet.createVaultLink)).toEqual(["agent-orchestrator"]);
     expect(callers(wallet.getDefaultCard)).toEqual(["order-booking-service"]);

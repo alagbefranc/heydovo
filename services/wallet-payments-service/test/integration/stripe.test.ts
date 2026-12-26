@@ -13,6 +13,9 @@ import { commissionFor } from "../../src/ledger";
 import type { Splits } from "../../src/ledger";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
+import { payoutSetup } from "../../src/payout-setup";
+import { StripeError } from "../../src/stripe";
+import type { RecipientAccount } from "../../src/stripe";
 import { STRIPE_V2_API_VERSION, stripeOverFetch } from "../../src/stripe-fetch";
 import { payoutEmailFrom, vendorTimezoneFrom } from "../../src/vendor-service";
 import { handleStripeWebhook } from "../../src/webhook";
@@ -121,6 +124,8 @@ describe.skipIf(skip !== undefined)(
     const DISPUTER = uuidv7();
     const VENDOR = uuidv7();
     const TRADE = uuidv7();
+    /** The trade's connected account, which Stripe has everything it needs for. */
+    let finishedAccount: string | undefined;
 
     /**
      * A redeemable PIN approval in auth-security's table, as its PIN page would leave it: bound to
@@ -1149,6 +1154,49 @@ describe.skipIf(skip !== undefined)(
       expect(link.expiresAt).toBeGreaterThan(Date.now());
     });
 
+    it("where a store's payout set-up stands (D-256): a new account waits for its owner and is never ready; nothing of the account is answered or logged", async () => {
+      const vendorId = uuidv7();
+      const made = await deps.stripe.createRecipientAccount({
+        vendorId,
+        contactEmail: "vendor-owner@example.com",
+        idempotencyKey: key(),
+      });
+      accounts.add(made.id);
+      await db.query(
+        "insert into wallet.connect_accounts (vendor_id, stripe_account_id) values ($1, $2)",
+        [vendorId, made.id],
+      );
+      const actor = {
+        kind: "vendor",
+        id: uuidv7(),
+        vendorId,
+        role: "owner",
+        locationIds: [],
+        vendorStatus: "approved",
+        via: "portal",
+      };
+      // Stripe works out what a new account needs a moment after it is made, and may take longer
+      // than the 2 seconds it is given (`unknown`): opened again as a page would be, ten times at most.
+      let answer: unknown;
+      for (let tries = 0; tries < 10; tries++) {
+        if (tries > 0) await new Promise((resolve) => setTimeout(resolve, 2_000));
+        answer = await h.getPayoutSetup({ actor }, meta());
+        expect(answer).not.toMatchObject({ state: "ready" });
+        if ((answer as { state: string }).state === "action_needed") break;
+      }
+      // Stripe's words for it (no id, no detail): both parts asked for came back, neither null.
+      const said = await deps.stripe.getRecipientAccount({ accountId: made.id });
+      expect(answer, `Stripe said ${JSON.stringify(said)}`).toMatchObject({
+        state: "action_needed",
+      });
+      expect(said).toMatchObject({
+        closed: false,
+        transfers: { status: expect.any(String) as string },
+      });
+      expect(said.requirements).toBeDefined();
+      expect(logs.join("\n")).not.toContain(made.id);
+    });
+
     it("a store owner's bank set-up link (D-248): two first presses at once end with one Stripe account, one row and one email to the owner; a repeat of a press gets a new link; no link or email is kept or logged", async () => {
       // The owner's email is the one Supabase Auth has confirmed, through vendor-service.
       const { vendorId, email } = await storeWithOwner(db, setup);
@@ -1176,16 +1224,32 @@ describe.skipIf(skip !== undefined)(
         ).rows.map((r) => r.id);
 
       const presses = [press(), press()] as const;
-      const both = await Promise.allSettled(presses.map(ask));
+      const links: string[] = [];
+      /** The links given; a press that got none was told to try again, never anything else. */
+      const settle = (outcomes: PromiseSettledResult<string>[]) => {
+        for (const r of outcomes)
+          if (r.status === "fulfilled") links.push(r.value);
+          else expect(r.reason).toMatchObject({ code: "UNAVAILABLE" });
+      };
+      // Stripe may refuse the second of two requests with one key at the same moment (409), and may
+      // take longer than the 6 seconds it is given to make the account (ONBOARDING_ACCOUNT_MS).
+      settle(await Promise.allSettled(presses.map(ask)));
+      // Both told to try again: the same press again, as its owner would, three times at most.
+      let repeats = 0;
+      for (; links.length === 0 && repeats < 3; repeats++) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        settle(await Promise.allSettled([ask(presses[0])]));
+      }
+      // In the CI log, so that Stripe being slow for both is seen when it becomes a habit.
+      if (repeats > 0)
+        createLogger({ service: "wallet-payments-service", correlationId: uuidv7() }).warn(
+          "D-248 sandbox test: neither first press got a link, so the first was repeated",
+          { repeats, links: links.length },
+        );
       const accountIds = await rows();
       for (const id of accountIds) accounts.add(id);
       expect(accountIds).toHaveLength(1);
-      // Stripe may refuse the second of two requests with one key at the same moment (409): that
-      // press is told to try again, and is the same as any other below.
-      const links = both.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
       expect(links.length).toBeGreaterThanOrEqual(1);
-      for (const r of both)
-        if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "UNAVAILABLE" });
 
       // Each press repeated, and one more: a new link each time, for the same one account.
       for (const input of [...presses, press()]) links.push(await ask(input));
@@ -1280,6 +1344,7 @@ describe.skipIf(skip !== undefined)(
       const acct = String(account["id"]);
       accounts.add(acct);
       expect((account["capabilities"] as { transfers: string }).transfers).toBe("active");
+      finishedAccount = acct;
       await db.query(
         "insert into wallet.connect_accounts (vendor_id, stripe_account_id) values ($1, $2)",
         [TRADE, acct],
@@ -2152,5 +2217,37 @@ describe.skipIf(skip !== undefined)(
       expect(await api.get(`/v1/customers/${customer}`)).toMatchObject({ deleted: true });
       expect(await cardsOf(USER)).toEqual([]);
     });
+
+    // Last, because Stripe may need 10 minutes before an account made with its v1 API can be read
+    // with v2 (docs.stripe.com/connect/accounts-v2/migrate-integration): the tests above use some
+    // of them. The one account here with nothing left to give is the trade's, made with v1.
+    it(
+      "a finished payout account reads `ready` (D-256): the trade's, with every requirement met",
+      { timeout: 11 * 60_000 },
+      async () => {
+        const accountId = finishedAccount ?? "";
+        expect(accountId, "the trades booking above made no account").not.toBe("");
+        const until = Date.now() + 10 * 60_000;
+        let said: RecipientAccount | undefined;
+        while (said === undefined) {
+          said = await deps.stripe
+            .getRecipientAccount({ accountId })
+            .catch(async (error: unknown) => {
+              // Only Stripe's own "not yet" is waited for.
+              if (
+                !(error instanceof StripeError) ||
+                error.stripeCode !== "account_not_yet_compatible_with_v2" ||
+                Date.now() > until
+              )
+                throw error;
+              await new Promise((resolve) => setTimeout(resolve, 15_000));
+              return undefined;
+            });
+        }
+        expect(payoutSetup(said), `Stripe said ${JSON.stringify(said)}`).toEqual({
+          state: "ready",
+        });
+      },
+    );
   },
 );

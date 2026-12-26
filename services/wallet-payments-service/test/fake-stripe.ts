@@ -1,5 +1,11 @@
 import { StripeError } from "../src/stripe";
-import type { HoldStatus, LinkIntent, Stripe, StripeFailure } from "../src/stripe";
+import type {
+  HoldStatus,
+  LinkIntent,
+  RecipientAccount,
+  Stripe,
+  StripeFailure,
+} from "../src/stripe";
 
 /**
  * An in-memory Stripe in test mode's shapes: PaymentIntents with manual capture, refunds, Checkout
@@ -50,6 +56,10 @@ export function fakeStripe() {
   const accountLinks: { accountId: string; url: string }[] = [];
   /** How long each onboarding call was given, in order. */
   const onboardingTimeouts: { method: string; timeoutMs: number | undefined }[] = [];
+  /** What Stripe says of a recipient account a test put here; any other is not found. */
+  const recipients = new Map<string, RecipientAccount>();
+  /** Every recipient account read, in order. */
+  const recipientReads: { accountId: string; timeoutMs: number | undefined }[] = [];
   const evidence: { disputeId: string; evidence: Record<string, string> }[] = [];
   /** Methods whose next call does its work at Stripe and then answers as a timeout. */
   const lostAnswers: string[] = [];
@@ -377,6 +387,14 @@ export function fakeStripe() {
         accountLinks.push({ accountId, url });
         return { url, expiresAt: Date.now() + 300_000 };
       }),
+    getRecipientAccount: ({ accountId, timeoutMs }) =>
+      Promise.resolve().then(() => {
+        recipientReads.push({ accountId, timeoutMs });
+        failIfScripted("getRecipientAccount");
+        const account = recipients.get(accountId);
+        if (account === undefined) throw new StripeError("invalid", "not_found");
+        return account;
+      }),
     async stageDisputeEvidence({ disputeId, evidence: e, idempotencyKey }) {
       failIfScripted("stageDisputeEvidence");
       await once(idempotencyKey, () => {
@@ -412,6 +430,8 @@ export function fakeStripe() {
     accounts,
     accountLinks,
     onboardingTimeouts,
+    recipients,
+    recipientReads,
     evidence,
     deletedCustomers,
     detached,
