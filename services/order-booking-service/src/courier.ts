@@ -10,6 +10,7 @@ import { linkKey, underLease } from "./lease";
 import { afterRequote, cardShare, compensation, noReplyOutcome, withinCap } from "./money";
 import { paymentLinks, planFor, recordLinks, replayLinks, withOrder } from "./orders";
 import type { AwaitingPayment } from "./orders";
+import { noCourierCancel, noCourierPickup, offerIfRefused, openOffer } from "./no-courier";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { QUICK_MS, reached, RETRY_EVERY_MS } from "./retry";
@@ -59,7 +60,7 @@ function refusedByUber(error: unknown): boolean {
 const lostBooking = (error: unknown): boolean =>
   error instanceof RpcOutcomeUnknownError && error.methodId === deliveryServiceMethods.book.id;
 
-type CourierTries = Extract<Settlement, { kind: "courier_tries" }>;
+export type CourierTries = Extract<Settlement, { kind: "courier_tries" }>;
 export const courierTries = (order: OrderRow): CourierTries | undefined =>
   order.settlements.find((s): s is CourierTries => s.kind === "courier_tries");
 
@@ -81,7 +82,7 @@ export function courierDue(order: OrderRow, now: number): boolean {
  * outage does), so a courier it did book is known to the order before it moves. Best effort:
  * unsaved, it is asked again at the next sweep.
  */
-async function courierTried(
+export async function courierTried(
   deps: Deps,
   orderId: string,
   error: unknown,
@@ -110,10 +111,18 @@ async function courierTried(
       if (refused) {
         wait = (REFUSED_WAIT_MIN[tries.refusals] ?? 60) * MINUTE;
         tries.refusals += 1;
+        await offerIfRefused(tx, deps, order, tries, correlationId);
       } else if (waited >= HOUR) {
         log.error("courier not booked", { code: "courier_not_booked", orderId });
       }
-      tries.nextAt = new Date(now + wait).toISOString();
+      let next = now + wait;
+      // Asked at the latest as the customer's time to answer ends, so that the order's end does not
+      // wait for the next try (src/no-courier.ts).
+      const offer = openOffer(deps, order);
+      if (refused && offer !== undefined) {
+        next = Math.min(next, Math.max(now, Date.parse(offer.replyBy) + 1));
+      }
+      tries.nextAt = new Date(next).toISOString();
       await tx.saveOrder(order);
     },
     "write",
@@ -246,6 +255,8 @@ async function askFor(
 
 /** delivery-service's answers to `book` that mean no courier is booked on that quote. */
 const NONE_BOOKED: readonly string[] = ["QUOTE_EXPIRED", "NOT_FOUND", ...UBER_SAYS_NO];
+export const noneBooked = (error: unknown): boolean =>
+  NONE_BOOKED.includes(remoteCode(error) ?? "");
 
 /**
  * The courier to cancel with an order that ended while its booking's answer was unknown (D-239):
@@ -262,7 +273,7 @@ export async function courierToCancel(
   try {
     return (await askFor(deps, order, quoteId, correlationId, "same-key-once")).deliveryId;
   } catch (error) {
-    if (NONE_BOOKED.includes(remoteCode(error) ?? "")) return undefined;
+    if (noneBooked(error)) return undefined;
     throw error;
   }
 }
@@ -272,17 +283,19 @@ export async function courierToCancel(
  * asked again for the same quote under the same key (rule 9), as the sweep's retry does, so a
  * courier it did book is recorded and none is booked twice. The hold deadline asks it before it
  * cancels a READY order, so that courier is cancelled with the order (src/deadline.ts): its one
- * chance, so asked once more in the call when it gets no answer. Throws when there is none.
+ * chance, so asked once more in the call when it gets no answer. The end of the no-courier offer
+ * asks it too (src/no-courier.ts), once a call, as the sweep does. Throws when there is none.
  */
 export async function resolveBooking(
   deps: Deps,
   orderId: string,
   correlationId: string,
+  retry: RetryChoice = "same-key-once",
 ): Promise<void> {
   const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
   if (order?.status !== "READY" || order.bookingQuoteId === undefined) return;
   if (order.deliveryId !== undefined) return;
-  await book(deps, orderId, order.bookingQuoteId, correlationId, false, "same-key-once");
+  await book(deps, orderId, order.bookingQuoteId, correlationId, false, retry);
 }
 
 /**
@@ -395,6 +408,9 @@ async function tryCourier(
   }
   const decision = afterRequote(shown, best.feeCents, settings);
   if (decision.kind === "ask") {
+    // One question at a time: the customer has the no-courier offer (src/no-courier.ts), and until
+    // it ends only a courier they would not have to pay more for is booked.
+    if (openOffer(deps, order) !== undefined) return true;
     const plan = await planFor(deps, order.userId, decision.extraCents, correlationId);
     const hash = await extraSummaryHash({
       orderId: order.id,
@@ -403,7 +419,7 @@ async function tryCourier(
       paymentPlan: plan,
     });
     await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
-      if (!undecided(locked)) return;
+      if (!undecided(locked) || openOffer(deps, locked) !== undefined) return;
       locked.courierPending = false;
       locked.overCap = {
         quoteId: best.quoteId,
@@ -465,13 +481,15 @@ function openChoice(order: OrderRow) {
  * Hey Dovo pays the vendor for the prepared items when the customer gets everything back through
  * no fault of the store: the over-cap cancel (D-022, D-037), and the hold deadline once the store
  * had the order ready (D-165, "By fault"). The items subtotal minus the normal commission; tax
- * [CONFIRM with the accountant]; once per order, under one key.
+ * [CONFIRM with the accountant]; once per order, under one key. `reasonKind`: no courier to be had
+ * (D-241); without it the step is the one it always was, sent as `over_cap_cancel`.
  */
-export function vendorCompensation(order: OrderRow): Settlement {
+export function vendorCompensation(order: OrderRow, reasonKind?: "no_courier"): Settlement {
   return {
     key: `${order.id}:compensate`,
     kind: "compensate",
     amountCents: compensation(order.totals.itemsSubtotalCents, order.commissionBps),
+    ...(reasonKind === undefined ? {} : { reasonKind }),
   };
 }
 
@@ -512,7 +530,59 @@ async function overCapCancel(
   return toCard;
 }
 
-/** Switch to pickup or cancel, from the over-cap page (D-074; one tap, no PIN, D-079). */
+/**
+ * READY → READY_FOR_PICKUP, by the customer's choice: the delivery fee and its tax come back (§12),
+ * and `order.ready` carries a new pickup code. What the card gets back (D-159).
+ */
+export async function switchToPickup(
+  tx: Tx,
+  deps: Deps,
+  order: OrderRow,
+  why: { kind: "over_cap_pickup" | "no_courier_pickup"; reason: string; tag: string },
+  correlationId: string,
+): Promise<number> {
+  const refundCents = order.totals.deliveryFeeCents + order.deliveryFeeTaxCents;
+  order.settlements.push(...giveBack(order, refundCents, why.kind, why.reason, why.tag));
+  await transition(tx, deps.now, order, "READY_FOR_PICKUP", { kind: "user" }, why.kind);
+  const t = order.totals;
+  t.feesTaxCents -= order.deliveryFeeTaxCents;
+  t.taxCents -= order.deliveryFeeTaxCents;
+  t.totalCents -= refundCents;
+  t.deliveryFeeCents = 0;
+  order.deliveryFeeTaxCents = 0;
+  order.fulfilment = "pickup";
+  // Kept, closed: an extra's payment link paid after this goes back (`extraPaid`).
+  if (order.overCap !== undefined) order.overCap.closed = true;
+  // The pickup hold (`pickupHoldMinutes`) counts from now.
+  order.readyAt = new Date(deps.now());
+  const pickupCode = newPickupCode();
+  order.pickupCodeHash = await hashPickupCode(order.id, pickupCode);
+  await emit(tx, deps.now, orderBookingEvents["order.ready"], {
+    data: {
+      orderId: order.id,
+      ref: order.ref,
+      readyAt: order.readyAt.toISOString(),
+      fulfilment: "pickup",
+      pickupCode,
+    },
+    actor: { kind: "user", id: order.userId },
+    correlationId,
+    key: `${order.id}:ready:pickup`,
+  });
+  return cardShare(order, refundCents);
+}
+
+const OVER_CAP_PICKUP = {
+  kind: "over_cap_pickup",
+  reason: "switched to pickup",
+  tag: "overcap-pickup",
+} as const;
+
+/**
+ * Switch to pickup or cancel (one tap or one answer, no PIN, D-079): from the over-cap page (D-074),
+ * or the answer to the no-courier offer (D-241, src/no-courier.ts). An order has one of them open at
+ * most.
+ */
 export async function chooseOverCapOption(
   deps: Deps,
   input: In<"chooseOverCapOption">,
@@ -529,60 +599,19 @@ export async function chooseOverCapOption(
         { kind: "user", userId: input.userId },
         input.orderId,
         async (tx, order) => {
-          openChoice(order);
+          const offered = openOffer(deps, order) !== undefined;
+          if (!offered) openChoice(order);
+          let refundCents: number;
           if (input.choice === "cancel") {
-            const refundCents = await overCapCancel(tx, deps, order, "user", correlationId);
-            return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
+            refundCents = offered
+              ? await noCourierCancel(tx, deps, order, "user", correlationId)
+              : await overCapCancel(tx, deps, order, "user", correlationId);
+          } else {
+            refundCents = offered
+              ? await noCourierPickup(tx, deps, order, correlationId)
+              : await switchToPickup(tx, deps, order, OVER_CAP_PICKUP, correlationId);
           }
-          // READY → READY_FOR_PICKUP; the delivery fee and its tax come back (§12, `over_cap_pickup`).
-          const refundCents = order.totals.deliveryFeeCents + order.deliveryFeeTaxCents;
-          order.settlements.push(
-            ...giveBack(
-              order,
-              refundCents,
-              "over_cap_pickup",
-              "switched to pickup",
-              "overcap-pickup",
-            ),
-          );
-          await transition(
-            tx,
-            deps.now,
-            order,
-            "READY_FOR_PICKUP",
-            { kind: "user" },
-            "over_cap_pickup",
-          );
-          const t = order.totals;
-          t.feesTaxCents -= order.deliveryFeeTaxCents;
-          t.taxCents -= order.deliveryFeeTaxCents;
-          t.totalCents -= refundCents;
-          t.deliveryFeeCents = 0;
-          order.deliveryFeeTaxCents = 0;
-          order.fulfilment = "pickup";
-          // Kept, closed: an extra's payment link paid after this goes back (events.ts).
-          if (order.overCap !== undefined) order.overCap.closed = true;
-          // The pickup hold (`pickupHoldMinutes`) counts from now.
-          order.readyAt = new Date(deps.now());
-          const pickupCode = newPickupCode();
-          order.pickupCodeHash = await hashPickupCode(order.id, pickupCode);
-          await emit(tx, deps.now, orderBookingEvents["order.ready"], {
-            data: {
-              orderId: order.id,
-              ref: order.ref,
-              readyAt: order.readyAt.toISOString(),
-              fulfilment: "pickup",
-              pickupCode,
-            },
-            actor: { kind: "user", id: order.userId },
-            correlationId,
-            key: `${order.id}:ready:pickup`,
-          });
-          return recordKey(tx, k, {
-            ref: order.ref,
-            status: order.status,
-            refundCents: cardShare(order, refundCents),
-          });
+          return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
         },
         { userId: input.userId, key: k },
       );
@@ -703,9 +732,10 @@ export async function extraPaid(
       const extra = order.overCap;
       if (extra === undefined) return false;
       const byLink = holdId === undefined;
-      // The same payment reported again: nothing more to record.
+      // The same payment reported again: nothing more to record (nor to give back, once given back
+      // with a switch to pickup, src/no-courier.ts).
       if (
-        extra.extraPaid === true &&
+        (extra.extraPaid === true || extra.extraBack === true) &&
         (byLink ? extra.extraByLink === true : extra.extraHoldId === holdId)
       ) {
         return true;

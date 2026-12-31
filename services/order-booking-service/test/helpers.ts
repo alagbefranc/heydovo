@@ -364,6 +364,8 @@ export function setup() {
     // Off, as everywhere today (the owner, 2026-12-07); a points test turns it on.
     pointsEnabled: false,
     bookingsLifecycle: true,
+    // Off, as everywhere today; test/no-courier.test.ts turns it on.
+    noCourierOffer: false,
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
     storeContact: () => Promise.resolve(control.storeContact),

@@ -3,6 +3,7 @@ import { autoBookingStep, autoStep } from "./auto";
 import { bookCourier, courierDue, overCapTimeout, waitsForCourier } from "./courier";
 import { holdDeadline } from "./deadline";
 import { finalStep } from "./final";
+import { noCourierTimeout } from "./no-courier";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import {
@@ -25,7 +26,8 @@ import { autoCancel } from "./vendor";
  * The timeouts and retries of `OrderWorkflow` (services/order-booking-service/CLAUDE.md), run by
  * the minute's cron as one sweep: an unconfirmed summary or an unpaid link expires, an order not
  * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried (less
- * and less often, src/courier.ts), an over-cap choice past its time is decided (D-037), a wallet step
+ * and less often, src/courier.ts) until the customer's time to answer the no-courier offer is over
+ * (src/no-courier.ts), an over-cap choice past its time is decided (D-037), a wallet step
  * that failed is taken again with its own key (src/retry.ts), staff are told of what stays undone or
  * was refused for good (src/alerts.ts), and an order still holding its card authorisation 6 days after CONFIRMED is
  * cancelled with everything given back (src/deadline.ts; option C, 2026-12-08, D-165). Each step
@@ -112,6 +114,7 @@ async function step(
       });
       if (late) await settle(deps, order.id, correlationId);
     } else if (waitsForCourier(order)) {
+      if (await noCourierTimeout(deps, order, correlationId)) return;
       if (courierDue(order, now)) await bookCourier(deps, order.id, correlationId);
     } else if (order.status === "READY" && order.overCap !== undefined) {
       await overCapTimeout(deps, order.id, correlationId);

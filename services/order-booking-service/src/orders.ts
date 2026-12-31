@@ -16,6 +16,7 @@ import {
 } from "./money";
 import { cancelBooking, LateCancel } from "./bookings";
 import { finalTotals } from "./final";
+import { everythingBack, noCourierCancel, openOffer } from "./no-courier";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
@@ -1230,15 +1231,16 @@ export async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
-  // shortcut: staff's "no courier" cancel (D-241) is in the contract, not built: refused, never taken
+  // Staff's "no courier" cancel (D-241; the contract takes the cause from staff only): never taken
   // for the ordinary cancel below, which keeps the prepared items' price from the customer.
-  if (input.cause !== undefined) throw refuse("UNAVAILABLE");
+  if (input.cause !== undefined && !deps.noCourierOffer) throw refuse("UNAVAILABLE");
   // A booking's id: its own rules (§12 trades; src/bookings.ts).
   const isBooking = await deps.store.tx(
     SYSTEM,
     async (tx) =>
       (await tx.order(input.refId)) === undefined && (await tx.booking(input.refId)) !== undefined,
   );
+  if (isBooking && input.cause !== undefined) throw refuse("INVALID_TRANSITION");
   // BOOKINGS_LIFECYCLE_ENABLED off: NOT_FOUND below, as before the flag (D-173).
   if (isBooking && deps.bookingsLifecycle) {
     if (!input.confirm) return cancelBooking(deps, input, correlationId);
@@ -1274,6 +1276,14 @@ export async function cancel(deps: Deps, input: In<"cancel">, correlationId: str
       SYSTEM,
       input.refId,
       async (tx, order) => {
+        if (input.cause !== undefined) {
+          if (openOffer(deps, order) === undefined) throw refuse("INVALID_TRANSITION");
+          const all = { refundCents: everythingBack(order), keptCents: 0 };
+          if (!input.confirm) return { cancelled: false, ...all };
+          await noCourierCancel(tx, deps, order, "staff", correlationId);
+          const done = { cancelled: true, ...all };
+          return k === undefined ? done : recordKey(tx, k, done);
+        }
         const refund = cancelRefund({
           status: order.status,
           totals: order.totals,
