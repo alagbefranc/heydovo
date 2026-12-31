@@ -15,6 +15,7 @@ import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import { ERASING_SERVICES, recordErasureAnswer } from "../../src/privacy";
 import type { Integration } from "./global-setup";
+import { phonesOf } from "./phones";
 
 /**
  * D-119 and the daily job against Postgres as `svc_user_app` under RLS (D-126): the number a closing
@@ -70,8 +71,7 @@ const handlers = (
 
 const call = () => ({ correlationId: uuidv7() });
 const key = () => `it-${uuidv7()}`;
-let next = 1_000 + Math.floor(Math.random() * 3_000);
-const phone = () => `+1204555${String(next++).padStart(4, "0")}`;
+const phone = phonesOf("erasure");
 
 async function pending(phoneE164: string): Promise<string> {
   const { user } = (await handlers().createPending(
