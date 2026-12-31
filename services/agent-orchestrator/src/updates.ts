@@ -3,11 +3,12 @@ import {
   orderBookingEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
-import { ProductOrderRef } from "@heydovo/contracts";
-import type { Locale, TemplateKey } from "@heydovo/contracts";
+import { ProductOrderRef, SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import type { ButtonKind, Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
-import { expiresMinutes, linkUsable } from "./notices";
+import { clock, dayWord, expiresMinutes, linkUsable } from "./notices";
+import { offerIds, offerVars } from "./offers";
 import { slotLabel } from "./tools";
 
 /**
@@ -24,12 +25,14 @@ import { slotLabel } from "./tools";
 export const UPDATE_EVENTS = {
   "order.confirmed": orderBookingEvents["order.confirmed"],
   "order.accepted": orderBookingEvents["order.accepted"],
+  "order.ready": orderBookingEvents["order.ready"],
   "order.delivered": orderBookingEvents["order.delivered"],
   "order.cancelled": orderBookingEvents["order.cancelled"],
   "booking.confirmed": orderBookingEvents["booking.confirmed"],
   "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
   "booking.final_quote_sent": orderBookingEvents["booking.final_quote_sent"],
   "booking.final_quote_answered": orderBookingEvents["booking.final_quote_answered"],
+  "delivery.no_courier": orderBookingEvents["delivery.no_courier"],
   "delivery.picked_up": deliveryServiceEvents["delivery.picked_up"],
   "refund.issued": walletPaymentsEvents["refund.issued"],
   "payment.failed": walletPaymentsEvents["payment.failed"],
@@ -100,6 +103,8 @@ export interface StatusFacts {
     state: string;
     revision: number;
   };
+  /** Where a pickup is collected and that place's time zone (vendor-service's getPickupLocation). */
+  pickup?: { address: string; zone: string };
   /** order-booking's `getFinalQuoteLink` (D-184): the final-price page or the difference's pay link. */
   finalLink?: { url: string; expiresAt: string };
 }
@@ -107,6 +112,8 @@ export interface StatusFacts {
 export interface Update {
   key: TemplateKey;
   vars: Record<string, unknown>;
+  /** The ids of its buttons, where our code reads their taps. */
+  buttons?: Partial<Record<ButtonKind, string>>;
 }
 
 const minutesUntil = (at: string | undefined, now: number): number | undefined => {
@@ -122,6 +129,41 @@ export function relativeWhen(at: string | undefined, now: number, locale: Locale
   return locale === "fr"
     ? `dans environ ${String(minutes)} min`
     : `in about ${String(minutes)} min`;
+}
+
+/**
+ * How long the store keeps a pickup: order-booking ends the order (UNCLAIMED) this long after the
+ * event's `readyAt` (its src/jobs.ts reads the same contract default).
+ */
+const PICKUP_HOLD_MS = SETTINGS_DEFAULTS.pickupHoldMinutes * 60_000;
+
+/**
+ * When an `order.ready` text's hold ends, or undefined when that text must not go (D-250): a
+ * delivery order (its driver's pick-up is told instead, `delivery.picked_up`), an event with no
+ * code, an order no longer waiting at the counter (collected, cancelled, ended), or a hold already
+ * over. So an event that arrives late says nothing.
+ */
+export function readyHoldEnd(
+  event: UpdateEvent,
+  facts: StatusFacts | undefined,
+  now: number,
+): string | undefined {
+  const d = event.data;
+  if (event.type !== "order.ready" || d["fulfilment"] !== "pickup") return undefined;
+  if (d["pickupCode"] === undefined || facts?.status !== "READY_FOR_PICKUP") return undefined;
+  const end = Date.parse(d["readyAt"] as string) + PICKUP_HOLD_MS;
+  return end > now ? new Date(end).toISOString() : undefined;
+}
+
+/**
+ * The end of a pickup's hold in the store's own time, as `order.ready_pickup` reads it after "by" /
+ * "avant": "8:30 pm", "20 h 30"; after midnight with its day ("1:30 am tomorrow", "demain, 1 h 30").
+ */
+export function holdLabel(iso: string, zone: string, locale: Locale, now: number): string {
+  const time = clock(iso, zone, locale).replace(/ ([ap])\.m\./u, " $1m");
+  const day = dayWord(iso, zone, locale, now);
+  if (day === undefined) return time;
+  return locale === "fr" ? `${day}, ${time}` : `${time} ${day}`;
 }
 
 const pickupEta = (event: UpdateEvent, facts: StatusFacts | undefined) =>
@@ -239,6 +281,21 @@ export function updateFor(
         },
       };
     }
+    case "order.ready": {
+      const end = readyHoldEnd(event, facts, now);
+      const pickup = facts?.pickup;
+      if (facts === undefined || end === undefined || pickup === undefined) return undefined;
+      return {
+        key: "order.ready_pickup",
+        vars: {
+          ref,
+          vendorName: facts.vendorName.slice(0, 80),
+          address: pickup.address,
+          holdUntil: holdLabel(end, pickup.zone, locale, now),
+          pickupCode: d["pickupCode"],
+        },
+      };
+    }
     case "order.delivered":
       return { key: "order.delivered", vars: { ref } };
     case "order.cancelled": {
@@ -312,6 +369,25 @@ export function updateFor(
         },
       };
     }
+    case "delivery.no_courier": {
+      // Only while the order still waits for a driver, and never once its `replyBy` has passed.
+      const replyBy = Date.parse(d["replyBy"] as string);
+      if (facts?.status !== "READY" || replyBy <= now) return undefined;
+      return {
+        key: "delivery.no_courier",
+        vars: offerVars(
+          {
+            ref,
+            vendorName: facts.vendorName,
+            pickupRefundCents: d["pickupRefundCents"] as number,
+            cancelRefundCents: d["cancelRefundCents"] as number,
+            replyBy,
+          },
+          now,
+        ),
+        buttons: offerIds(ref),
+      };
+    }
     case "delivery.picked_up": {
       // D-153: only our `track` link; the courier's own URL (event or getStatus) is never texted.
       const eta = relativeWhen(pickupEta(event, facts), now, locale);
@@ -326,7 +402,8 @@ export function updateFor(
       if (!ProductOrderRef.safeParse(ref).success) return undefined;
       return { key: "payment.failed", vars: { ref } };
     case "refund.issued": {
-      // A cancellation's refund is already in order.cancelled; only the other refunds are told.
+      // A cancellation's refund is already in order.cancelled; only the other refunds are told
+      // (`no_courier_pickup`, the delivery given back on a pickup, as `over_cap_pickup`).
       const kind = d["reasonKind"];
       if (
         [
@@ -335,6 +412,7 @@ export function updateFor(
           "auto_cancelled",
           "delivery_failed",
           "over_cap_cancel",
+          "no_courier",
         ].includes(String(kind))
       )
         return undefined;

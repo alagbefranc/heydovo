@@ -575,6 +575,28 @@ describe("the Vault offer in the conversation (D-158 item 1; ConversationDO.offe
     expect(c.sent).toHaveLength(1);
   });
 
+  it("after it, a bare answer to an open 'no courier' offer is unsure: it may be about the Vault (D-250)", async () => {
+    const state = signedUp();
+    const now = Date.now();
+    state.offers = [
+      {
+        refId: "0193a4b2-0000-7000-8000-0000000000d1",
+        ref: "D4821",
+        userId: USER,
+        vendorName: "Real Store",
+        pickupRefundCents: 735,
+        cancelRefundCents: 3447,
+        replyBy: now + 3_600_000,
+        sentAt: now,
+        readFrom: now,
+        seq: 1,
+      },
+    ];
+    const c = await conversation("+16135550299", state);
+    expect(await c.stub.offerVault({ event: verifiedEvent() })).toBe("sent");
+    expect((await c.stored())?.offers?.[0]?.unsure).toBe(true);
+  });
+
   it("never while a summary or a cancel offer waits for a yes (the offer would make that yes ambiguous)", async () => {
     const waiting = withSummary(Date.now()).state;
     const c = await conversation("+16135550272", waiting);

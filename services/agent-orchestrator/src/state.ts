@@ -1,4 +1,5 @@
 import type { Locale } from "@heydovo/contracts";
+import type { OpenOffer } from "./offers";
 import type { RelayMessage } from "./types";
 
 /**
@@ -23,6 +24,8 @@ export interface PendingSummary {
   totalCents: number;
   /** order-booking answered FIRST_NAME_REQUIRED (D-129): the name is asked, then this summary again. */
   needsName?: boolean;
+  /** An order's store location, for the address in its "ready for pickup" text (D-250). */
+  locationId?: string;
   /** A booking's service and the customer's time zone, for its `booking.confirmed` text. */
   booking?: { service: string; zone: string };
   /**
@@ -37,6 +40,7 @@ export interface RefNote {
   refId: string;
   refType: "order" | "booking";
   ref: string;
+  locationId?: string;
   service?: string;
   zone?: string;
 }
@@ -65,6 +69,8 @@ export interface ConversationState {
   historyAt?: number[];
   pending?: PendingSummary;
   pendingCancel?: PendingCancel;
+  /** "No courier" offers still open, oldest first, until their `replyBy` (src/offers.ts, D-250). */
+  offers?: OpenOffer[];
   /** The latest orders and bookings whose link our code texted, newest last (at most 10). */
   refs?: RefNote[];
   /** handle → id, and the reverse, so the model never sees an id. */
