@@ -6,7 +6,14 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { Toast } from "@astryxdesign/core/Toast";
 import { Wordmark } from "@heydovo/ui";
-import { type ReactNode, type Ref, type SyntheticEvent, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { type PeoplePhoto, groupPhoto } from "../lib/photos";
@@ -74,7 +81,6 @@ export function SetupBar({
 export function WizardFrame({
   lang,
   title,
-  titleRef,
   progress,
   photo,
   save,
@@ -88,8 +94,8 @@ export function WizardFrame({
   children,
 }: {
   lang: Lang;
+  /** The question. Another one is another screen of the step. */
   title: string;
-  titleRef: Ref<HTMLHeadingElement>;
   progress: { n: number; total: number; filled: number };
   photo?: PeoplePhoto | undefined;
   /** Keeps what was typed on this device; the bar then says "Save and exit". */
@@ -109,6 +115,16 @@ export function WizardFrame({
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(title);
+  // Each new screen's question gets the focus, so a screen reader hears where it is (not the first:
+  // the page opens calm). As it is drawn: a moment later it would take the focus from someone
+  // already in a field, and what they type would go nowhere.
+  useLayoutEffect(() => {
+    if (shown.current === title) return;
+    shown.current = title;
+    heading.current?.focus();
+  }, [title]);
   return (
     <div className="vp-wiz">
       <form
@@ -125,7 +141,7 @@ export function WizardFrame({
           id="main"
         >
           <div className="vp-wiz__col">
-            <Heading level={1} id="vp-title" ref={titleRef} tabIndex={-1} className="vp-wiz__title">
+            <Heading level={1} id="vp-title" ref={heading} tabIndex={-1} className="vp-wiz__title">
               {title}
             </Heading>
             {refusal === undefined ? null : (

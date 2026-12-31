@@ -12,7 +12,7 @@ import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { type ReactNode, type Ref, useEffect, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useLayoutEffect, useState } from "react";
 
 import { type Location, TAXES } from "../lib/catalogue";
 import { CATALOGUE_TEXT, catalogueErrorText } from "../lib/catalogue-i18n";
@@ -150,9 +150,13 @@ export function MatchStep({
     setUnitTried(false);
     setMoved(undefined);
   }
-  /** Dollars or cents is asked once the list is compared: it comes up where the store is looking. */
+  /**
+   * Dollars or cents is asked once the list is compared: it comes up where the store is looking.
+   * As it is drawn, as ImportPage does for the step's heading: any later, it would take the focus
+   * from that heading when the store comes back to its columns.
+   */
   const usual = match?.usual;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (usual !== undefined) document.querySelector<HTMLElement>("#vp-imp-unit input")?.focus();
   }, [usual]);
   if (match === undefined) return null;

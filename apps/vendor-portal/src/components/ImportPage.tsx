@@ -3,7 +3,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   type Location,
@@ -207,9 +207,12 @@ function Steps({
   const { view } = list;
   const title = useRef<HTMLHeadingElement>(null);
 
-  /** Each step starts at its top, with its heading read out; not the page's first. */
+  /**
+   * Each step starts at its top, with its heading read out; not the page's first. As it is drawn: a
+   * moment later it would take the focus from someone already in a field, and what they type with it.
+   */
   const shown = useRef<View["kind"] | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = shown.current;
     if (view.kind === "opening") return;
     shown.current = view.kind;

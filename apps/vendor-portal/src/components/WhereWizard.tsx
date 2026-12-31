@@ -131,7 +131,6 @@ function Where({
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   // "Save and exit" keeps a copy only of a changed form: the store's own answer needs none.
   const touched = useRef(false);
-  const title = useRef<HTMLHeadingElement>(null);
   // One key per answer: a retry of the same form repeats it, a changed form gets a new one.
   const key = useRef(newKey());
 
@@ -149,10 +148,6 @@ function Where({
     setErrors({});
     touched.current = true;
     key.current = newKey();
-  };
-  const go = (next: 0 | 1): void => {
-    setScreen(next);
-    window.setTimeout(() => title.current?.focus(), 0);
   };
 
   const submit = async (): Promise<void> => {
@@ -174,7 +169,7 @@ function Where({
       return;
     }
     if (screen === 0) {
-      go(1);
+      setScreen(1);
       return;
     }
     setBusy(true);
@@ -236,7 +231,6 @@ function Where({
     <WizardFrame
       lang={lang}
       title={screen === 0 ? t[portal.waysTitle] : t[portal.hoursTitle]}
-      titleRef={title}
       progress={wizardProgress(group, "where", screen)}
       photo={groupPhoto(group)}
       save={() => {
@@ -255,7 +249,7 @@ function Where({
           ? { href: `/${lang}` }
           : {
               onClick: () => {
-                go(0);
+                setScreen(0);
               },
               isDisabled: busy,
             }

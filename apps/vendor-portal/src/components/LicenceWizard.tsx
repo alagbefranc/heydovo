@@ -118,7 +118,6 @@ const BADGE: Record<DocumentStatus, BadgeVariant> = {
 
 function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
   const t = MESSAGES[lang];
-  const title = useRef<HTMLHeadingElement>(null);
   const [choice, setChoice] = useState<DocumentChoice | undefined>(undefined);
   const [expiresAt, setExpiresAt] = useState<ISODateString | undefined>(undefined);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -281,7 +280,6 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
     <WizardFrame
       lang={lang}
       title={t.licenceTitle}
-      titleRef={title}
       progress={wizardProgress(group, "licence", 0)}
       photo={groupPhoto(group)}
       refusal={refusal === undefined ? undefined : t[refusal]}
