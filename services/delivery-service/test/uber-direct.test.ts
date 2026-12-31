@@ -317,18 +317,36 @@ describe("Uber Direct adapter", () => {
   const DROPOFF_PHONE = { dropoff_phone_number: "dropoff phone number is not valid." };
   const PICKUP_PHONE = { pickup_phone_number: "pickup phone number is not valid." };
 
-  it("a phone number Uber does not take is a refusal of this request, and says whose", async () => {
-    for (const [metadata, fields] of [
-      [DROPOFF_PHONE, ["dropoff_phone"]],
-      [PICKUP_PHONE, ["pickup_phone"]],
-      [{ ...PICKUP_PHONE, ...DROPOFF_PHONE }, ["pickup_phone", "dropoff_phone"]],
-      [{ dropoff_phone_number: "Dropoff phone number is not valid" }, ["dropoff_phone"]],
-    ] as const) {
+  it("the customer's phone number, not taken by Uber, is a refusal of this request", async () => {
+    for (const metadata of [
+      DROPOFF_PHONE,
+      { dropoff_phone_number: "Dropoff phone number is not valid" },
+    ]) {
       const t = setup(() => invalid(metadata));
       const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(ProviderRefusal);
-      expect(failure).toMatchObject({ kind: "request_refused", fields });
+      expect(failure).toMatchObject({ kind: "request_refused", fields: ["dropoff_phone"] });
       expect(String(failure)).not.toMatch(/not valid|\+1204/);
+    }
+  });
+
+  it("the store's is not: it would end every order of that store at our cost, and its number can be put right", async () => {
+    for (const [metadata, fields] of [
+      [PICKUP_PHONE, ["pickup_phone"]],
+      [{ ...PICKUP_PHONE, ...DROPOFF_PHONE }, ["pickup_phone", "dropoff_phone"]],
+    ] as const) {
+      const t = setup(() => invalid(metadata));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure).toMatchObject({ kind: "rejected", fields });
+    }
+  });
+
+  it("a complaint under any other name counts, whatever the name", async () => {
+    for (const name of ["__proto__", "constructor", "toString"]) {
+      const body = `{"code":"invalid_params","metadata":{"dropoff_phone_number":"dropoff phone number is not valid.","${name}":"address is not valid."}}`;
+      const t = setup(() => new Response(body, { status: 400 }));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, name).toMatchObject({ kind: "rejected", fields: [] });
     }
   });
 

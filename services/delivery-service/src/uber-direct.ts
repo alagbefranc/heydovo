@@ -110,7 +110,8 @@ const DeliveryAnswer = z.looseObject({
 const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
 const InvalidParams = z.looseObject({
   code: z.literal("invalid_params"),
-  metadata: z.record(z.string(), z.string()),
+  // As parsed, not rebuilt: a rebuilt one drops a key such as `__proto__`, and every name counts.
+  metadata: z.custom<object>((v) => typeof v === "object" && v !== null && !Array.isArray(v)),
 });
 const Duplicate = z.looseObject({
   code: z.literal("duplicate_delivery"),
@@ -125,9 +126,9 @@ const TokenAnswer = z.looseObject({
 function refusedPhones(status: number, body: unknown): RefusedField[] {
   const parsed = InvalidParams.safeParse(body);
   if (status !== 400 || !parsed.success) return [];
-  const named = Object.entries(parsed.data.metadata).map(([name, says]) => {
+  const named = Object.entries(parsed.data.metadata).map(([name, says]: [string, unknown]) => {
     const phone = Object.hasOwn(REFUSED_PHONES, name) ? REFUSED_PHONES[name] : undefined;
-    return phone?.says.test(says) === true ? phone.field : undefined;
+    return typeof says === "string" && phone?.says.test(says) === true ? phone.field : undefined;
   });
   const phones = named.filter((field) => field !== undefined);
   return phones.length === named.length ? phones : [];
@@ -365,7 +366,11 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     if (response.status >= 400 && response.status < 500) {
       const refusal = await readCapped(response).catch(() => undefined);
       const phones = refusedPhones(response.status, refusal);
-      if (phones.length > 0) throw new ProviderRefusal("request_refused", phones);
+      if (phones.length > 0) {
+        // The store's number is ours to put right, so it never counts against the order (D-265).
+        const ours = phones.includes("pickup_phone");
+        throw new ProviderRefusal(ours ? "rejected" : "request_refused", phones);
+      }
       const parsed = ErrorAnswer.safeParse(refusal);
       const code = parsed.success ? parsed.data.code : "";
       if (path === "/deliveries" && MAYBE_BOOKED.includes(code)) {

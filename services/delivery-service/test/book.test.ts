@@ -361,6 +361,23 @@ describe("book", () => {
       }
     });
 
+    it("a store's phone number is named in the log for staff, and answers UNAVAILABLE", async () => {
+      const t = setup();
+      t.uber.control.create = new ProviderRefusal("rejected", ["pickup_phone"]);
+      await expect(t.h.book(await bookingOf(t), meta())).rejects.toMatchObject({
+        code: "UNAVAILABLE",
+      });
+      expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["refused"]);
+      expect(messages(t)).toContainEqual(
+        expect.objectContaining({
+          level: "error",
+          message: "book_refused",
+          kind: "rejected",
+          fields: ["pickup_phone"],
+        }),
+      );
+    });
+
     it("no other refusal answers it", async () => {
       for (const [kind, code] of [
         ["no_coverage", "NO_COVERAGE"],

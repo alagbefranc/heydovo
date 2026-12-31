@@ -336,8 +336,9 @@ export async function book(
       return true;
     }, "write");
     if (freed) {
-      // Our words for what was refused, never the provider's nor the value.
-      log.warn("book_refused", {
+      // Our words for what was refused, never the provider's nor the value. A store's number the
+      // provider does not take stops all of that store's deliveries: an error, for staff.
+      log[error.fields.includes("pickup_phone") ? "error" : "warn"]("book_refused", {
         provider: q.provider,
         kind: error.kind,
         fields: error.fields,

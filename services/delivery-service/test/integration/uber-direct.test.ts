@@ -7,6 +7,7 @@ import { refuseEveryWebhook } from "../../src/deps";
 import { createHandlers } from "../../src/handlers";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
+import { ProviderRefusal } from "../../src/provider";
 import type { CreateRequest } from "../../src/provider";
 import { uberTestMode } from "../../src/staging";
 import {
@@ -103,6 +104,8 @@ describe.skipIf(setup.skip !== undefined)(
     const created = new Set<string>();
     const requests: { url: string; method: string }[] = [];
     const createsSent: CreateSent[] = [];
+    /** What Uber answered to each Create it did not take: its codes and words, never the request. */
+    const createsRefused: { status: number; code?: unknown; metadata?: unknown }[] = [];
     let liveModeSeen = false;
 
     /**
@@ -120,7 +123,15 @@ describe.skipIf(setup.skip !== undefined)(
         const body = (await response
           .clone()
           .json()
-          .catch(() => undefined)) as { id?: unknown; live_mode?: unknown } | undefined;
+          .catch(() => undefined)) as
+          { id?: unknown; live_mode?: unknown; code?: unknown; metadata?: unknown } | undefined;
+        if (request.method === "POST" && request.url.endsWith("/deliveries") && !response.ok) {
+          createsRefused.push({
+            status: response.status,
+            code: body?.code,
+            metadata: body?.metadata,
+          });
+        }
         const id = typeof body?.id === "string" ? body.id : undefined;
         const delivery = request.url.includes("/deliveries") && response.status === 200;
         if (delivery && id !== undefined) created.add(id);
@@ -189,7 +200,7 @@ describe.skipIf(setup.skip !== undefined)(
       // cancelled may answer a refusal), then checked at Uber; a handful per run at most.
       for (const id of created) await adapter.cancel(id).catch(() => undefined);
       for (const id of created) expect((await adapter.get(id)).status).toBe("cancelled");
-      expect(created.size).toBeLessThanOrEqual(3);
+      expect(created.size).toBeLessThanOrEqual(7);
       expect(liveModeSeen).toBe(false);
       expect(await bound.COUNTER.liveAnswers()).toBe(0);
       // One token for the whole run: both Worker instances and these handlers.
@@ -424,6 +435,51 @@ describe.skipIf(setup.skip !== undefined)(
       const event = statusEvent("del_notOurs", "pickup", { external_id: uuidv7() });
       expect((await webhook(event)).status).toBe(200);
       expect((await webhook(event, "not-the-signing-key-of-this-run")).status).toBe(401);
+    });
+
+    // What `book` stands on when Uber says no (D-265): its words for a phone number it does not
+    // take, and whether such a no spends the quote, which a retry then books.
+    it("a customer's phone number Uber does not take: its words, and the quote still books once", async () => {
+      const readyAt = new Date(Date.now() + 5 * 60_000);
+      const q = await adapter.quote({ ...quoteInput(), readyAt });
+      const request = (over: Partial<CreateRequest> = {}): CreateRequest => ({
+        ...quoteInput(),
+        readyAt,
+        ...DETAILS,
+        providerQuoteId: q.providerQuoteId,
+        deliveryId: uuidv7(),
+        orderId: uuidv7(),
+        ...over,
+      });
+      const asked = async (over?: Partial<CreateRequest>) =>
+        adapter.create(request(over)).then(
+          () => "booked",
+          (e: unknown) => (e instanceof ProviderRefusal ? e.kind : "unknown"),
+        );
+      await assertTestApp();
+      createsRefused.length = 0;
+      const outcomes = [
+        await asked({ dropoffContact: { ...DETAILS.dropoffContact, phoneE164: "+10000000000" } }),
+        await asked({ pickupContact: { ...DETAILS.pickupContact, phoneE164: "+10000000000" } }),
+        await asked(),
+        await asked(),
+      ];
+      expect({ outcomes, createsRefused }).toEqual({
+        outcomes: ["request_refused", "rejected", "booked", "unknown"],
+        createsRefused: [
+          {
+            status: 400,
+            code: "invalid_params",
+            metadata: { dropoff_phone_number: "dropoff phone number is not valid." },
+          },
+          {
+            status: 400,
+            code: "invalid_params",
+            metadata: { pickup_phone_number: "pickup phone number is not valid." },
+          },
+          { status: 400, code: "used_quote", metadata: undefined },
+        ],
+      });
     });
 
     it.skip("a webhook sent by Uber itself (skipped: Uber's signing key and a public webhook host are not set up yet)", () => {
