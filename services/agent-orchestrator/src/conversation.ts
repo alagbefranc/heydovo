@@ -42,7 +42,7 @@ import {
   resetLinkRefusal,
 } from "./notices";
 import type { NoticeEvent } from "./notices";
-import { asksAboutGetting, choose, closeOffer, dropOverdue, READING_MS, saidSince } from "./offers";
+import { asksAboutGetting, closeOffer, keepOffers, makeUnsure, READING_MS } from "./offers";
 import type { OpenOffer } from "./offers";
 import { commitHistory, newState, RETAIN_MS, withOurText } from "./state";
 import type { ConversationState } from "./state";
@@ -70,7 +70,8 @@ import type { VerifiedEvent } from "./vault";
  *   An `order.ready` text carries the pickup code, which is kept nowhere here (D-250).
  *   `delivery.no_courier` is an offer (src/offers.ts): kept open in the state for its answer, and it
  *   withdraws a waiting summary or cancel offer as a `payment.failed` text does.
- * - `optedOut` answers every open offer "cancel" after an opt-out (D-060, D-111); it texts nothing.
+ * - `optedOut` closes every open offer and withdraws a waiting summary after an opt-out (D-060,
+ *   D-111, D-112); it texts nothing and asks nobody: order-booking cancels the order.
  * - `notice` sends one PIN notice (src/notices.ts): `pin.locked` with a `pin_reset` link our code
  *   makes (its URL stored nowhere), `pin.reset` with the cap's end in the customer's time zone; no
  *   model, not in history.
@@ -93,7 +94,7 @@ const ONCE_PER_ORDER: Partial<Record<UpdateType, string>> = {
   "payment.failed": "failed-sent:",
   "delivery.no_courier": "offer-sent:",
 };
-/** How long an `order.ready` text is remembered (`ready-sent:`): a day, past the 2-hour hold. */
+/** How long a readiness is remembered (`ready-sent:`, `readyKey`): a day, past the 2-hour hold. */
 const READY_SENT_MS = 24 * 60 * 60 * 1000;
 
 export interface ReceiveInput {
@@ -115,13 +116,11 @@ export interface NotifyInput {
 export type NotifyResult = "sent" | "duplicate" | "nothing_to_send" | "no_number" | "not_owner";
 
 export interface OptedOutInput {
-  eventId: string;
-  correlationId: string;
   occurredAt: string;
 }
 
-/** `cancelled`: at least one open offer's order; `nothing_open`: none was, or order-booking closed it. */
-export type OptedOutResult = "cancelled" | "nothing_open";
+/** `closed`: at least one offer that waited for its answer. */
+export type OptedOutResult = "closed" | "nothing_open";
 
 export interface NoticeInput {
   event: NoticeEvent;
@@ -158,6 +157,13 @@ function promptSha256(bookings: boolean): Promise<string> {
   }
   return sha;
 }
+
+/**
+ * One readiness of an order, for its text with the code: two events with ids of their own may tell
+ * the same one, and an order ready again later (a new `readyAt`) is told again.
+ */
+const readyKey = (event: UpdateEvent) =>
+  `ready-sent:${event.refId}:${String(Date.parse(String(event.data["readyAt"])))}`;
 
 /**
  * An event after which its order's "no courier" offer is over (src/offers.ts): cancelled, ready to be
@@ -212,9 +218,9 @@ export class ConversationDO extends DurableObject<Env> {
     return this.queued(() => this.update(input));
   }
 
-  /** An opt-out (`messaging.opted_out`): the answer "cancel" to the offers open then. */
+  /** An opt-out (`messaging.opted_out`): the offers open then are closed. */
   async optedOut(input: OptedOutInput): Promise<OptedOutResult> {
-    return this.queued(() => this.cancelOffers(input));
+    return this.queued(() => this.closeOffers(input));
   }
 
   /** One PIN notice (src/notices.ts), at most once per event. */
@@ -484,12 +490,10 @@ export class ConversationDO extends DurableObject<Env> {
     const mark = `ev:${input.event.id}`;
     if (state.recent.includes(mark)) return "duplicate";
     // Marked only when it carried a link our code minted (src/updates.ts `linkWanted`), or a
-    // pickup code.
-    for (const sent of ["track-sent:", "ready-sent:"]) {
-      if ((await this.ctx.storage.get(`${sent}${input.event.id}`)) !== undefined) {
-        return "duplicate";
-      }
-    }
+    // pickup code (by its readiness, not by its event).
+    const told =
+      input.event.type === "order.ready" ? readyKey(input.event) : `track-sent:${input.event.id}`;
+    if ((await this.ctx.storage.get(told)) !== undefined) return "duplicate";
     if (
       state.recent.includes(`cancelled:${input.event.refId}`) &&
       input.event.type === "order.cancelled"
@@ -562,7 +566,8 @@ export class ConversationDO extends DurableObject<Env> {
     // store's name), which would read as Dovo's own words; the model asks `track` instead.
     state.seq += 1;
     state.recent = [...state.recent, mark].slice(-RECENT_IDS);
-    saidSince(state, [message], update.key === "order.cancelled" ? input.event.refId : undefined);
+    // Another order's or a booking's text: the next "cancel it" may be about that one.
+    makeUnsure(state, input.event.refId);
     if (update.key === "delivery.no_courier") {
       const d = input.event.data;
       const offer: OpenOffer = {
@@ -576,7 +581,6 @@ export class ConversationDO extends DurableObject<Env> {
         sentAt: now,
         readFrom: now + READING_MS,
         seq: state.seq,
-        correlationId: input.event.correlationId,
         ...(unsure ? { unsure: true } : {}),
       };
       state.offers = [...(state.offers ?? []), offer].slice(-MAX_OFFERS);
@@ -600,7 +604,7 @@ export class ConversationDO extends DurableObject<Env> {
             }
           : update.key === "order.ready_pickup"
             ? {
-                key: `ready-sent:${input.event.id}`,
+                key: readyKey(input.event),
                 prefix: "ready-sent:",
                 keepMs: READY_SENT_MS,
               }
@@ -623,41 +627,23 @@ export class ConversationDO extends DurableObject<Env> {
   }
 
   /**
-   * An opt-out while an offer waits for its answer: Telnyx's one reply told the customer that any
-   * order waiting for it is cancelled (D-060, D-111), so each such order is, by the same call as a
-   * typed answer and under this event's key; nothing is texted, and `order.cancelled` is marked as
-   * told. Offers texted after the opt-out are not answered by it, nor is one whose own text Telnyx
-   * refused (messaging-gateway publishes that refusal as an opt-out, with the text's correlation
-   * id): that customer never read it. A summary or cancel offer still waiting is withdrawn.
-   * order-booking or user-service failing throws, with what was done kept: the event is retried.
+   * An opt-out: Telnyx's one reply told the customer that any order waiting for their answer is
+   * cancelled (D-060, D-111). order-booking cancels it on the same event (D-112); here its offer
+   * closes, so no later word or button answers it, and a summary or cancel offer still waiting is
+   * withdrawn. Nobody is asked and nothing is texted. An offer texted after the opt-out stays.
+   * Telnyx refusing the offer's own text comes as an opt-out too (messaging-gateway): that customer
+   * never read it, so there is nothing for them to answer and it closes the same way.
    */
-  private async cancelOffers(input: OptedOutInput): Promise<OptedOutResult> {
+  private async closeOffers(input: OptedOutInput): Promise<OptedOutResult> {
     const state = await this.ctx.storage.get<ConversationState>("state");
-    const phone = await this.ctx.storage.get<string>("phone");
-    const orders = servicesFrom(this.env).orders;
-    if (state === undefined || phone === undefined) return "nothing_open";
-    const now = Date.now();
+    if (state === undefined) return "nothing_open";
     const at = Date.parse(input.occurredAt);
-    dropOverdue(state, now);
+    const waiting = state.offers?.some((o) => o.sentAt <= at && o.answered === undefined) === true;
+    keepOffers(state, (o) => o.sentAt > at);
     delete state.pending;
     delete state.pendingCancel;
-    let result: OptedOutResult = "nothing_open";
-    try {
-      for (const offer of [...(state.offers ?? [])]) {
-        if (offer.answered !== undefined || offer.sentAt > at || orders === undefined) continue;
-        if (offer.correlationId === input.correlationId) continue;
-        if (!(await this.stillHeldBy(phone, offer.userId, input.correlationId))) {
-          closeOffer(state, offer.refId);
-          continue;
-        }
-        const key = `ao-ev-${input.eventId}`;
-        const out = await choose(orders, state, offer, "cancel", key, input.correlationId, now);
-        if (out !== "over") result = "cancelled";
-      }
-    } finally {
-      await this.ctx.storage.put("state", state);
-    }
-    return result;
+    await this.ctx.storage.put("state", state);
+    return waiting ? "closed" : "nothing_open";
   }
 
   /**
@@ -743,6 +729,7 @@ export class ConversationDO extends DurableObject<Env> {
     await this.send(phone, event.correlationId, [message], keyBase, state.locale);
     // Not added to the model's history: the model needs none of it, and a link never goes there.
     state.seq += 1;
+    makeUnsure(state);
     state.recent = [...state.recent, mark].slice(-RECENT_IDS);
     await this.ctx.storage.put("state", state);
     await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
@@ -811,6 +798,7 @@ export class ConversationDO extends DurableObject<Env> {
     await this.send(phone, event.correlationId, [message], `ao-ev-${event.id}`, state.locale);
     commitHistory(state, withOurText(state.history, message.text), Date.now());
     state.seq += 1;
+    makeUnsure(state);
     state.recent = [...state.recent, mark].slice(-RECENT_IDS);
     // One write (no await between): the event marked and its offer note gone together.
     await Promise.all([

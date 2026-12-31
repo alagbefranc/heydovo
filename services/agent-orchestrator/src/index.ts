@@ -27,7 +27,7 @@ export { ConversationDO } from "./conversation";
  *   dead-letter queue and never acted on;
  * - `message.received` → the sender's ConversationDO;
  * - `user.closed` → erasure (src/privacy.ts), whatever the flag;
- * - `messaging.opted_out` → the answer "cancel" to any "no courier" offer open then (src/offers.ts);
+ * - `messaging.opted_out` → closes any "no courier" offer open then (src/offers.ts; D-112);
  * - order.*, booking.*, delivery.*, refund.issued and payment.failed → a templated update
  *   (src/updates.ts); pin.locked and pin.reset → a notice to the person (src/notices.ts);
  * - `user.verified` → the Vault offer after sign-up (src/vault.ts; D-158 item 1, behind
@@ -235,8 +235,10 @@ async function handleReceived(
 /**
  * An opt-out (STOP, a lone CANCEL and the rest, src/keywords.ts in messaging-gateway) reaches us only
  * as this event, never as a message. Telnyx's one reply tells the customer that any order waiting
- * for their answer is cancelled (D-060, D-111), so it is: the ConversationDO answers its open offers
- * "cancel". Nothing is texted. The flag off, or an event that breaks its contract: acked.
+ * for their answer is cancelled (D-060, D-111), so nothing said later may answer one: the
+ * ConversationDO closes its open offers and withdraws a waiting summary, whatever
+ * PICKUP_READY_ENABLED says. order-booking cancels the order, on the same event (D-112). Nothing is
+ * texted. The agent off, or an event that breaks its contract: acked.
  */
 async function handleOptedOut(
   message: QueueMessage,
@@ -251,10 +253,10 @@ async function handleOptedOut(
     message.ack();
     return;
   }
-  const { id: eventId, correlationId, occurredAt, data } = parsed.data;
+  const { correlationId, occurredAt, data } = parsed.data;
   if (config.AGENT_ENABLED === "true") {
     const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(data.phoneE164));
-    const out = await stub.optedOut({ eventId, correlationId, occurredAt });
+    const out = await stub.optedOut({ occurredAt });
     logFor(correlationId).info("opted_out", { outcome: out });
   }
   message.ack();

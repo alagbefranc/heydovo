@@ -19,6 +19,7 @@ import { hyperdriveConnect, insertRoute, postgresDb, touchConversation } from ".
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { RESET_CAP_CENTS, untilLabel } from "../../src/notices";
+import { READING_MS } from "../../src/offers";
 import { runRetention } from "../../src/privacy";
 import { outbox, publish } from "../../src/publisher";
 import { servicesFrom } from "../../src/services";
@@ -334,20 +335,28 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     logs.mockRestore();
   });
 
-  it("D-250: delivery.no_courier is offered once for the real READY order; an opt-out asks the real order-booking to cancel, which has no such offer yet, so it only closes here", async () => {
+  it("D-250: delivery.no_courier is offered once for the real READY order, and asked about again only while it still is; an opt-out closes it and asks nobody; the real order-booking has no such offer yet, so an answer only closes it", async () => {
     const c = await routed(SHOPPER, seed.shopperId, seed.noCourierOrderId, "D4832");
-    // The real order-booking, its answers to our one call read here. The object is the shopper's in
-    // the tests below too, so its own binding is put back at the end.
+    // The real order-booking, its answers to our calls read here, and no model. The object is the
+    // shopper's in the tests below too, so its own bindings are put back at the end.
     const answers: string[] = [];
-    const real = env.ORDER_BOOKING as unknown as {
-      chooseOverCapOption: (input: unknown, meta: unknown) => Promise<unknown>;
-    };
-    const bindOrders = (orders: unknown) =>
+    type Call = (input: unknown, meta: unknown) => Promise<unknown>;
+    const real = env.ORDER_BOOKING as unknown as { chooseOverCapOption: Call; getStatus: Call };
+    const bind = (orders: unknown, relay: unknown) =>
       runInDurableObject(c.stub, (instance: ConversationDO) => {
         const self = instance as unknown as { env: Env };
-        self.env = { ...self.env, ORDER_BOOKING: orders } as unknown as Env;
+        self.env = {
+          ...self.env,
+          ORDER_BOOKING: orders,
+          MESSAGING_GATEWAY: relay,
+        } as unknown as Env;
       });
-    await bindOrders({
+    const standIn = {
+      getStatus: async (input: unknown, meta: unknown) => {
+        const out = (await real.getStatus(input, meta)) as { status: string };
+        answers.push(`status: ${out.status}`);
+        return out;
+      },
       chooseOverCapOption: async (input: { choice: string }, meta: unknown) => {
         try {
           const out = await real.chooseOverCapOption(input, meta);
@@ -358,7 +367,20 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
           throw error;
         }
       },
-    });
+    };
+    await bind(standIn, { relayModel: () => Promise.reject(new Error("no model here")) });
+    const say = (text: string) =>
+      c.stub.receive({
+        phoneE164: SHOPPER,
+        correlationId: uuidv7(),
+        inbound: {
+          providerMessageId: `msg-${uuidv7()}`,
+          type: "text",
+          textRedacted: text,
+          redactions: [],
+          at: Date.now() + READING_MS,
+        },
+      });
     const envelope = (event: unknown, data: Record<string, unknown>) =>
       buildEnvelope(
         event as never,
@@ -392,19 +414,32 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
             (await ctx.storage.get<ConversationState>("state"))?.offers ?? [],
         );
       expect((await offers()).map((o) => o.ref)).toEqual(["D4832"]);
+      expect((await say("hmm can I still cancel?")).path).toBe("offer_asked_again");
+      expect(answers).toEqual(["status: READY"]);
+      expect(c.sent).toHaveLength(2);
+      const open = await offers();
 
       const optedOut = envelope(messagingGatewayEvents["messaging.opted_out"], {
         phoneE164: SHOPPER,
         keyword: "CANCEL",
       });
       expect(await deliver(optedOut)).toEqual(["ack"]);
-      expect(answers).toEqual(["cancel: INVALID_TRANSITION"]);
-      expect(await offers()).toEqual([]);
       expect(await deliver(optedOut)).toEqual(["ack"]);
+      expect(await offers()).toEqual([]);
       expect(answers).toHaveLength(1);
-      expect(c.sent).toHaveLength(1);
+      expect(c.sent).toHaveLength(2);
+
+      // Open again, for the answer itself.
+      await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+        const s = await ctx.storage.get<ConversationState>("state");
+        if (s === undefined) throw new Error("no state");
+        await ctx.storage.put("state", { ...s, offers: open });
+      });
+      expect((await say("cancel it please")).path).toBe("model_failed");
+      expect(answers).toEqual(["status: READY", "cancel: INVALID_TRANSITION"]);
+      expect(await offers()).toEqual([]);
     } finally {
-      await bindOrders(env.ORDER_BOOKING);
+      await bind(env.ORDER_BOOKING, env.MESSAGING_GATEWAY);
     }
   });
 

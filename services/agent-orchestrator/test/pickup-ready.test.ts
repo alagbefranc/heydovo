@@ -238,6 +238,26 @@ describe("order.ready in the conversation (src/conversation.ts)", () => {
     expect(logged(logs)).not.toContain(CODE);
   });
 
+  it("one readiness is told once, whatever its events' ids; ready again later is told again", async () => {
+    const c = await conversation("+16135550429");
+    const readyAt = Date.now() - 60_000;
+    expect(await c.notify(readyEvent({}, readyAt))).toBe("sent");
+    expect(await c.notify(readyEvent({}, readyAt))).toBe("duplicate");
+    await c.edit((s) => (s.recent = []));
+    expect(await c.notify(readyEvent({}, readyAt))).toBe("duplicate");
+    expect(c.sent).toHaveLength(1);
+    // Ready once more, as after "I'll pick it up" (order-booking's new event): the code goes again.
+    expect(await c.notify(readyEvent({}, readyAt + 1_000))).toBe("sent");
+    expect(c.sent).toHaveLength(2);
+    // Another order ready at that very moment has its own text.
+    const second = "0193a4b2-0000-7000-8000-0000000000d9";
+    await c.edit((s) => {
+      s.refs = [{ refId: second, refType: "order", ref: "P4822", locationId: LOCATION }];
+    });
+    expect(await c.notify(readyEvent({ orderId: second }, readyAt))).toBe("sent");
+    expect(c.sent).toHaveLength(3);
+  });
+
   it("a store with no unit line reads as street and city", async () => {
     const c = await conversation("+16135550422");
     c.failures.address = { ...PLACE.address, line2: undefined };

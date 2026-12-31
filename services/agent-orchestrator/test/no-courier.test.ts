@@ -33,8 +33,8 @@ import { CUSTOMER, received, silentLog, withSummary } from "./helpers";
 
 /**
  * "No courier can be had" (D-250, D-241): one offer per order, pick it up or cancel, answered by a
- * button or the customer's own words, matched in code and never by the model; an opt-out while it is
- * open is the answer "cancel" (D-060, D-111).
+ * button or the customer's own words, matched in code and never by the model; an opt-out closes it
+ * here, and order-booking cancels the order (D-060, D-111, D-112).
  */
 
 const ORDER = "0193a4b2-0000-7000-8000-0000000000d1";
@@ -191,6 +191,8 @@ describe("readAnswer: the customer's own words (src/offers.ts)", () => {
     "je vais passer chercher ma commande",
     "Passer la chercher",
     "je vais aller la récupérer moi-même",
+    "je vais passer la prendre",
+    "j'irai la prendre",
     "ramassage",
     "la cueillette me va",
     "ok pour le ramassage",
@@ -220,7 +222,10 @@ describe("readAnswer: the customer's own words (src/offers.ts)", () => {
     "vous pouvez l'annuler",
     "je préfère annuler la commande",
     "j'aimerais annuler",
-    "je veux le remboursement complet",
+    "je prends le remboursement complet",
+    "I'd prefer the full refund",
+    "ok pour annuler",
+    "oui, d'accord pour annuler la commande",
   ])("cancel: %s", (text) => {
     expect(readAnswer(text)).toMatchObject({ choice: "cancel", refs: [] });
   });
@@ -260,6 +265,32 @@ describe("readAnswer: the customer's own words (src/offers.ts)", () => {
     expect(readAnswer(text).choice).toBeUndefined();
   });
 
+  /** Each can be about something else: another order, how to do it, answering the door. */
+  const UNCLEAR = [
+    "full refund",
+    "a full refund please",
+    "give me my full refund",
+    "I want a full refund",
+    "I'd like my full refund",
+    "refund me in full",
+    "remboursement complet",
+    "je veux le remboursement complet",
+    "pour annuler",
+    "pour annuler svp",
+    "I'll get it",
+    "ok ill get it",
+    "I'll grab it",
+    "je vais la prendre",
+    "ok je vais les prendre",
+  ];
+
+  it.each(UNCLEAR)("not on its own, but asked about: %s", async (text) => {
+    expect(readAnswer(text).choice).toBeUndefined();
+    const t = table(stateWith([offer()]));
+    expect((await t.say(text)).path).toBe("offer_asked_again");
+    expect(t.choices).toEqual([]);
+  });
+
   it("reads the order a message names, with or without its letter", () => {
     expect(readAnswer("cancel order D4821 please")).toMatchObject({
       choice: "cancel",
@@ -294,7 +325,6 @@ const offer = (over: Partial<OpenOffer> = {}): OpenOffer => ({
   sentAt: NOW - 60_000,
   readFrom: NOW - 60_000 + READING_MS,
   seq: 5,
-  correlationId: "0193a4b2-0000-7000-8000-0000000000e1",
   ...over,
 });
 const second = (over: Partial<OpenOffer> = {}) =>
@@ -322,6 +352,10 @@ function table(state: ConversationState, now = NOW) {
   const choices: Choice[] = [];
   const failures: Error[] = [];
   const asked: string[] = [];
+  const lookups: unknown[] = [];
+  /** What order-booking's getStatus says next; then an order still waiting for a driver. */
+  const statuses: (Error | { status: string; courierTrackingUrl?: string })[] = [];
+  const people = { holder };
   let modelCalls = 0;
   let reply = "Anything else?";
   const relay: Relay = (request) => {
@@ -336,23 +370,36 @@ function table(state: ConversationState, now = NOW) {
     });
   };
   const say = (
-    what: string | { button: string; label?: string },
+    what: string | { button: string; label?: string } | { photo: string } | { pin: string },
     { at = now, key = `ao-${uuidv7()}`, replies = noReplies(), clock = now } = {},
   ) => {
-    const inbound: Inbound = {
-      providerMessageId: `msg-${uuidv7()}`,
-      type: typeof what === "string" ? "text" : "button",
-      textRedacted: typeof what === "string" ? what : (what.label ?? "Pick it up"),
-      redactions: [],
-      at,
-      ...(typeof what === "string" ? {} : { buttonId: what.button }),
-    };
+    const base = { providerMessageId: `msg-${uuidv7()}`, redactions: [], at };
+    const inbound: Inbound =
+      typeof what === "string"
+        ? { ...base, type: "text", textRedacted: what }
+        : "photo" in what
+          ? { ...base, type: "media", textRedacted: what.photo }
+          : "pin" in what
+            ? { ...base, type: "text", textRedacted: what.pin, redactions: ["pin"] }
+            : {
+                ...base,
+                type: "button",
+                textRedacted: what.label ?? "Pick it up",
+                buttonId: what.button,
+              };
     return runTurn(state, inbound, {
       relay,
       services: {
         ...servicesFrom({}),
-        user: { getByPhone: () => Promise.resolve(holder) },
+        user: { getByPhone: () => Promise.resolve(people.holder) },
         orders: {
+          getStatus: (input: unknown) => {
+            lookups.push(input);
+            const next = statuses.shift() ?? { status: "READY" };
+            return next instanceof Error
+              ? Promise.reject(next)
+              : Promise.resolve({ vendorName: "Real Store", fulfilment: "delivery", ...next });
+          },
           chooseOverCapOption: (input: Choice) => {
             choices.push(input);
             const failure = failures.shift();
@@ -381,6 +428,9 @@ function table(state: ConversationState, now = NOW) {
     choices,
     failures,
     asked,
+    lookups,
+    statuses,
+    people,
     say,
     models: () => modelCalls,
     answerWith: (text: string) => (reply = text),
@@ -513,12 +563,13 @@ describe("an answer to the offer (src/turn.ts)", () => {
     const answers = (n: number) => ({
       answers: Array.from({ length: n }, (_, i) => ({ id: `t${String(i)}`, at: NOW - 60_000 })),
     });
-    const t = table(stateWith([offer()]));
-    const silent = await t.say("cancel it please", {
+    const past = table(stateWith([offer()]));
+    const silent = await past.say("cancel it please", {
       replies: answers(ANSWERS_PER_HOUR + YES_ROOM),
     });
     expect(silent.path).toBe("reply_limit");
-    expect(t.choices).toEqual([]);
+    expect(past.choices).toEqual([]);
+    const t = table(stateWith([offer()]));
     const out = await t.say("cancel it please", { replies: answers(ANSWERS_PER_HOUR) });
     expect(out.path).toBe("offer_answered");
     expect(t.choices).toHaveLength(1);
@@ -528,6 +579,20 @@ describe("an answer to the offer (src/turn.ts)", () => {
     const t = table(stateWith([offer()], { userId: "0193a4b2-0000-7000-8000-0000000000a9" }));
     expect((await t.say("cancel it please")).path).not.toBe("offer_answered");
     expect(t.choices).toEqual([]);
+  });
+
+  it("nor when the conversation did not know its person yet: the offer is over, its order never named to them", async () => {
+    for (const text of ["cancel it please", "hmm can I still cancel?"]) {
+      const state = stateWith([offer()]);
+      const t = table({ ...state, userId: undefined } as unknown as ConversationState);
+      t.people.holder = { ...holder, userId: "0193a4b2-0000-7000-8000-0000000000a9" };
+      const out = await t.say(text);
+      expect(out.path, text).toBe("model");
+      expect(out.outgoing.map((m) => m.text).join()).not.toContain("D4821");
+      expect(t.choices).toEqual([]);
+      expect(t.lookups).toEqual([]);
+      expect(t.state.offers ?? []).toEqual([]);
+    }
   });
 });
 
@@ -542,12 +607,17 @@ describe("an answer that is not clear (src/turn.ts)", () => {
       "nocourier:pickup:D4821",
       "nocourier:cancel:D4821",
     ]);
-    for (const text of ["cancel or not?", "yes", "maybe cancel idk"]) {
+    for (const text of ["cancel or not?", "yes", "maybe cancel idk", "I'll pick it up"]) {
       expect((await t.say(text)).path, text).toBe("model");
     }
-    // And a clear answer is still taken.
-    expect((await t.say("I'll pick it up")).path).toBe("offer_answered");
+    // After all that, a clear answer names its order.
+    expect((await t.say("I'll pick up D4821")).path).toBe("offer_answered");
     expect(t.choices.map((c) => c.choice)).toEqual(["pickup"]);
+
+    // Straight after the question it need not.
+    const next = table(stateWith([offer()]));
+    await next.say("hmm can I still cancel?");
+    expect((await next.say("I'll pick it up")).path).toBe("offer_answered");
   });
 
   it("a bare yes is never an answer: asked once, then the model's", async () => {
@@ -568,7 +638,117 @@ describe("an answer that is not clear (src/turn.ts)", () => {
     expect((await t.say("do you have plantain today")).path).toBe("model");
     // A yes now answers what Dovo said last, not the offer.
     expect((await t.say("yes")).path).toBe("model");
-    expect((await t.say("I'll pick it up")).path).toBe("offer_answered");
+    expect((await t.say({ button: offerIds("D4821").pickup })).path).toBe("offer_answered");
+  });
+
+  const limited = {
+    answers: Array.from({ length: ANSWERS_PER_HOUR }, (_, i) => ({
+      id: `t${String(i)}`,
+      at: NOW - 60_000,
+    })),
+  };
+  /** What the customer writes after the offer, how it is answered, and their next words. */
+  it.each([
+    {
+      name: "their plumber",
+      first: "what time is my plumber coming",
+      reply: "Your booking B4828 with Joe is confirmed for 3 pm tomorrow.",
+      path: "model",
+      next: "cancel it",
+    },
+    {
+      name: "leur plombier",
+      first: "à quelle heure vient mon plombier",
+      reply: "Votre réservation B4828 avec Joe est confirmée pour 15 h demain.",
+      path: "model",
+      next: "annulez-la",
+    },
+    {
+      name: "another order",
+      first: "where is my other order D1111",
+      reply: "Order D1111 is being prepared and should be ready around 6 pm.",
+      path: "model",
+      next: "ok cancel that please",
+    },
+    {
+      name: "une autre commande",
+      first: "où est mon autre commande D1111",
+      reply: "La commande D1111 est en préparation, prête vers 18 h.",
+      path: "model",
+      next: "annulez la commande",
+    },
+    { name: "a photo", first: { photo: "" }, path: "unsupported", next: "cancel it" },
+    { name: "une photo", first: { photo: "voici" }, path: "unsupported", next: "annulez ça" },
+    { name: "HELP", first: "HELP", path: "help", next: "I'll pick it up" },
+    { name: "AIDE", first: "aide", path: "help", next: "je vais passer la chercher" },
+    { name: "a hidden PIN", first: { pin: "[PIN]" }, path: "secret", next: "cancel it" },
+    { name: "an emergency", first: "I smell gas", path: "emergency", next: "cancel it" },
+    {
+      name: "past the limit",
+      first: "do you have plantain",
+      replies: limited,
+      path: "reply_limit",
+      next: "cancel it",
+    },
+    {
+      name: "au-delà de la limite",
+      first: "avez-vous du plantain",
+      replies: limited,
+      path: "reply_limit",
+      next: "annulez-la",
+    },
+  ])(
+    "once they wrote about something else ($name), 'cancel it' is asked about, never taken",
+    async ({ first, reply, replies, path, next }) => {
+      const t = table(stateWith([offer()]));
+      if (reply !== undefined) t.answerWith(reply);
+      expect((await t.say(first, replies === undefined ? {} : { replies })).path).toBe(path);
+      const again = await t.say(next);
+      expect(again.path).toBe("offer_asked_again");
+      expect(again.outgoing[0]?.text).toContain("D4821");
+      expect(t.choices).toEqual([]);
+      // The question named the order, so words straight after it are its answer.
+      await t.say(next, { at: NOW + READING_MS });
+      expect(t.choices.map((c) => c.orderId)).toEqual([ORDER]);
+    },
+  );
+
+  it("an answer said again after another subject is no repeat: the conversation answers it", async () => {
+    const t = table(stateWith([offer()]));
+    await t.say("cancel it");
+    await t.say("what time is my plumber coming");
+    expect((await t.say("cancel it")).path).toBe("model");
+    expect(t.choices).toHaveLength(1);
+  });
+
+  it("asks order-booking first: an order no longer waiting for its driver is not asked about, and its offer is over", async () => {
+    for (const status of [
+      { status: "COURIER_ASSIGNED" },
+      { status: "READY_FOR_PICKUP" },
+      { status: "CANCELLED" },
+      // Booked, and its driver not named yet.
+      { status: "READY", courierTrackingUrl: "https://example.com/track" },
+      refused("NOT_FOUND"),
+    ]) {
+      const t = table(stateWith([offer()]));
+      t.statuses.push(status);
+      const out = await t.say("hmm can I still cancel?");
+      expect(out.path, JSON.stringify(status)).toBe("model");
+      expect(t.lookups).toEqual([{ refId: ORDER, userId: OWNER }]);
+      expect(t.state.offers ?? []).toEqual([]);
+      expect((await t.say("cancel D4821")).path).toBe("model");
+      expect(t.choices).toEqual([]);
+    }
+  });
+
+  it("order-booking not answering: nothing is texted that may be untrue; the offer stays, and can still be asked about once", async () => {
+    const t = table(stateWith([offer()]));
+    t.statuses.push(refused("UNAVAILABLE"));
+    const out = await t.say("hmm can I still cancel?");
+    expect(out.path).toBe("model");
+    expect(out.outgoing.map((m) => m.source)).toEqual(["model"]);
+    expect((await t.say("can I still cancel?")).path).toBe("offer_asked_again");
+    expect((await t.say("can I still cancel?")).path).toBe("model");
   });
 
   it("once Dovo has asked something about pickup since, a bare 'pickup' is asked about, never taken", async () => {
@@ -634,18 +814,21 @@ describe("an answer that is not clear (src/turn.ts)", () => {
 describe("while a person from our team has the conversation (src/turn.ts)", () => {
   const handoff = { handoff: true, handoffSince: NOW - HOUR, handoffUserId: OWNER };
 
-  it("a customer with no buttons can still answer; the person sees the message and what came of it", async () => {
+  it("words that name the order answer it, without buttons too; the person sees the message and what came of it", async () => {
     const t = table(stateWith([offer()], handoff));
-    const out = await t.say("ok cancel it please");
+    const out = await t.say("ok cancel order D4821 please");
     expect(out.path).toBe("offer_answered");
     expect(out.outgoing.map((m) => m.source)).toEqual(["order.cancelled"]);
     expect(t.choices).toHaveLength(1);
     expect(t.state.handoff).toBe(true);
     const kept = JSON.stringify(t.state.history);
-    expect(kept).toContain("ok cancel it please");
+    expect(kept).toContain("ok cancel order D4821 please");
     expect(kept).toContain("D4821: cancelled, already done");
     expect(kept).toContain("to_our_team");
     expect(t.models()).toBe(0);
+    // Sent twice: done once, silent.
+    expect(await t.say("ok cancel order D4821 please")).toMatchObject({ outgoing: [] });
+    expect(t.choices).toHaveLength(1);
   });
 
   it("a button answers it too", async () => {
@@ -653,17 +836,31 @@ describe("while a person from our team has the conversation (src/turn.ts)", () =
     expect((await t.say({ button: offerIds("D4821").pickup })).path).toBe("offer_answered");
   });
 
-  it("anything unclear stays with the person, silent; what comes after it must name the order", async () => {
-    const t = table(stateWith([offer()], handoff));
-    expect(await t.say("hello, are you there? can I cancel?")).toMatchObject({
-      path: "handoff_active",
-      outgoing: [],
-    });
-    // Perhaps an answer to the person ("shall I cancel the booking?"), whose words we never see.
-    expect((await t.say("yes cancel it")).path).toBe("handoff_active");
-    expect(t.choices).toEqual([]);
-    expect((await t.say("cancel order D4821")).path).toBe("offer_answered");
-    expect(t.choices).toHaveLength(1);
+  it("any other words stay with the person, straight after the offer too: we never see what they asked", async () => {
+    // "Shall I cancel booking B4828?" may be what each of these answers.
+    for (const text of ["yes cancel it", "cancel it", "I'll pick it up", "oui annulez-la"]) {
+      const t = table(stateWith([offer()], handoff));
+      expect(await t.say(text), text).toMatchObject({ path: "handoff_active", outgoing: [] });
+      expect(await t.say("hello? can I cancel?")).toMatchObject({
+        path: "handoff_active",
+        outgoing: [],
+      });
+      expect(t.choices).toEqual([]);
+      expect(t.models()).toBe(0);
+      expect((await t.say("cancel order D4821")).path).toBe("offer_answered");
+      expect(t.choices).toHaveLength(1);
+    }
+  });
+
+  it("nor once Dovo is back: words that may still answer the person are asked about first", async () => {
+    const ended = table(stateWith([offer()], { ...handoff, handoffSince: NOW - 25 * HOUR }));
+    expect((await ended.say("yes cancel it")).path).toBe("offer_asked_again");
+    expect(ended.choices).toEqual([]);
+
+    const back = table(stateWith([offer()], handoff));
+    expect((await back.say("back to Dovo")).path).toBe("handoff_ended");
+    expect((await back.say("cancel it")).path).toBe("offer_asked_again");
+    expect(back.choices).toEqual([]);
   });
 });
 
@@ -674,6 +871,7 @@ async function conversation(phone: string, over: Partial<ConversationState> = {}
   const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));
   const sent: { idempotencyKey: string; text: string; buttons?: { id: string }[] }[] = [];
   const choices: Choice[] = [];
+  const lookups: unknown[] = [];
   const failures = { send: 0, choose: [] as Error[] };
   const people = { holder: holder as UserProfile | undefined };
   await runInDurableObject(stub, async (instance: ConversationDO, ctx) => {
@@ -689,6 +887,22 @@ async function conversation(phone: string, over: Partial<ConversationState> = {}
             : Promise.resolve(people.holder),
       },
       ORDER_BOOKING: {
+        getStatus: (input: { refId: string }) => {
+          lookups.push(input);
+          return Promise.resolve({
+            refType: "order",
+            refId: input.refId,
+            ref: input.refId === ORDER ? "D4821" : "D4822",
+            status: "READY",
+            vendorName: "Real Store",
+            timeline: [],
+          });
+        },
+        getTrackLink: () =>
+          Promise.resolve({
+            url: `https://heydovo.test/l/${"b".repeat(43)}`,
+            expiresAt: new Date(Date.now() + 7 * 24 * HOUR).toISOString(),
+          }),
         chooseOverCapOption: (input: Choice) => {
           choices.push(input);
           const failure = failures.choose.shift();
@@ -700,6 +914,14 @@ async function conversation(phone: string, over: Partial<ConversationState> = {}
             refundCents: cancel ? 3447 : 735,
           });
         },
+      },
+      AUTH_SECURITY: {
+        createSecureLink: () =>
+          Promise.resolve({
+            linkId: OTHER,
+            url: `https://heydovo.test/l/${"a".repeat(43)}`,
+            expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          }),
       },
       TO_MESSAGING_GATEWAY: {
         send: (m: {
@@ -735,15 +957,26 @@ async function conversation(phone: string, over: Partial<ConversationState> = {}
     });
   const notify = (body: unknown, facts: StatusFacts = FACTS, ref = "D4821") =>
     stub.notify({ event: parsed(body), ref, facts, ownerId: OWNER });
-  const say = (text: string, id = `msg-${uuidv7()}`, at = Date.now() + READING_MS) =>
+  const say = (
+    text: string,
+    id = `msg-${uuidv7()}`,
+    at = Date.now() + READING_MS,
+    buttonId?: string,
+  ) =>
     stub.receive({
       phoneE164: phone,
       correlationId: uuidv7(),
-      inbound: { providerMessageId: id, type: "text", textRedacted: text, redactions: [], at },
+      inbound: {
+        providerMessageId: id,
+        type: buttonId === undefined ? "text" : "button",
+        textRedacted: text,
+        redactions: [],
+        at,
+        ...(buttonId === undefined ? {} : { buttonId }),
+      },
     });
-  const optOut = (at = Date.now(), eventId = uuidv7(), correlationId = uuidv7()) =>
-    stub.optedOut({ eventId, correlationId, occurredAt: new Date(at).toISOString() });
-  return { stub, sent, choices, failures, people, state, edit, notify, say, optOut };
+  const optOut = (at = Date.now()) => stub.optedOut({ occurredAt: new Date(at).toISOString() });
+  return { stub, sent, choices, lookups, failures, people, state, edit, notify, say, optOut };
 }
 
 const cancelledEvent = (by = "user") =>
@@ -950,6 +1183,41 @@ describe("the offer in the conversation (src/conversation.ts)", () => {
     expect((await c.say("cancel it please")).path).toBe("offer_asked_again");
     expect(c.choices).toEqual([]);
   });
+
+  it("so does any other text of ours, whatever its words: a pro on the way, a locked PIN", async () => {
+    const booking = await conversation("+16135550455");
+    await booking.notify(noCourier());
+    const onTheWay = buildEnvelope(orderBookingEvents["booking.on_the_way"], {
+      data: {
+        bookingId: OTHER,
+        ref: "B4828",
+        userId: OWNER,
+        etaAt: new Date(Date.now() + 25 * 60_000).toISOString(),
+      },
+      actor: { kind: "system" },
+      correlationId: uuidv7(),
+      idempotencyKey: `${OTHER}:on-the-way`,
+    } as never);
+    expect(
+      await booking.notify(onTheWay, { vendorName: "Joe", status: "ON_THE_WAY" }, "B4828"),
+    ).toBe("sent");
+    expect((await booking.say("cancel it")).path).toBe("offer_asked_again");
+    expect(booking.choices).toEqual([]);
+
+    const locked = await conversation("+16135550456");
+    await locked.notify(noCourier());
+    const event = {
+      id: uuidv7(),
+      type: "pin.locked" as const,
+      userId: OWNER,
+      correlationId: uuidv7(),
+      occurredAt: new Date().toISOString(),
+      data: {},
+    };
+    expect(await locked.stub.notice({ event })).toBe("sent");
+    expect((await locked.say("cancel it")).path).toBe("offer_asked_again");
+    expect(locked.choices).toEqual([]);
+  });
 });
 
 const cancelData = (orderId: string) => ({
@@ -961,110 +1229,101 @@ const cancelData = (orderId: string) => ({
   refundCents: 500,
 });
 
-describe("an opt-out while the offer is open (D-060, D-111)", () => {
-  it("is the answer cancel: the order is cancelled once, nothing is texted, and its event stays silent", async () => {
+describe("an opt-out while the offer is open (D-060, D-111, D-112)", () => {
+  it("closes it: no word or button of it answers it any more, nothing is texted, order-booking is not asked", async () => {
     const c = await conversation("+16135550442");
     await c.notify(noCourier());
-    const eventId = uuidv7();
-    expect(await c.optOut(Date.now(), eventId)).toBe("cancelled");
-    expect(c.choices).toEqual([
-      {
-        orderId: ORDER,
-        userId: OWNER,
-        choice: "cancel",
-        idempotencyKey: `ao-ev-${eventId}:offer:D4821`,
-      },
-    ]);
-    expect(await c.optOut(Date.now(), eventId)).toBe("nothing_open");
-    expect(c.choices).toHaveLength(1);
-    expect(await c.notify(cancelledEvent(), { ...FACTS, status: "CANCELLED" })).toBe("duplicate");
+    expect(await c.optOut()).toBe("closed");
     expect(c.sent).toHaveLength(1);
+    expect(c.choices).toEqual([]);
+    expect(c.lookups).toEqual([]);
+    expect((await c.state()).offers ?? []).toEqual([]);
+    // The event again does nothing more.
+    expect(await c.optOut()).toBe("nothing_open");
+
+    // Back with START: order-booking cancels on the opt-out itself (D-112), so nothing here answers.
+    for (const [text, button] of [
+      ["cancel it please", undefined],
+      ["cancel D4821", undefined],
+      ["I'll pick it up", undefined],
+      ["Cancel order", offerIds("D4821").cancel],
+      ["Pick it up", offerIds("D4821").pickup],
+    ] as const) {
+      const out = await c.say(text, undefined, undefined, button);
+      expect(["offer_answered", "offer_asked_again", "offer_repeated"], text).not.toContain(
+        out.path,
+      );
+    }
+    expect(c.choices).toEqual([]);
+    expect(c.sent.filter((m) => m.text.includes("D4821"))).toHaveLength(1);
+    // The offer is not texted again either.
+    expect(await c.notify(noCourier())).toBe("duplicate");
   });
 
-  it("every offer open then is cancelled, as Telnyx's one reply says; an answered or later one is not", async () => {
+  it("order-booking's cancellation is not taken as told: whoever is back with START reads it once", async () => {
+    const c = await conversation("+16135550447");
+    await c.notify(noCourier());
+    await c.optOut();
+    expect(await c.notify(cancelledEvent(), { ...FACTS, status: "CANCELLED" })).toBe("sent");
+    expect(c.sent.filter((m) => m.text.includes("is cancelled"))).toHaveLength(1);
+  });
+
+  it("every offer texted before it closes; one texted after it stays", async () => {
     const c = await conversation("+16135550443");
     await c.notify(noCourier());
     await c.notify(noCourier({ orderId: OTHER, ref: "D4822" }), FACTS, "D4822");
-    expect(await c.optOut()).toBe("cancelled");
-    expect(c.choices.map((x) => [x.orderId, x.choice]).sort()).toEqual([
-      [ORDER, "cancel"],
-      [OTHER, "cancel"],
-    ]);
-
-    const chosen = await conversation("+16135550444");
-    await chosen.notify(noCourier());
-    await chosen.say("I'll pick it up");
-    expect(await chosen.optOut()).toBe("nothing_open");
-    expect(chosen.choices.map((x) => x.choice)).toEqual(["pickup"]);
+    expect(await c.optOut()).toBe("closed");
+    expect((await c.state()).offers ?? []).toEqual([]);
 
     const early = await conversation("+16135550445");
     await early.notify(noCourier());
     expect(await early.optOut(Date.now() - 60_000)).toBe("nothing_open");
-    expect(early.choices).toEqual([]);
+    expect((await early.state()).offers).toHaveLength(1);
   });
 
-  it("Telnyx refusing the offer's own text is no answer: the customer never read it", async () => {
-    const c = await conversation("+16135550452");
-    const event = noCourier();
-    await c.notify(event);
-    // messaging-gateway publishes that refusal as an opt-out, with the text's correlation id.
-    expect(await c.optOut(Date.now(), uuidv7(), event.correlationId)).toBe("nothing_open");
-    expect(c.choices).toEqual([]);
-    expect(await c.optOut()).toBe("cancelled");
+  it("an answer already given stands", async () => {
+    const c = await conversation("+16135550444");
+    await c.notify(noCourier());
+    await c.say("I'll pick it up");
+    expect(await c.optOut()).toBe("nothing_open");
+    expect(c.choices.map((x) => x.choice)).toEqual(["pickup"]);
   });
 
-  it("withdraws a summary still waiting for a yes: the customer was just told it is cancelled", async () => {
+  it("withdraws a summary or a cancel offer still waiting: the customer was just told it is cancelled", async () => {
     const { state } = withSummary(Date.now());
-    const c = await conversation("+16135550446", state);
+    const c = await conversation("+16135550446", {
+      ...state,
+      pendingCancel: {
+        ref: "D4900",
+        refId: OTHER,
+        refundCents: 500,
+        paidCents: 500,
+        shownAt: Date.now(),
+        seq: 1,
+      },
+    });
     expect(await c.optOut()).toBe("nothing_open");
     expect((await c.state()).pending).toBeUndefined();
+    expect((await c.state()).pendingCancel).toBeUndefined();
   });
 
-  it("order-booking down: it fails so the queue tries again, with the same key; a closed offer just closes", async () => {
-    const c = await conversation("+16135550447");
+  it("asks no other service, so none can fail it", async () => {
+    const c = await conversation("+16135550448");
     await c.notify(noCourier());
-    const eventId = uuidv7();
-    c.failures.choose = Array.from({ length: 5 }, () => refused("UNAVAILABLE"));
     await runInDurableObject(c.stub, async (instance: ConversationDO) => {
-      await expect(
-        instance.optedOut({
-          eventId,
-          correlationId: uuidv7(),
-          occurredAt: new Date().toISOString(),
-        }),
-      ).rejects.toThrow();
+      const self = instance as unknown as { env: Env };
+      self.env = {
+        ...self.env,
+        USER_SERVICE: undefined,
+        ORDER_BOOKING: undefined,
+      } as unknown as Env;
+      expect(await instance.optedOut({ occurredAt: new Date().toISOString() })).toBe("closed");
     });
-    c.failures.choose = [];
-    expect(await c.optOut(Date.now(), eventId)).toBe("cancelled");
-    expect(new Set(c.choices.map((x) => x.idempotencyKey)).size).toBe(1);
-
-    const closed = await conversation("+16135550448");
-    await closed.notify(noCourier());
-    closed.failures.choose = [refused("INVALID_TRANSITION")];
-    expect(await closed.optOut()).toBe("nothing_open");
-    expect(await closed.optOut()).toBe("nothing_open");
-    expect(closed.choices).toHaveLength(1);
-  });
-
-  it("a new person on the number cancels nothing of the earlier one's", async () => {
-    const c = await conversation("+16135550449");
-    await c.notify(noCourier());
-    c.people.holder = { ...holder, userId: "0193a4b2-0000-7000-8000-0000000000a9" };
-    expect(await c.optOut()).toBe("nothing_open");
-    c.people.holder = undefined;
-    expect(await c.optOut()).toBe("nothing_open");
-    expect(c.choices).toEqual([]);
   });
 
   it("a number with no conversation keeps nothing", async () => {
     const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName("+16135550450"));
-    expect(
-      await stub.optedOut({
-        eventId: uuidv7(),
-        correlationId: uuidv7(),
-        occurredAt: new Date().toISOString(),
-      }),
-    ).toBe("nothing_open");
+    expect(await stub.optedOut({ occurredAt: new Date().toISOString() })).toBe("nothing_open");
     await runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
       expect((await ctx.storage.list()).size).toBe(0);
     });
@@ -1139,28 +1398,26 @@ describe("on the queue (src/index.ts)", () => {
     ).toBe("ack");
   });
 
-  it("messaging.opted_out goes to its number's conversation with when it was sent; its failure is retried", async () => {
+  it("messaging.opted_out goes to its number's conversation with when it was sent, whatever this feature's flag; its failure is retried", async () => {
     const event = optedOutEvent();
-    const ok = conversations(() => Promise.resolve("cancelled"));
-    expect(await deliver(event, ok.over)).toBe("ack");
-    expect(ok.calls).toEqual([
-      {
-        name: "+16135550451",
-        method: "optedOut",
-        input: {
-          eventId: event.id,
-          correlationId: event.correlationId,
-          occurredAt: event.occurredAt,
+    for (const flag of ["true", "false"]) {
+      const ok = conversations(() => Promise.resolve("closed"));
+      expect(await deliver(event, { ...ok.over, PICKUP_READY_ENABLED: flag })).toBe("ack");
+      expect(ok.calls).toEqual([
+        {
+          name: "+16135550451",
+          method: "optedOut",
+          input: { occurredAt: event.occurredAt },
         },
-      },
-    ]);
+      ]);
+    }
     const down = conversations(() => Promise.reject(new Error("down")));
     expect(await deliver(event, down.over)).toBe("retry");
   });
 
   it("with the agent off, or an event that breaks its contract: acked, nobody asked; the number is never logged", async () => {
     const logs = vi.spyOn(console, "log");
-    const c = conversations(() => Promise.resolve("cancelled"));
+    const c = conversations(() => Promise.resolve("closed"));
     expect(await deliver(optedOutEvent(), { ...c.over, AGENT_ENABLED: "false" })).toBe("ack");
     expect(await deliver({ ...optedOutEvent(), data: { keyword: "STOP" } }, c.over)).toBe("ack");
     expect(c.calls).toEqual([]);
