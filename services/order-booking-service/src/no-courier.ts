@@ -137,8 +137,6 @@ export async function noCourierCancel(
     ...giveBackExtra(order, "no_courier", REASON),
   );
   noMoreCourier(order);
-  // Closed: an extra paid after this goes straight back (src/courier.ts `extraPaid`).
-  if (order.overCap !== undefined) order.overCap.closed = true;
   await transition(tx, deps.now, order, "CANCELLED", { kind: by }, "no_courier");
   await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
     data: {

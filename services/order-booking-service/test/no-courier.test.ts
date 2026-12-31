@@ -7,6 +7,7 @@ import { Config } from "../src/config";
 import { bookCourier, courierTries } from "../src/courier";
 import { checkEnv } from "../src/lib/env";
 import { uuidv7 } from "../src/lib/ids";
+import { noCourierTimeout } from "../src/no-courier";
 import {
   bookingDraft,
   confirmedWith,
@@ -423,7 +424,10 @@ describe("the offer (D-241)", () => {
     uberSaysYes(t);
     const asked = t.calls(t.fakes.delivery, "quote").length;
     await sweeps(t, 40);
-    expect(t.calls(t.fakes.delivery, "quote").length).toBeGreaterThan(asked + 2);
+    // Looked for still, but every ten minutes (two quotes a time), not every minute.
+    const quotes = t.calls(t.fakes.delivery, "quote").length - asked;
+    expect(quotes).toBeGreaterThan(2);
+    expect(quotes).toBeLessThanOrEqual(10);
     expect(t.events("delivery.over_cap")).toEqual([]);
     expect(t.order(d.draftId)).toMatchObject({ status: "READY", courierPending: true });
     expect(t.order(d.draftId).overCap).toBeUndefined();
@@ -818,6 +822,8 @@ describe("no answer in time", () => {
       reason: "no_courier",
     });
     expect(t.order(id).settlements.every((s) => s.done === true)).toBe(true);
+    // Uber's no was heard just now: the booking is not asked about again.
+    expect(t.order(id).settlements.map((s) => s.kind)).toEqual(["release", "compensate"]);
   };
 
   it("not at replyBy, but right after it: cancelled once, everything back, the store paid", async () => {
@@ -922,6 +928,35 @@ describe("no answer in time", () => {
     await sweeps(t, 6 * 60);
     expect(t.order(d.draftId).status).toBe("READY");
     expect(await choose(t, d.draftId, "cancel")).toMatchObject({ status: "CANCELLED" });
+  });
+
+  it("another try's booking still on its way as the time ends: its answer first", async () => {
+    const t = setup();
+    t.deps.noCourierOffer = true;
+    const d = await preparing(t);
+    t.control.fails.quote = "NO_COVERAGE";
+    await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key() }, meta());
+    await sweeps(t, 6);
+    t.advance(replyByOf(t, d.draftId) + 1 - t.now());
+    // As this sweep read it, before the other one had a quote.
+    const read = structuredClone(t.order(d.draftId));
+    delete t.control.fails.quote;
+    let answer: () => void = () => 0;
+    const answering = new Promise<void>((resolve) => (answer = resolve));
+    let asked: () => void = () => 0;
+    const there = new Promise<void>((resolve) => (asked = resolve));
+    const booking = keepingAnswers(t, async () => {
+      asked();
+      await answering;
+    });
+    const other = bookCourier(t.deps, d.draftId, SWEEP);
+    await there;
+    await noCourierTimeout(t.deps, read, SWEEP);
+    expect(t.order(d.draftId).status).toBe("READY");
+    answer();
+    await other;
+    expect(t.order(d.draftId).deliveryId).toBe(booking.courier());
+    expect([releases(t), paid(t), cancels(t)]).toEqual([[], [], []]);
   });
 
   it("two sweeps at the same moment: once", async () => {

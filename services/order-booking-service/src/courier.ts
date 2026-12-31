@@ -120,7 +120,7 @@ export async function courierTried(
       // wait for the next try (src/no-courier.ts).
       const offer = openOffer(deps, order);
       if (refused && offer !== undefined) {
-        next = Math.min(next, Math.max(now, Date.parse(offer.replyBy) + 1));
+        next = Math.min(next, Date.parse(offer.replyBy));
       }
       tries.nextAt = new Date(next).toISOString();
       await tx.saveOrder(order);
