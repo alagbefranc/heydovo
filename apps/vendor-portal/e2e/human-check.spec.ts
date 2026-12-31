@@ -197,6 +197,37 @@ for (const lang of ["en", "fr"] as const) {
       await shot(page, `${form.name}-asked-${lang}`);
     });
 
+    // 320 px is the narrowest phone; 195 px is a 390 px one at 200 % zoom.
+    for (const width of [320, 195]) {
+      test(`${form.name}: the whole box fits a page ${String(width)} px wide (${lang})`, async ({
+        page,
+      }) => {
+        await form.open(page, lang);
+        const cloudflare = await fakeTurnstile(page, "ask");
+        const call = await held(page, form);
+        await page.setViewportSize({ width, height: 640 });
+        await page.getByRole("button", { name: t[form.button] }).click();
+        await expectSeen(page, page.getByText(t[form.line], { exact: true }));
+        await expectSeen(page, cloudflare.box);
+        const [box, column] = [
+          await cloudflare.box.boundingBox(),
+          await page.locator(".vp-turnstile").boundingBox(),
+        ];
+        expect(box?.x ?? -1).toBeGreaterThanOrEqual(column?.x ?? 0);
+        expect((box?.x ?? 0) + (box?.width ?? width)).toBeLessThanOrEqual(
+          (column?.x ?? 0) + (column?.width ?? 0),
+        );
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
+        await shot(page, `${form.name}-asked-${String(width)}-${lang}`);
+        await expectAccessible(page);
+        await cloudflare.box.click();
+        await expect.poll(() => call.tokens).toEqual(["token-1"]);
+        call.answer();
+      });
+    }
+
     test(`${form.name}: by keyboard, the box is one Tab away and the button waits (${lang})`, async ({
       page,
     }) => {
@@ -325,3 +356,44 @@ test("a box nobody ticks ends in today's line, with no blocker blamed", async ({
   await expect(cloudflare.box).toHaveCount(0);
   await expect(button).toBeEnabled();
 });
+
+/** A phone that slept: its clock went on and the page's timers stood still. */
+const sleeps = async (page: Page, ms: number): Promise<void> => {
+  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + ms);
+};
+
+for (const form of FORMS) {
+  test(`${form.name}: a phone that slept an hour over the box sends nothing, ticked or not`, async ({
+    page,
+  }) => {
+    const t = MESSAGES.en;
+    await page.clock.install();
+    await form.open(page, "en");
+    const cloudflare = await fakeTurnstile(page, "ask");
+    const call = await held(page, form);
+    const button = page.getByRole("button", { name: t[form.button] });
+    const wakes = (): Promise<boolean> =>
+      page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    for (const ends of ["looked at again", "ticked"] as const) {
+      await button.click();
+      await expect(page.getByText(t[form.line], { exact: true })).toBeVisible();
+      // Away for a minute, and back: still theirs to tick.
+      await sleeps(page, 60_000);
+      await wakes();
+      await expect(cloudflare.box).toBeVisible();
+      await sleeps(page, 3_600_000);
+      if (ends === "ticked") await cloudflare.box.click();
+      else await wakes();
+      // No box is left that no longer works: the form says so and can be pressed again.
+      await expect(cloudflare.box).toHaveCount(0);
+      await expect(inPage(page, t[form.error], true)).toBeVisible();
+      await expect(inPage(page, t.errCaptchaSilent)).toHaveCount(0);
+      await expect(button).toBeEnabled();
+      expect(call.tokens).toEqual([]);
+    }
+    // Nothing to type again.
+    await cloudflare.does("pass");
+    await button.click();
+    await expect.poll(() => call.tokens).toEqual(["token-3"]);
+  });
+}
