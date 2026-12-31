@@ -343,9 +343,6 @@ describe("Uber Direct adapter", () => {
       [400, "pickup_deadline_too_early"],
       [400, "pickup_ready_too_late"],
       [400, "mismatched_price_quote"],
-      // A courier may be booked on it already.
-      [400, "used_quote"],
-      [400, "request_timeout"],
       // The account: no billing, unpaid, blocked, unknown, limited, a refused token.
       [400, "missing_payment"],
       [400, "not_allowed"],
@@ -358,6 +355,18 @@ describe("Uber Direct adapter", () => {
       const t = setup(() => invalid(DROPOFF_PHONE, status, code));
       const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
       expect(failure, code).toMatchObject({ kind: "rejected", fields: [] });
+    }
+  });
+
+  it("a 400 that says a courier may be booked already is an unknown outcome for a Create, a no for a quote", async () => {
+    for (const code of ["used_quote", "request_timeout"]) {
+      const t = setup(() => error(400, code));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, code).toBeInstanceOf(Error);
+      expect(failure, code).not.toBeInstanceOf(ProviderRefusal);
+      // A quote books nothing.
+      const q = setup(() => error(400, code));
+      await expect(q.adapter.quote(quoteRequest)).rejects.toMatchObject({ kind: "rejected" });
     }
   });
 

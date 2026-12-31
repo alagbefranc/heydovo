@@ -20,8 +20,8 @@ import type {
  * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
  * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
  * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, a phone number Uber
- * does not take is `request_refused`, any other is `rejected`) except 408 and 409, whose outcome is
- * unknown; a request that never reached Uber (no token, a 429, the breaker open) is a `not_sent`
+ * does not take is `request_refused`, any other is `rejected`) except 408, 409 and a Create's
+ * `request_timeout` or `used_quote`, whose outcome is unknown; a request that never reached Uber (no token, a 429, the breaker open) is a `not_sent`
  * refusal; anything else throws and the service answers UNAVAILABLE. The token, the secret and
  * Uber's error messages are never logged or put in an error. Money must be CAD in whole cents.
  * Quote, Create, Get, Cancel and a retried Create (409 `duplicate_delivery`) are checked against
@@ -53,6 +53,13 @@ const REFUSED_PHONES: Record<string, { says: RegExp; field: RefusedField }> = {
   pickup_phone_number: { says: /^pickup phone number is not valid\.?$/i, field: "pickup_phone" },
   dropoff_phone_number: { says: /^dropoff phone number is not valid\.?$/i, field: "dropoff_phone" },
 };
+
+/**
+ * A 400 to a Create that is no "no": Uber timed out on it, or the quote has a delivery already, which
+ * can only be one of ours (a quote books once here). Its outcome is unknown, so the order stays
+ * reserved and is asked again with the same delivery id: never a second courier.
+ */
+const MAYBE_BOOKED: readonly string[] = ["request_timeout", "used_quote"];
 
 const STATUSES: Record<string, Status> = {
   pending: "created",
@@ -349,7 +356,8 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
       if (parsed.success) throw new DuplicateDelivery(parsed.data.metadata.delivery_id);
     }
     // Any other 409 leaves the outcome unknown, as 408 does (the breaker throws on it before
-    // here; on a 429, `not_sent`); any other 4xx is a definite "no": nothing was created.
+    // here; on a 429, `not_sent`); any other 4xx is a definite "no", nothing was created, but for
+    // the two codes of `MAYBE_BOOKED`.
     if (response.status === 408 || response.status === 409) {
       await response.body?.cancel().catch(() => undefined);
       throw new UberFailed(`status ${String(response.status)}`);
@@ -360,6 +368,9 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
       if (phones.length > 0) throw new ProviderRefusal("request_refused", phones);
       const parsed = ErrorAnswer.safeParse(refusal);
       const code = parsed.success ? parsed.data.code : "";
+      if (path === "/deliveries" && MAYBE_BOOKED.includes(code)) {
+        throw new UberFailed(`status ${String(response.status)} ${code}`);
+      }
       const kind = Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined;
       throw new ProviderRefusal(kind ?? "rejected");
     }
