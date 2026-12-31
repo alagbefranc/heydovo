@@ -9,7 +9,7 @@
 -- (--existing). One exception: before the
 -- system claim, other due embedding jobs are moved out of the window, undone by the rollback.
 \ir helpers.psql
-select plan(143);
+select plan(147);
 
 \set va 00000000-0000-7000-8000-0000000b0001
 \set vb 00000000-0000-7000-8000-0000000b0002
@@ -963,6 +963,19 @@ select is(pg_temp.c($sql$select request_hash, response from catalogue.idempotenc
 select is(pg_temp.c($sql$select request_hash, response from catalogue.idempotency
   where method = $1 and idempotency_key = $2$sql$, :'ven_b', array['submitQuote', 'probe-key-3']),
   '[]'::jsonb, 'KEYED_SQL: nor another vendor''s');
+select is(pg_temp.c($sql$insert into catalogue.idempotency (method, idempotency_key,
+  user_id, vendor_id, request_hash, response) values ($1, $2, $3, $4, $5, $6::jsonb)
+  on conflict (method, idempotency_key) do nothing returning method$sql$, :'sys', array['jobExpireQuote', 'probe-key-5', null, null, repeat('a', 64), '{}']),
+  '[{"method": "jobExpireQuote"}]'::jsonb, 'KEYED_INSERT_SQL: a failed try of the minute job, for nobody (D-252)');
+select is(pg_temp.c($sql$select idempotency_key from catalogue.idempotency
+  where method = $1 and idempotency_key = any($2::text[])$sql$, :'sys', array['jobExpireQuote', '{probe-key-1,probe-key-5,probe-key-6}']),
+  '[{"idempotency_key": "probe-key-5"}]'::jsonb, 'KEYED_AMONG_SQL: the keys taken, of this method alone (D-252)');
+select is(pg_temp.c($sql$select idempotency_key from catalogue.idempotency
+  where method = $1 and idempotency_key = any($2::text[])$sql$, :'as_a', array['jobExpireQuote', '{probe-key-5}']),
+  '[]'::jsonb, 'KEYED_AMONG_SQL: a customer sees none of the system''s');
+select is(pg_temp.c($sql$select idempotency_key from catalogue.idempotency
+  where method = $1 and idempotency_key = any($2::text[])$sql$, :'ven_t', array['jobExpireQuote', '{probe-key-5}']),
+  '[]'::jsonb, 'KEYED_AMONG_SQL: nor does a vendor');
 select is(pg_temp.c($sql$select count(*)::int as made from catalogue.idempotency
   where method = $1 and vendor_id = $2 and created_at > $3$sql$, :'ven_t', array['submitQuote', :'vt', (now() - interval '1 day')::text]) -> 0 -> 'made',
   '1'::jsonb, 'KEYED_COUNT_SQL: a vendor''s answers of the last day (D-209)');

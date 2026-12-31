@@ -226,7 +226,7 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | catalogue.products, services_offered | active rows of approved vendors to all, own approved vendor all rows, system, ops/owner | own approved vendor owner/manager | own approved vendor | own approved vendor owner |
 | catalogue.embeddings, embedding_jobs (step 11) | embeddings: as their listing; jobs: system | system (jobs: also the approved vendor, with its listing) | system | system |
 | catalogue.synonyms, ranking_weights, vendor_signals_cache (step 11) | every actor | system | vendor_signals_cache: system | — |
-| catalogue.idempotency (step 11) | own user, own vendor, system | own user, own vendor, system | — | system |
+| catalogue.idempotency (step 11; also the system's own rows, one for each failed try of the minute job, D-252) | own user, own vendor, system | own user, own vendor, system | — | system |
 | catalogue.quote_requests | own user, own approved vendor, system | own user | own approved vendor (quote), own user (accept), system | — |
 | catalogue.closed_users (D-212, migration 0050) | own user, system | system | — | — |
 | catalogue.imports (D-221, migration 0054) | own approved vendor owner/manager; system once expired | own approved vendor owner/manager | own approved vendor owner/manager (`status` only) | system, once expired |

@@ -243,6 +243,23 @@ describe("one listing in full, for editing", () => {
       items: [{ sizeLabel: "2 kg", unit: "bag", imageKey: "first.jpg" }],
     });
   });
+
+  it("the list says each product's brand, and nothing for one that has none (D-252)", async () => {
+    const t = setup();
+    const v = t.addVendor();
+    await listProduct(t, v, { name: "Yam" });
+    t.advance(1000);
+    await listProduct(t, v, { name: "Garri", brand: "Ola" });
+    for (const actor of [newOwner(t, v), t.actorOf(v, { role: "staff" })]) {
+      const { items } = (await t.h.listVendorProducts({ actor }, meta())) as {
+        items: Record<string, unknown>[];
+      };
+      expect(items.map((i) => [i["name"], i["brand"], "brand" in i])).toEqual([
+        ["Garri", "Ola", true],
+        ["Yam", undefined, false],
+      ]);
+    }
+  });
 });
 
 describe("setProductStock: in stock or sold out, for staff too (AUTH.md §7)", () => {
