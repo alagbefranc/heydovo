@@ -32,6 +32,15 @@ export interface DeskDoor {
   changed: (desk: Desk) => void;
 }
 
+/** What the page shows before its first answer, on the server too. */
+export const CHECKING: Desk = {
+  view: "checking",
+  email: undefined,
+  refusal: undefined,
+  signingOut: "no",
+  soon: "no",
+};
+
 const SIGN_IN = "/sign-in";
 const MINUTE_MS = 60_000;
 const SOON_MS = 2 * MINUTE_MS;
@@ -39,13 +48,7 @@ const SOON_MS = 2 * MINUTE_MS;
 const ENDS_THE_PAGE = new Set(["UNAUTHENTICATED", "FORBIDDEN", "TWO_FACTOR_REQUIRED"]);
 
 export class StaffDesk {
-  now: Desk = {
-    view: "checking",
-    email: undefined,
-    refusal: undefined,
-    signingOut: "no",
-    soon: "no",
-  };
+  now: Desk = CHECKING;
   private readonly door: DeskDoor;
   private until = Number.POSITIVE_INFINITY;
   private askedAt = 0;
@@ -113,19 +116,15 @@ export class StaffDesk {
 
   /** "Stay signed in", in the last two minutes. */
   async stay(): Promise<void> {
-    if (!this.isWorking) return;
-    const answer = await this.keep();
-    if (answer !== undefined && answer !== "in" && this.now.view === "in") {
-      this.show({ soon: "failed" });
-    }
+    if (this.isWorking) await this.keep();
   }
 
-  private async keep(): Promise<"in" | Desk["refusal"]> {
+  private async keep(): Promise<void> {
     const answer = await this.check();
-    if (answer !== undefined && answer !== "in" && ENDS_THE_PAGE.has(answer.code)) {
+    if (answer === undefined || answer === "in") return;
+    if (ENDS_THE_PAGE.has(answer.code)) {
       this.show({ view: "refused", refusal: answer, email: undefined, soon: "no" });
-    }
-    return answer;
+    } else if (this.now.soon !== "no") this.show({ soon: "failed" });
   }
 
   /** The clock: called every few seconds, and when the page is shown again. */
@@ -159,6 +158,11 @@ export class StaffDesk {
     this.show({ signingOut: "failed" });
     // Signing out dropped the page's first check, so it is asked again.
     if (wasChecking) await this.open();
+  }
+
+  /** The connection is back: a sign-out after the 30 minutes that got lost goes out again. */
+  async online(): Promise<void> {
+    if (this.now.view === "away" && this.now.signingOut === "failed") await this.leave();
   }
 
   /** Another tab signed this browser out: the sign-in page, where the Worker says what is so. */

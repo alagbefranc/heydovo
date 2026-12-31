@@ -1,0 +1,6 @@
+# The static files (Next.js's build, fonts, pictures) are served without the Worker, so the headers
+# that matter for them are here. Pages and routes: src/lib/security-headers.ts.
+/*
+  X-Robots-Tag: noindex, nofollow
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

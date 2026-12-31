@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // apps/admin-portal on Cloudflare Workers through OpenNext, as the vendor portal (D-167, D-247).
+  // Local only: no staging block, no route and no deploy job until Cloudflare Access stands in
+  // front of the admin host (CLAUDE.md, "Before staging").
+  "name": "heydovo-admin-portal",
+  // OpenNext's Worker wrapped so sign-in and the staff check (`/auth/*`) are handled first and
+  // every response carries the security headers (worker.ts, src/worker/portal-worker.ts).
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Only the Worker's own console lines (no token, no personal data) are kept.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // ENVIRONMENT must equal the build stamp. SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are public
+  // values (docs/ENV.md), read only by this Worker. Made up here (the Supabase CLI's local port).
+  "vars": {
+    "ENVIRONMENT": "local",
+    "SUPABASE_URL": "http://127.0.0.1:54321",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_local-made-up-key",
+  },
+  // The only other Worker it reaches: api-gateway, plain fetch, no entrypoint.
+  "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway" }],
+  // Not bound yet: AP_AUTH_IP_LIMIT, AP_AUTH_ACCOUNT_LIMIT and AP_AUTH_CODE_LIMIT, the limits on
+  // `/auth/*`. A rate limit must be on infra/bindings/allow-list.json first. Until then every
+  // sign-in and staff check answers UNAVAILABLE (src/worker/limits.ts); the browser suites run the
+  // Worker with a configuration of their own that has them (e2e/).
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+}

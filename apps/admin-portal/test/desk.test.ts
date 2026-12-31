@@ -142,6 +142,17 @@ describe("30 minutes without use", () => {
     expect(shown.soon).toBe("no");
   });
 
+  it("says so too when it was any other act that did not get through, but only then", async () => {
+    now = START + 27 * MIN;
+    answers = [no("LOST")];
+    await desk.acted();
+    expect(shown.soon).toBe("no");
+    await at(28.5);
+    answers = [no("LOST")];
+    await desk.acted();
+    expect(shown).toMatchObject({ view: "in", soon: "failed" });
+  });
+
   it("signs out when they are over, with the page's content already gone", async () => {
     now = START + 30 * MIN;
     const done = desk.tick();
@@ -175,6 +186,16 @@ describe("30 minutes without use", () => {
     expect(outs).toHaveLength(1);
     await desk.leave();
     expect(outs[1]?.reason).toBe("idle");
+    expect(gone).toEqual(["/sign-in"]);
+  });
+
+  it("tries that sign-out again by itself once the connection is back, and nothing else", async () => {
+    await desk.online();
+    expect(outs).toEqual([]);
+    outAnswers = [{ ended: false }];
+    await at(30);
+    await desk.online();
+    expect(outs).toHaveLength(2);
     expect(gone).toEqual(["/sign-in"]);
   });
 
