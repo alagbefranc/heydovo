@@ -11,6 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { groupPhoto } from "../lib/photos";
 import { type Group, portalOf } from "../lib/setup";
@@ -108,15 +109,6 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
       />
     );
 
-  const status = (key: "name" | "price") => {
-    const message = errors[key];
-    return message === undefined
-      ? {}
-      : {
-          status: { type: "error" as const, message: t[message] },
-          statusVariant: "detached" as const,
-        };
-  };
   const cents = parsePrice(price);
   const rate = rateLabel(lang, portal.kind);
   // The unit where the language writes it: "$12.50", « 12,50 $ ».
@@ -148,7 +140,7 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
           setErrors({});
         }}
         size="lg"
-        {...status("name")}
+        {...fieldStatus(errors.name === undefined ? undefined : t[errors.name])}
       />
       <div className="vp-wiz__row vp-item-row">
         <InputGroup

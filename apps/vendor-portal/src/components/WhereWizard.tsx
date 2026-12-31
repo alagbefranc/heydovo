@@ -12,6 +12,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { groupPhoto } from "../lib/photos";
 import { type Group, type Way, portalOf } from "../lib/setup";
@@ -219,12 +220,7 @@ function Where({
   };
   const status = (key: keyof StepErrors) => {
     const message = errors[key];
-    return message === undefined
-      ? {}
-      : {
-          status: { type: "error" as const, message: t[message] },
-          statusVariant: "detached" as const,
-        };
+    return fieldStatus(message === undefined ? undefined : t[message]);
   };
 
   return (
@@ -392,12 +388,7 @@ function Where({
                       onChange={(closes) => {
                         if (closes !== undefined) setDay(h.weekday, { closes: asClosing(closes) });
                       }}
-                      {...(wrong === undefined
-                        ? {}
-                        : {
-                            status: { type: "error", message: t[wrong] },
-                            statusVariant: "detached",
-                          })}
+                      {...fieldStatus(wrong === undefined ? undefined : t[wrong])}
                     />
                   </>
                 ) : (

@@ -10,6 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, signUpErrorText } from "../lib/i18n";
 import { claimDevice } from "../lib/steps";
 import { TurnstileSilent } from "../lib/turnstile";
@@ -264,9 +265,7 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
               hasAutoCorrect={false}
               hasSpellCheck={false}
               size="lg"
-              {...(emailError === undefined
-                ? {}
-                : { status: { type: "error", message: emailError }, statusVariant: "detached" })}
+              {...fieldStatus(emailError)}
             />
           </div>
           <Button

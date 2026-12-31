@@ -8,6 +8,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
 import { markApplied } from "../lib/just-applied";
 import {
@@ -170,9 +171,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
         {...(extra.tip === undefined ? {} : { labelTooltip: extra.tip })}
         {...(extra.optional === true ? { isOptional: true } : {})}
         {...(extra.auto === undefined ? {} : { autoComplete: extra.auto })}
-        {...(error === undefined
-          ? {}
-          : { status: { type: "error", message: t[error] }, statusVariant: "detached" })}
+        {...fieldStatus(error === undefined ? undefined : t[error])}
       />
     );
   };
@@ -246,12 +245,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
             }}
             size="lg"
             isDisabled={busy}
-            {...(errors.province === undefined
-              ? {}
-              : {
-                  status: { type: "error", message: t[errors.province] },
-                  statusVariant: "detached",
-                })}
+            {...fieldStatus(errors.province === undefined ? undefined : t[errors.province])}
           />
         </>
       )}
