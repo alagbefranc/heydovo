@@ -3367,7 +3367,7 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing (Medium); a box left after a wake that says only `focus` or `pageshow`; a clock put back; a sleep taken for a blocker; no end to repeated asking; a token lost when Cloudflare's own clean-up breaks; a check that went on after the form was left; tests for each.
 - **Tests:** 1,275 unit tests (37 of them for the check). In the browser, with D-268 on top: the check, step focus, refused field and early typing suites, 162 passed in Chromium and 162 in WebKit (iPhone and desktop size, over https). Without D-268, WebKit empties the email before the sign-in tests reach the check. The whole suites, the real local backend and Cloudflare's own box: under D-268. Each fix's tests failed first. Not run: Firefox, a real phone.
 - **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
-- **Status:** built; not yet on staging.
+- **Status:** on staging (PR 259, 2026-12-31).
 
 ### D-268 The store portal keeps what is typed before the page is ready (2026-12-31)
 
