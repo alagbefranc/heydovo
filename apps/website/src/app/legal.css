@@ -30,7 +30,7 @@
     text-wrap: balance;
   }
 
-  /* `/stop`'s one button and what it does. */
+  /* `/stop`'s one button, what it does, and the number. */
   .legal__action {
     display: flex;
     flex-direction: column;

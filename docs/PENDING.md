@@ -884,6 +884,9 @@ For Claude (before slice 2, the orders queue):
 - [ ] D-178, for the owner: (1) the website's example iPhone keeps iOS's own blue (`--ios-blue`: suggested replies and the back chevron), as it keeps iOS's green bubbles (D-155); the no-blue e2e skips `.phone-figure`. Ink, or keep iOS's look? The no-blue checks read computed colours, not image pixels.
 - [ ] D-155 item 4, for the owner (moot since D-178 turned the light blue tint into the soft grey: every well is now light grey): the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
 
+- [ ] Claude, agent-orchestrator and order-booking (D-253, D-060): STOP is meant to cancel an order waiting for an answer, and both `/stop` and Telnyx's STOP reply say it does, but no service reads `messaging.opted_out`. Until one does, the claim `stop-cancels-waiting` keeps a production build from passing.
+- [ ] For the owner (D-253): should a number that sent STOP get nothing more on any channel, order news included? Recommended: yes. Today messaging-gateway refuses only low-priority messages (and everything on iMessage) itself, and the phone companies block the rest on SMS alone. The claim `stop-is-everything` waits for it.
+
 ### At the production cut-over (step 23, not before)
 
 - [ ] D-144: every receiver consumes each private lane named for it (and user-service its inbox) before production; until then their events live only for the queue retention.

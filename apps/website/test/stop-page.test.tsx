@@ -29,6 +29,13 @@ describe("/stop, where the STOP reply sends people (D-111 item 3)", () => {
     },
   );
 
+  it.each(["en", "fr"] as const)("%s: the number is there to read on every device", (lang) => {
+    for (const device of ["ios", "android", "phone", "desktop"] as const) {
+      const html = page(lang, device).replaceAll("\u00A0", " ");
+      expect(html, device).toContain(DOVO_PHONE.display);
+    }
+  });
+
   it.each(["en", "fr"] as const)(
     '%s: no way in that writes "Hi Dovo", which would not bring the texts back',
     (lang) => {
@@ -47,11 +54,14 @@ describe("/stop, where the STOP reply sends people (D-111 item 3)", () => {
       expect(html).toMatch(/CANCEL, END, QUIT/);
       expect(links(html)).toContain("mailto:support@heydovo.com");
       expect(links(html)).toContain("https://vendors.heydovo.com/");
+      // Printed bold where it is the word to send, and the address a link: each found in its text.
+      expect(STOP[lang].lead.split("START")).toHaveLength(2);
+      expect(STOP[lang].person.text.split("support@heydovo.com")).toHaveLength(2);
       expect(html.match(/<h1/g)).toHaveLength(1);
     },
   );
 
   it("French never offers REPRENDRE as the word: only START brings the texts back (D-114)", () => {
-    expect(JSON.stringify(STOP.fr)).toContain("«\u00A0Reprendre\u00A0» ne suffit pas");
+    expect(JSON.stringify(STOP.fr)).toContain("«\u00A0Reprendre\u00A0» ne fonctionne pas");
   });
 });

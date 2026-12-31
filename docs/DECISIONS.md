@@ -664,7 +664,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Applied: cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
 - **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
-- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
+- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws. Raised to 8.23.4 on 2026-12-31 (D-261).
 - **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
@@ -3071,6 +3071,19 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
 
+### D-253 The page the STOP reply links to (website) (2026-12-24)
+
+- **Owner:** D-111 item 3 (2026-12-03): `heydovo.com/stop`, a public page with how to come back and how to reach Dovo. The reply has linked to it since; the page did not exist.
+- **Built (apps/website alone):** `/stop` and `/fr/stop`: how to come back, what STOP and START do, a person's address, and a line for stores.
+- **Readings (Claude):**
+  1. (C) START is the only word shown, in French too (D-114 came after D-111 and leaves REPRENDRE to stores).
+  2. (C) The page says that a lone CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP (D-059). D-039's "only STOP / ARRÊT is ever shown" is about marketing messages; here it helps someone who stopped the texts without meaning to.
+  3. (C) On a phone, one button writes START to Dovo's number, which is printed on every device. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
+  4. (C) The page says what the owner decided STOP does (D-060, D-111), and the code does not do two parts of it yet: nothing cancels an order waiting for an answer, and off SMS and iMessage only low-priority messages are refused. Both are launch claims (`stop-is-everything`, `stop-cancels-waiting` in `src/config/launch.ts`), so a production build fails until they are true.
+- **Docs aligned (D-052):** docs/CONVERSATION.md §7 rule 10, with D-111 and D-114.
+- **Review:** one independent pass (Fable). Fixed: the two claims above, the number missing on a computer, three French wordings, the rule in CONVERSATION.md.
+- **Status:** built. The French waits for a native speaker, like the rest of the site.
+
 ### D-255 The bank page: to Stripe and back, in the vendor portal (2026-12-24)
 - **Who decided:** the owner asked for it ("We are using stripe connect", 2026-12-24); the page itself by Claude, by the owner's standing instruction of 2026-12-08 (best fit), on the look approved in D-207 and D-208.
 - **Decision:**
@@ -3138,12 +3151,10 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
 
-### D-253 The page the STOP reply links to (website) (2026-12-24)
+### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
 
-- **Owner:** D-111 item 3 (2026-12-03): `heydovo.com/stop`, a public page with how to come back and how to reach Dovo. The reply has linked to it since; the page did not exist.
-- **Built (apps/website alone):** `/stop` and `/fr/stop`: how to come back, what STOP and START do, a person's address, and a line for stores.
-- **Readings (Claude):**
-  1. (C) START is the only word shown, in French too (D-114 came after D-111 and leaves REPRENDRE to stores).
-  2. (C) The page says that a lone CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP (D-059). D-039's "only STOP / ARRÊT is ever shown" is about marketing messages; here it helps someone who stopped the texts without meaning to.
-  3. (C) On a phone, one button writes START to Dovo's number. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
-- **Status:** built. The French waits for a native speaker, like the rest of the site.
+- **Question:** on 2026-12-31, CI's Trivy scan began blocking every pull request on CVE-2026-162252 and CVE-2026-162253 (high) in ws 8.23.0, published the evening before. The OSV database lists two more for the same version, CVE-2026-162250 and CVE-2026-162251.
+- **Decision** (the D-069 / D-154 pattern, owner's standing instruction of 2026-12-03): raise the existing override from 8.23.0 to 8.23.4 instead of a waiver. 8.23.4 has no known finding (OSV, 2026-12-31) and passes the 7-day release-age rule (published 2026-12-18).
+- **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
+- **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
+- **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).

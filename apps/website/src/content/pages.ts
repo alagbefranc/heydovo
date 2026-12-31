@@ -72,6 +72,8 @@ export interface StopCopy {
   lead: string;
   button: string;
   buttonNote: string;
+  /** Before Dovo's number, on every device: a computer has no button. */
+  number: string;
   sections: readonly { heading: string; paragraphs: readonly string[] }[];
   person: { heading: string; text: string };
   store: { heading: string; text: string; link: string };
@@ -278,6 +280,7 @@ export const STOP: Readonly<Record<Language, StopCopy>> = {
     lead: "If you texted STOP, Dovo no longer texts you. To come back, text START to the same number.",
     button: "Text START",
     buttonNote: "It opens your messages with START ready to send.",
+    number: "Dovo’s number:",
     sections: [
       {
         heading: "Didn’t mean to stop?",
@@ -325,11 +328,12 @@ export const STOP: Readonly<Record<Language, StopCopy>> = {
     lead: "Si vous avez texté STOP ou ARRÊT, Dovo ne vous texte plus. Pour revenir, textez START au même numéro.",
     button: "Texter START",
     buttonNote: "Vos messages s’ouvrent avec START prêt à envoyer.",
+    number: `Le numéro de Dovo${T}:`,
     sections: [
       {
         heading: `Vous ne vouliez pas arrêter${T}?`,
         paragraphs: [
-          "Un texto qui dit seulement CANCEL, END, QUIT ou UNSUBSCRIBE compte aussi comme STOP. Textez START, puis dites à Dovo, dans vos mots, ce que vous voulez annuler ou changer.",
+          "Un texto qui dit seulement CANCEL, END, QUIT ou UNSUBSCRIBE compte aussi comme STOP. Textez START, puis dites à Dovo, dans vos propres mots, ce que vous voulez annuler ou changer.",
         ],
       },
       {
@@ -341,7 +345,7 @@ export const STOP: Readonly<Record<Language, StopCopy>> = {
       {
         heading: "Ce que fait START",
         paragraphs: [
-          `START fait revenir les textos. Le mot est le même en français${T}: «${T}Reprendre${T}» ne suffit pas. Une commande annulée ne revient pas avec lui${T}: redemandez-la à Dovo.`,
+          `START fait revenir les textos. Le mot est le même en français${T}: «${T}Reprendre${T}» ne fonctionne pas. Une commande annulée ne revient pas avec lui${T}: redemandez-la à Dovo.`,
         ],
       },
       {
@@ -356,7 +360,7 @@ export const STOP: Readonly<Record<Language, StopCopy>> = {
       text: "Écrivez à support@heydovo.com. Ne mettez jamais un NIP, un code ou un numéro de carte dans un courriel.",
     },
     store: {
-      heading: "Si votre commerce est avec Dovo",
+      heading: "Si vous tenez un commerce avec Dovo",
       text: "Les mêmes mots arrêtent les textos de commandes envoyés à votre téléphone. Vos commandes restent dans votre tableau de bord.",
       link: "Ouvrir votre tableau de bord",
     },

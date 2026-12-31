@@ -9,26 +9,24 @@ import { STOP } from "../content/pages";
 import { twinsOf } from "../lib/paths";
 import { type Device, smsHref } from "../lib/start-links";
 import { PageShell } from "./PageShell";
+import { PhoneNumber } from "./Placeholder";
 
 /** The one word that brings the texts back, in both languages (D-114). */
 const WORD = "START";
 
 /**
  * `/stop` and `/fr/stop` (D-111 item 3): what the reply to STOP links to. No sign-in and nothing
- * about the visitor. Its one button writes START to Dovo's number, on a phone only; the top bar
+ * about the visitor. Its one button writes START to Dovo's number, on a phone only (the number itself
+ * is there on every device); the top bar
  * leaves out "Text Dovo", whose "Hi Dovo" would not bring the texts back.
  */
 export function StopPage({ lang, device }: { lang: Language; device: Device }): ReactNode {
   const copy = STOP[lang];
+  const site = lang === "fr" ? fr : en;
   const [before, after] = copy.lead.split(WORD);
   const [beforeEmail, afterEmail] = copy.person.text.split(SUPPORT_EMAIL);
   return (
-    <PageShell
-      copy={lang === "fr" ? fr : en}
-      twins={twinsOf("stop")}
-      mainClassName="legal"
-      textDovo={false}
-    >
+    <PageShell copy={site} twins={twinsOf("stop")} mainClassName="legal" textDovo={false}>
       <div className="container legal__inner legal__inner--narrow">
         <header className="legal__head">
           <Eyebrow>{copy.eyebrow}</Eyebrow>
@@ -40,17 +38,22 @@ export function StopPage({ lang, device }: { lang: Language; device: Device }): 
             <strong>{WORD}</strong>
             {after}
           </p>
-          {device === "desktop" ? null : (
-            <div className="legal__action">
-              <Button
-                label={copy.button}
-                href={smsHref(device, WORD)}
-                variant="primary"
-                size="lg"
-              />
-              <p>{copy.buttonNote}</p>
-            </div>
-          )}
+          <div className="legal__action">
+            {device === "desktop" ? null : (
+              <>
+                <Button
+                  label={copy.button}
+                  href={smsHref(device, WORD)}
+                  variant="primary"
+                  size="lg"
+                />
+                <p>{copy.buttonNote}</p>
+              </>
+            )}
+            <p>
+              {copy.number} <PhoneNumber placeholderLabel={site.placeholder} />
+            </p>
+          </div>
           {copy.sections.map((section) => (
             <section key={section.heading} className="legal__section">
               <h2 className="legal__h2">{section.heading}</h2>
