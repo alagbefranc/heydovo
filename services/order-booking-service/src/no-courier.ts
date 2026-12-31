@@ -22,7 +22,8 @@ import type { OrderRow, Settlement, Tx } from "./store";
 /**
  * No courier to be had for a ready order (D-241, D-264): after the fifth refusal, when staff are
  * told, the customer is offered once to pick the order up or to cancel it with everything back. The
- * courier is looked for meanwhile, and one booked closes the offer. The answer comes through
+ * courier is looked for meanwhile, and one booked closes the offer; one above the cap that Hey Dovo
+ * would absorb has its own question in the offer's place (`offerWaitsFor`). The answer comes through
  * `chooseOverCapOption` (src/courier.ts). All of it behind NO_COURIER_OFFER_ENABLED.
  */
 
@@ -40,7 +41,17 @@ export function openOffer(deps: Deps, order: OrderRow): CourierTries["offer"] {
   return courierTries(order)?.offer;
 }
 
-/** When an open offer was made. */
+/**
+ * An over-cap question asked in an offer's place, until `until`: if its courier cannot be booked
+ * after all, two hours more are left from then, so that nobody who has just paid the extra is
+ * cancelled for the first offer's time. Whatever the flag: the offer may be answered again later.
+ */
+export function offerWaitsFor(order: OrderRow, until: Date): void {
+  const offer = courierTries(order)?.offer;
+  if (offer !== undefined) offer.replyBy = new Date(until.getTime() + REPLY_MS).toISOString();
+}
+
+/** When an open offer was made, or the over-cap question asked in its place was over. */
 export const offeredAt = (offer: { replyBy: string }): number =>
   Date.parse(offer.replyBy) - REPLY_MS;
 

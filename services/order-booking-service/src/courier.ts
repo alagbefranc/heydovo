@@ -10,7 +10,13 @@ import { linkKey, underLease } from "./lease";
 import { afterRequote, cardShare, compensation, noReplyOutcome, withinCap } from "./money";
 import { paymentLinks, planFor, recordLinks, replayLinks, withOrder } from "./orders";
 import type { AwaitingPayment } from "./orders";
-import { noCourierCancel, noCourierPickup, offerIfRefused, openOffer } from "./no-courier";
+import {
+  noCourierCancel,
+  noCourierPickup,
+  offerIfRefused,
+  offerWaitsFor,
+  openOffer,
+} from "./no-courier";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { QUICK_MS, reached, RETRY_EVERY_MS } from "./retry";
@@ -408,9 +414,13 @@ async function tryCourier(
   }
   const decision = afterRequote(shown, best.feeCents, settings);
   if (decision.kind === "ask") {
-    // One question at a time: the customer has the no-courier offer (src/no-courier.ts), and until
-    // it ends only a courier they would not have to pay more for is booked.
-    if (openOffer(deps, order) !== undefined) return true;
+    // One question at a time (D-241). A courier Hey Dovo books by itself when nobody answers (D-037)
+    // takes the place of an open no-courier offer (src/no-courier.ts): the order is delivered. A
+    // dearer one does not: with no answer its question ends the order, sooner than that offer said.
+    const outcome = noReplyOutcome(shown, best.feeCents, settings);
+    const offerStays = (o: OrderRow) =>
+      outcome.kind === "cancel" && openOffer(deps, o) !== undefined;
+    if (offerStays(order)) return true;
     const plan = await planFor(deps, order.userId, decision.extraCents, correlationId);
     const hash = await extraSummaryHash({
       orderId: order.id,
@@ -419,7 +429,9 @@ async function tryCourier(
       paymentPlan: plan,
     });
     await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
-      if (!undecided(locked) || openOffer(deps, locked) !== undefined) return;
+      if (!undecided(locked) || offerStays(locked)) return;
+      const replyBy = new Date(deps.now() + settings.overCapReplyMinutes * MINUTE);
+      offerWaitsFor(locked, replyBy);
       locked.courierPending = false;
       locked.overCap = {
         quoteId: best.quoteId,
@@ -427,7 +439,7 @@ async function tryCourier(
         extraCents: decision.extraCents,
         extraSummaryHash: hash,
         extraPlan: plan,
-        replyBy: new Date(deps.now() + settings.overCapReplyMinutes * MINUTE),
+        replyBy,
       };
       await emit(tx, deps.now, orderBookingEvents["delivery.over_cap"], {
         data: {
@@ -438,7 +450,7 @@ async function tryCourier(
           quoteCents: best.feeCents,
           extraCents: decision.extraCents,
           extraSummaryHash: hash,
-          replyBy: locked.overCap.replyBy.toISOString(),
+          replyBy: replyBy.toISOString(),
         },
         actor: { kind: "system" },
         correlationId,

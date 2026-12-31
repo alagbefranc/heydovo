@@ -46,6 +46,12 @@ async function sweeps(t: T, minutes: number) {
   }
 }
 
+/** Sweeps, minute by minute, until it is so; three hours at most. */
+async function sweepsUntil(t: T, so: () => boolean) {
+  for (let i = 0; i < 180 && !so(); i++) await sweeps(t, 1);
+  expect(so()).toBe(true);
+}
+
 const releases = (t: T) => t.calls(t.fakes.wallet, "release");
 const refunds = (t: T) => t.calls(t.fakes.wallet, "refund");
 const paid = (t: T) => t.calls(t.fakes.wallet, "compensateVendor");
@@ -416,11 +422,11 @@ describe("the offer (D-241)", () => {
     expect([releases(t), refunds(t), paid(t), cancels(t)]).toEqual([[], [], [], []]);
   });
 
-  it("while it is open, a courier above the cap opens no second choice; one within it is booked", async () => {
+  it("while it is open, a courier too dear to absorb opens no second choice; one within the cap is booked", async () => {
     const t = setup();
     const d = await offered(t);
-    // The refused quote has run out, and every new one is above the cap.
-    t.control.quotes = [2000];
+    // The refused quote has run out, and every new one is more than $15 above the fee shown.
+    t.control.quotes = [2400];
     uberSaysYes(t);
     const asked = t.calls(t.fakes.delivery, "quote").length;
     await sweeps(t, 40);
@@ -436,6 +442,73 @@ describe("the offer (D-241)", () => {
     expect(t.order(d.draftId)).toMatchObject({ deliveryBookedFeeCents: 900 });
   });
 
+  it("a courier Hey Dovo would absorb takes its place: with no reply it is booked, nothing goes back (D-037)", async () => {
+    const t = setup();
+    const d = await offered(t);
+    t.control.quotes = [2000];
+    uberSaysYes(t);
+    await sweeps(t, 11);
+    expect(t.events("delivery.over_cap")).toHaveLength(1);
+    expect(t.order(d.draftId)).toMatchObject({ status: "READY", courierPending: false });
+    await sweeps(t, 200);
+    expect(t.events("delivery.absorbed_over_cap")).toMatchObject([{ data: { cause: "no_reply" } }]);
+    expect(t.order(d.draftId)).toMatchObject({ status: "READY", deliveryBookedFeeCents: 2000 });
+    expect(offers(t)).toHaveLength(1);
+    expect([releases(t), refunds(t), paid(t), cancels(t)]).toEqual([[], [], [], []]);
+  });
+
+  it("that question open: either answer still counts, as the over-cap one", async () => {
+    for (const choice of ["pickup", "cancel"] as const) {
+      const t = setup();
+      const d = await offered(t);
+      t.control.quotes = [2000];
+      uberSaysYes(t);
+      await sweeps(t, 11);
+      expect(t.events("delivery.over_cap")).toHaveLength(1);
+      const refundCents = choice === "pickup" ? DELIVERY : TOTAL;
+      expect(await choose(t, d.draftId, choice)).toMatchObject({ refundCents });
+      await sweeps(t, 10);
+      expect(releases(t)).toMatchObject([{ amountCents: refundCents }]);
+      expect(paid(t).map((p) => p["reasonKind"])).toEqual(
+        choice === "cancel" ? ["over_cap_cancel"] : [],
+      );
+    }
+  });
+
+  for (const flag of ["on", "off as it was asked"] as const) {
+    for (const by of ["paid", "absorbed"] as const) {
+      it(`that question ${by} and its courier refused after all: two hours more, then ended once (flag ${flag})`, async () => {
+        const t = setup();
+        const d = await offered(t);
+        const id = d.draftId;
+        const first = Date.parse(must(offerOf(t, id)).replyBy);
+        // Asked late in the offer's two hours.
+        t.control.quotes = [2400];
+        uberSaysYes(t);
+        await sweeps(t, 100);
+        t.control.quotes = [2000];
+        t.deps.noCourierOffer = flag === "on";
+        await sweepsUntil(t, () => t.events("delivery.over_cap").length > 0);
+        t.deps.noCourierOffer = true;
+        const { replyBy, extraCents } = must(t.order(id).overCap);
+        expect(t.now()).toBeLessThan(first);
+        t.control.fails.book = "NO_COVERAGE";
+        if (by === "paid") await payExtra(t, id, "hold", extraCents);
+        await sweepsUntil(t, () => t.now() > Math.max(first, replyBy.getTime()) + 5 * MINUTE);
+        // Past the first offer's time, and the customer has just paid or been absorbed: not ended.
+        expect(t.order(id)).toMatchObject({ status: "READY", courierPending: true });
+        expect(Date.parse(must(offerOf(t, id)).replyBy)).toBe(replyBy.getTime() + 2 * HOUR);
+        await sweepsUntil(t, () => t.now() > replyBy.getTime() + 2 * HOUR);
+        await sweeps(t, 2);
+        const refundCents = TOTAL + (by === "paid" ? extraCents : 0);
+        expect(cancelled(t)).toMatchObject([{ by: "system", refundCents }]);
+        expect(paid(t)).toMatchObject([{ amountCents: STORE_PAY, reasonKind: "no_courier" }]);
+        await sweeps(t, 200);
+        expect([offers(t).length, cancelled(t).length, paid(t).length]).toEqual([1, 1, 1]);
+      });
+    }
+  }
+
   it("an over-cap question and the fifth refusal at the same moment: never both open", async () => {
     for (const first of ["ask", "refusal"] as const) {
       const t = setup();
@@ -443,8 +516,8 @@ describe("the offer (D-241)", () => {
       await sweeps(t, 5);
       t.order(d.draftId).bookingQuoteId = undefined;
       t.advance(MINUTE);
-      t.control.quotes = [2000];
-      // One try has its quote above the cap in hand while the other is refused, and the reverse.
+      t.control.quotes = [2400];
+      // One try has its quote, too dear to absorb, in hand while the other is refused; the reverse.
       const ask = await heldQuote(t);
       const refused = await heldQuote(t, "NO_COVERAGE");
       const order = first === "ask" ? [ask, refused] : [refused, ask];
@@ -493,9 +566,9 @@ async function offeredWithExtra(t: T, by: "hold" | "link"): Promise<DraftOut> {
   return d;
 }
 
-const payExtra = (t: T, orderId: string, by: "hold" | "link") =>
+const payExtra = (t: T, orderId: string, by: "hold" | "link", cents = 200) =>
   by === "hold"
-    ? pinVerified(t, orderId, 200, must(t.order(orderId).overCap).extraSummaryHash, {})
+    ? pinVerified(t, orderId, cents, must(t.order(orderId).overCap).extraSummaryHash, {})
     : t.deliver(walletPaymentsEvents["payment.succeeded"], {
         userId: USER,
         refType: "order",
