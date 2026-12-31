@@ -3097,6 +3097,20 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass over the table and the service together, general and security (Fable): nothing Critical or High, and nothing to change in 0056. Missing was this entry.
 - **Tests:** pgTAP `56_authsec_email_code_key.sql`, and 14's list of the columns the service may change.
 - **Files:** infra/db; docs/RLS_POLICIES.md and infra/CLAUDE.md (D-052). It ships with 0057 (D-241), because the runner refuses a file that sorts before one already applied.
+
+### D-252 Catalogue: the brand in the products list, and nothing paid for twice or tried without end (2026-12-31)
+
+- **Owner (items 31 and 33, "yes to all six open questions", 2026-12-24; "Priotize dedup and loops", 2026-12-23).** The contract is D-241.
+- **Brand:** `listVendorProducts` returns each product's brand. The price-only half of item 33 needs nothing new: the store's import page works on drafts, which change only what the file says (D-242).
+- **Paid embedding calls:** a listing's job is taken just before its own call and its answer is saved only while the job is still there, so two runs never pay for the same one. After five tries it is given up with an error and its job removed. No embedder is connected yet.
+- **Quotes and imports past their time:** each in a transaction of its own. One that fails is logged as an error, by its id only, holds up no other, and is not tried again in the same hour.
+- **Readings (Claude):**
+  1. (C) One failed try an item and a clock hour (UTC), for as long as it fails: a passing fault costs an hour at most, a lasting one 24 tries a day and never one a minute.
+  2. (C) A failed try is the system's own row in `catalogue.idempotency`, under names no contract method has, kept 30 days with the rest. No migration.
+  3. (C) A run looks at 1,600 quotes and 1,600 imports at most, and tries 100 and 500.
+  4. (C) The minute job sends its events before the embeddings, which wait for another company. The daily clean-ups run one by one, and `retention_done` counts only those that ran.
+- **Review:** one independent pass, general and security (Fable): nothing Critical or High; three Medium (three tries used up in three minutes, no limit on the imports looked at, one query an item) and five Low, all fixed or in docs/PENDING.md (Step 11).
+- **Files:** services/catalogue-quotes-service, infra/db/tests/27_catalogue.sql; docs/RLS_POLICIES.md and docs/ALGORITHMS.md §22 (D-052). No contract, migration or dependency.
 - **Status:** built; not yet on staging.
 
 ### D-253 The page the STOP reply links to (website) (2026-12-24)
