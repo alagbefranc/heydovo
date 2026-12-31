@@ -61,3 +61,15 @@ export function pollStep(status: string): "wait" | "done" | "ended" {
   if (DONE.has(status)) return "done";
   return ENDED.has(status) ? "ended" : "wait";
 }
+
+/** After this many looks in a row that end in "are you a person?", the page stops asking (D-262). */
+export const UNCHECKED_LOOKS = 2;
+
+/**
+ * How many looks at the order have now ended there in a row: the box not ticked, or no answer from
+ * Cloudflare. One that went through, answered or not, starts the count again. Without it someone who
+ * never ticks waits 20 times 90 seconds on "This takes a few seconds".
+ */
+export function uncheckedLooks(before: number, code: string | undefined): number {
+  return code === "TURNSTILE" || code === "TURNSTILE_SILENT" ? before + 1 : 0;
+}

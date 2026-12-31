@@ -14,8 +14,10 @@ import {
   type ReactNode,
   type Ref,
   type SyntheticEvent,
+  useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -24,6 +26,7 @@ import type { Locale } from "@heydovo/contracts";
 
 import { digitsOnly } from "../lib/flow";
 import { MESSAGES, legalHref } from "../lib/i18n";
+import { Asked } from "./context";
 
 /**
  * The secure pages' building blocks, Astryx throughout (themed by packages/ui; D-192): buttons,
@@ -152,7 +155,9 @@ export function Screen({
   const heading = useRef<HTMLHeadingElement>(null);
   // Unique: a step hidden under the code step or the "try again" screen keeps its own heading.
   const titleId = useId();
-  useEffect(() => {
+  // As the step is drawn: a moment later it would take the focus from someone already in a field,
+  // and what they type would go nowhere.
+  useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: false });
   }, [title]);
   return (
@@ -288,6 +293,7 @@ export function MainButton({
   onClick?: () => void;
   type?: "submit" | "button";
 }): ReactNode {
+  const asked = useContext(Asked);
   return (
     <Button
       className="sp-main-action"
@@ -295,8 +301,8 @@ export function MainButton({
       variant="primary"
       size="lg"
       type={type}
-      isLoading={busy}
-      isDisabled={disabled}
+      isLoading={busy && !asked}
+      isDisabled={disabled || (busy && asked)}
       {...(onClick === undefined ? {} : { onClick })}
     />
   );

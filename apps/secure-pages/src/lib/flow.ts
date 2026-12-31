@@ -75,6 +75,8 @@ export type FailureState =
   | "blocked"
   | "slow_down"
   | "retry"
+  | "unchecked"
+  | "check_silent"
   | "vault_closed";
 
 const TOKEN_PATH = /^\/l\/([A-Za-z0-9_-]{43})\/?$/;
@@ -131,6 +133,10 @@ const FAILURE: Readonly<Record<string, FailureState>> = {
   BLOCKED: "blocked",
   RATE_LIMITED: "slow_down",
   OTP_SEND_LIMIT: "slow_down",
+  // Turnstile (D-262): the box was not ticked or Cloudflare refused, or it never answered at all.
+  TURNSTILE: "unchecked",
+  TURNSTILE_FAILED: "unchecked",
+  TURNSTILE_SILENT: "check_silent",
 };
 
 /**
@@ -179,6 +185,7 @@ export function approvableAmount(
 const TRANSIENT = new Set([
   "NETWORK",
   "TURNSTILE",
+  "TURNSTILE_SILENT",
   "TURNSTILE_FAILED",
   "UNAVAILABLE",
   "INTERNAL_ERROR",

@@ -17,7 +17,7 @@ import {
   trackScreen,
 } from "../lib/milestones";
 import { BookingSummary } from "./BookingSummary";
-import { pollStep, startPayment } from "../lib/pay";
+import { UNCHECKED_LOOKS, pollStep, startPayment, uncheckedLooks } from "../lib/pay";
 import { approvalCards, approvalInput, cardSpoken, loadForApproval, shownCard } from "../lib/vault";
 import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
@@ -280,6 +280,7 @@ export function PayFlow(): ReactNode {
     if (stage !== "confirming") return;
     let live = true;
     let tries = 0;
+    let unchecked = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       tries += 1;
@@ -288,9 +289,10 @@ export function PayFlow(): ReactNode {
       // A dropped answer is asked again: the payment is authorised, so no "nothing was charged".
       // A link that can no longer be read (used, expired) stops at "almost done": Dovo texts.
       const step = result.ok ? pollStep(result.data.status) : "wait";
+      unchecked = uncheckedLooks(unchecked, result.ok ? undefined : result.code);
       if (step !== "wait") setStage(step);
       else if (!result.ok && result.code.startsWith("LINK_")) setStage("pending");
-      else if (tries >= POLL_TRIES) setStage("pending");
+      else if (tries >= POLL_TRIES || unchecked >= UNCHECKED_LOOKS) setStage("pending");
       else timer = setTimeout(() => void tick(), POLL_MS);
     };
     timer = setTimeout(() => void tick(), POLL_MS);
