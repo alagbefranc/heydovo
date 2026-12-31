@@ -664,7 +664,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Applied: cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
 - **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
-- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
+- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws. Raised to 8.23.4 on 2026-12-31 (D-261).
 - **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
@@ -3137,3 +3137,30 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
+
+### D-260 The store portal says when Cloudflare wants a tick, and stops waiting for silence (vendor portal) (2026-12-26)
+
+- **Owner:** the store portal's sign-in "just keeps loading" on their iPhone (2026-12-26).
+- **Found:** Cloudflare's box ("Verify you are human") stood under a spinning button with no word that said to tick it, and the page waited 90 seconds. A content blocker that stops Cloudflare's frame gives the same spinner with no box: its script then answers nothing. Which of the two the owner met is not known.
+- **Decision:** sign-in, sign-up and setup's step 1 say in one plain line to tick the box, bring it into view and stop looking busy; ticked, they go on by themselves. Silence ends in a message instead of 90 seconds of spinning.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer; 90 only while the person is asked. The real check took 10 seconds in all at 400 kbps on a slowed phone.
+  2. (C) A content or ad blocker or a weak connection is named only when nothing answered, never when a box was not ticked or Cloudflare refused.
+  3. (C) A press after a failure starts from nothing. The script is then asked for as `&try=2`: a browser joins a second request for the same address to one that hangs.
+  4. (C) The box opens under the button and never moves it. On a wide screen it hangs below the sign-in column (under the help line), because that column is centred.
+  5. (C) The typed password stays in the field when the check fails, so "Try again" is one press.
+  6. (C) While asked, the focus is right before the box, so the next Tab lands in it; once over, it goes back to the button that was pressed.
+- **Unchanged:** what the Worker and Supabase check, the CSP, every limit, when a token is asked for. Whoever Cloudflare does not doubt still sees nothing.
+- **Tests:** unit `test/turnstile.test.ts`; `e2e/human-check.spec.ts` with Cloudflare stood in for; the real box looked at with Cloudflare's test site keys. Chromium only: no suite here runs an iPhone's browser.
+- **Limits:** the box is shown on Cloudflare's own word that it needs a person (`before-interactive-callback`); a box shown without it would stay hidden and end in the message for silence.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: a slow script that came after its wait was over is now used by the next press; the focus was lost when the button went quiet; the page scrolled though the box was in view. Left open: docs/PENDING.md.
+- **Files:** apps/vendor-portal and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
+
+### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
+
+- **Question:** on 2026-12-31, CI's Trivy scan began blocking every pull request on CVE-2026-162252 and CVE-2026-162253 (high) in ws 8.23.0, published the evening before. The OSV database lists two more for the same version, CVE-2026-162250 and CVE-2026-162251.
+- **Decision** (the D-069 / D-154 pattern, owner's standing instruction of 2026-12-03): raise the existing override from 8.23.0 to 8.23.4 instead of a waiver. 8.23.4 has no known finding (OSV, 2026-12-31) and passes the 7-day release-age rule (published 2026-12-18).
+- **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
+- **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
+- **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).
