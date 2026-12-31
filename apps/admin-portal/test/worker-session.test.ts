@@ -48,7 +48,8 @@ describe("the two locks: the gateway decides (D-080)", () => {
     });
     expect(await res.json()).toEqual({ ok: true, email: "ada@heydovo.example", idleInS: 1_800 });
     expect(kit.gateway).toHaveLength(1);
-    const asked = kit.gateway[0]!;
+    const [asked] = kit.gateway;
+    if (asked === undefined) throw new Error("nothing was asked");
     expect([asked.method, new URL(asked.url).pathname]).toEqual(["POST", webPath(CHECK)]);
     expect([...asked.headers.entries()].sort()).toEqual([
       ["authorization", `Bearer ${access}`],

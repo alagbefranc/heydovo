@@ -1,0 +1,168 @@
+import type { Answer, SignOut } from "./client";
+
+/**
+ * What the signed-in page shows, and when it asks the Worker: the staff check on opening, the 30
+ * minutes without use, and signing out. Kept apart from React so its clock can be tested.
+ *
+ * The clock here is for the person only: auth-security-service ends a staff session after 30
+ * minutes by itself, and the Worker's cookie runs out then. A check that lets the person in starts
+ * both again, so the page makes one only when the person opened it or did something.
+ */
+
+export interface Desk {
+  /** `away`: the 30 minutes are over, so the page shows nothing of the portal any more. */
+  view: "checking" | "in" | "refused" | "away";
+  /** Who is signed in, once the gateway has let them in. */
+  email: string | undefined;
+  refusal: { code: string; requestId: string | undefined } | undefined;
+  /** `failed`: no answer says this browser is signed out, so it is not. */
+  signingOut: "no" | "busy" | "failed";
+  /** The last two minutes; `failed`: a press on "Stay signed in" did not get through. */
+  soon: "no" | "yes" | "failed";
+}
+
+export interface DeskDoor {
+  /** The staff check (`/auth/session`); undefined when a sign-out dropped it. */
+  ask: () => Promise<Answer | undefined>;
+  signOut: (reason?: "idle") => Promise<SignOut>;
+  now: () => number;
+  go: (path: string) => void;
+  /** Tells the browser's other tabs that it has signed out. */
+  tell: () => void;
+  changed: (desk: Desk) => void;
+}
+
+const SIGN_IN = "/sign-in";
+const MINUTE_MS = 60_000;
+const SOON_MS = 2 * MINUTE_MS;
+/** Access itself was refused, not just a moment's trouble: the page ends there. */
+const ENDS_THE_PAGE = new Set(["UNAUTHENTICATED", "FORBIDDEN", "TWO_FACTOR_REQUIRED"]);
+
+export class StaffDesk {
+  now: Desk = {
+    view: "checking",
+    email: undefined,
+    refusal: undefined,
+    signingOut: "no",
+    soon: "no",
+  };
+  private readonly door: DeskDoor;
+  private until = Number.POSITIVE_INFINITY;
+  private askedAt = 0;
+  private isAsking = false;
+  /** On its way to the sign-in page: nothing is asked or shown any more. */
+  private isGone = false;
+
+  constructor(door: DeskDoor) {
+    this.door = door;
+  }
+
+  private show(change: Partial<Desk>): void {
+    this.now = { ...this.now, ...change };
+    this.door.changed(this.now);
+  }
+
+  private leaveFor(path: string): void {
+    this.isGone = true;
+    this.door.go(path);
+  }
+
+  /** The staff check with nothing on the page yet, or again after a refusal. */
+  async open(): Promise<void> {
+    if (this.isGone) return;
+    this.show({ view: "checking", refusal: undefined });
+    const answer = await this.check();
+    if (answer === undefined || answer === "in") return;
+    this.show({ view: "refused", refusal: answer });
+  }
+
+  /** One check: "in", why not, or undefined when there is nothing to show (dropped, or leaving). */
+  private async check(): Promise<"in" | Desk["refusal"]> {
+    if (this.isAsking) return undefined;
+    this.isAsking = true;
+    this.askedAt = this.door.now();
+    const answer = await this.door.ask();
+    this.isAsking = false;
+    if (answer === undefined || this.isGone) return undefined;
+    if (answer.ok) {
+      const { email, idleInS } = answer.body;
+      if (typeof email !== "string" || typeof idleInS !== "number") {
+        return { code: "LOST", requestId: undefined };
+      }
+      // Counted from before the call: never later than the server's own clock.
+      this.until = this.askedAt + idleInS * 1_000;
+      this.show({ view: "in", email, soon: "no" });
+      return "in";
+    }
+    if (answer.code === "SESSION_INVALID") {
+      // The Worker has cleared the cookies and says why on the sign-in page.
+      this.leaveFor(SIGN_IN);
+      return undefined;
+    }
+    return { code: answer.code, requestId: answer.requestId };
+  }
+
+  private get isWorking(): boolean {
+    return !this.isGone && this.now.view === "in" && this.now.signingOut !== "busy";
+  }
+
+  /** The person did something on the page: the 30 minutes start again, asked once a minute. */
+  async acted(): Promise<void> {
+    if (this.isWorking && this.door.now() - this.askedAt >= MINUTE_MS) await this.keep();
+  }
+
+  /** "Stay signed in", in the last two minutes. */
+  async stay(): Promise<void> {
+    if (!this.isWorking) return;
+    const answer = await this.keep();
+    if (answer !== undefined && answer !== "in" && this.now.view === "in") {
+      this.show({ soon: "failed" });
+    }
+  }
+
+  private async keep(): Promise<"in" | Desk["refusal"]> {
+    const answer = await this.check();
+    if (answer !== undefined && answer !== "in" && ENDS_THE_PAGE.has(answer.code)) {
+      this.show({ view: "refused", refusal: answer, email: undefined, soon: "no" });
+    }
+    return answer;
+  }
+
+  /** The clock: called every few seconds, and when the page is shown again. */
+  async tick(): Promise<void> {
+    if (!this.isWorking) return;
+    const left = this.until - this.door.now();
+    if (left <= 0) {
+      this.show({ view: "away", soon: "no" });
+      await this.leave();
+    } else if (left <= SOON_MS && this.now.soon === "no") this.show({ soon: "yes" });
+  }
+
+  /** Signs out: the person asked, or their 30 minutes are over. */
+  async leave(): Promise<void> {
+    if (this.isGone || this.now.signingOut === "busy") return;
+    const isIdle = this.now.view === "away";
+    const wasChecking = this.now.view === "checking";
+    this.show({ signingOut: "busy" });
+    const answer = await this.door.signOut(isIdle ? "idle" : undefined);
+    if (answer.ended) {
+      this.door.tell();
+      this.leaveFor(SIGN_IN);
+      return;
+    }
+    if (isIdle && answer.idleInS !== undefined) {
+      // Another tab was in use: this one goes on with the time the Worker says is left.
+      this.until = this.door.now() + answer.idleInS * 1_000;
+      this.show({ view: "in", signingOut: "no" });
+      return;
+    }
+    this.show({ signingOut: "failed" });
+    // Signing out dropped the page's first check, so it is asked again.
+    if (wasChecking) await this.open();
+  }
+
+  /** Another tab signed this browser out: the sign-in page, where the Worker says what is so. */
+  heard(): void {
+    if (!this.isGone) this.leaveFor(SIGN_IN);
+  }
+}
