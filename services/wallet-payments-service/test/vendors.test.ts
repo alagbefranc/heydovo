@@ -1082,36 +1082,32 @@ describe("compensateVendor (D-022): the prepared items, once, never above what t
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("no_courier (D-241) moves nothing until the wallet takes it: the store's part and the customer's together", async () => {
-    const t = harness();
-    withCard(t);
-    const { refId } = await placeHold(t);
-    const input = { refType: "order" as const, refId, reasonKind: "no_courier" as const };
-    await expect(
-      t.h.compensateVendor(
-        { ...input, vendorId: VENDOR, amountCents: 3800, idempotencyKey: key() },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    await expect(
-      t.h.refund(
-        { ...input, amountCents: 5182, reason: "no courier", idempotencyKey: key() },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    expect(t.db.balanceOf("refund_expense")).toBe(0);
-    // Nothing was kept: the store is still paid under today's reason.
-    await t.h.compensateVendor(
-      {
-        ...input,
-        vendorId: VENDOR,
-        reasonKind: "over_cap_cancel",
-        amountCents: 3800,
-        idempotencyKey: key(),
-      },
-      meta(),
-    );
-    expect(t.db.balanceOf("refund_expense")).toBe(3800);
+  it("no_courier (D-241): paid as after an over-cap cancel, and once whichever reason comes first", async () => {
+    const reasons = ["no_courier", "over_cap_cancel"] as const;
+    for (const [first, second] of [reasons, [...reasons].reverse()] as const) {
+      const t = harness();
+      withCard(t);
+      const { refId } = await placeHold(t);
+      const input = { refType: "order" as const, refId, vendorId: VENDOR };
+      await expect(
+        t.h.compensateVendor(
+          { ...input, reasonKind: first, amountCents: 5183, idempotencyKey: key() },
+          meta(),
+        ),
+      ).rejects.toMatchObject({ code: "REFUND_EXCEEDS_PAID" });
+      const paid = { ...input, reasonKind: first, amountCents: 3800, idempotencyKey: key() };
+      const answer = await t.h.compensateVendor(paid, meta());
+      expect(answer).toMatchObject({ amountCents: 3800 });
+      // Asked again under its own key: the same answer, nothing more.
+      expect(await t.h.compensateVendor(paid, meta())).toEqual(answer);
+      for (const reasonKind of [first, second]) {
+        await expect(
+          t.h.compensateVendor({ ...paid, reasonKind, idempotencyKey: key() }, meta()),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+      }
+      expect(t.db.balanceOf("refund_expense")).toBe(3800);
+      expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(-3800);
+    }
   });
 });
 

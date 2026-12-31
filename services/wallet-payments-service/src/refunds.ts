@@ -50,6 +50,8 @@ export const ORDER_BOOKING_REASONS: readonly Reason[] = [
   "item_issue",
   "over_cap_cancel",
   "over_cap_pickup",
+  "no_courier",
+  "no_courier_pickup",
   "dispute_outcome",
 ];
 export const ADMIN_REASONS: readonly Reason[] = ["goodwill", "other"];

@@ -3240,3 +3240,14 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
 - **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
 - **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).
+
+### D-263 The wallet takes the two "no courier" refunds, and pays the store for one (2026-12-31)
+
+- **Owner ("yes to all six open questions", 2026-12-24; item 30):** when no courier can be had and the customer does not answer, the order is cancelled, everything is refunded and Hey Dovo pays the store. The contract is D-241.
+- **Built (wallet-payments-service):** `refund` takes `no_courier` (everything back on the cancellation) and `no_courier_pickup` (the delivery fee, its tax and any extra, when the customer collects the order), from order-booking-service only, never from staff. `compensateVendor` takes `no_courier`. Before, all three were refused and moved nothing.
+- **Readings (Claude):**
+  1. (C) The store is paid once per order whichever reason comes first, over the cap or no courier; a second one is refused (CONFLICT), as the contract says.
+  2. (C) Neither reason is the store's fault: after a charge, the money comes off every line of it in proportion, as for the over-cap pair.
+- **Order:** migration 0057 is on an environment before this code (docs/PENDING.md "Step 13"): the other way round, Stripe gives the money back and the wallet cannot write it down.
+- **Nothing asks for it yet:** order-booking-service's half is not built, so nobody sees a change.
+- **Status:** built; not yet on staging.
