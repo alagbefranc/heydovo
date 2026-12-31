@@ -3151,6 +3151,25 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
 
+### D-260 The store portal says when Cloudflare wants a tick, and stops waiting for silence (vendor portal) (2026-12-26)
+
+- **Owner:** the store portal's sign-in "just keeps loading" on their iPhone (2026-12-26).
+- **Found:** Cloudflare's box ("Verify you are human") stood under a spinning button with no word that said to tick it, and the page waited 90 seconds. A content blocker that stops Cloudflare's frame gives the same spinner with no box: its script then answers nothing. Which of the two the owner met is not known.
+- **Decision:** sign-in, sign-up and setup's step 1 say in one plain line to tick the box, bring it into view and stop looking busy; ticked, they go on by themselves. Silence ends in a message instead of 90 seconds of spinning.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer; 90 only while the person is asked. The real check took 10 seconds in all at 400 kbps on a slowed phone.
+  2. (C) A content or ad blocker or a weak connection is named only when nothing answered, never when a box was not ticked or Cloudflare refused.
+  3. (C) A press after a failure starts from nothing. The script is then asked for as `&try=2`: a browser joins a second request for the same address to one that hangs.
+  4. (C) The box opens under the button and never moves it. On a wide screen it hangs below the sign-in column (under the help line), because that column is centred.
+  5. (C) The typed password stays in the field when the check fails, so "Try again" is one press.
+  6. (C) While asked, the focus is right before the box, so the next Tab lands in it; once over, it goes back to the button that was pressed.
+- **Unchanged:** what the Worker and Supabase check, the CSP, every limit, when a token is asked for. Whoever Cloudflare does not doubt still sees nothing.
+- **Tests:** unit `test/turnstile.test.ts`; `e2e/human-check.spec.ts` with Cloudflare stood in for; the real box looked at with Cloudflare's test site keys. Chromium only: no suite here runs an iPhone's browser.
+- **Limits:** the box is shown on Cloudflare's own word that it needs a person (`before-interactive-callback`); a box shown without it would stay hidden and end in the message for silence.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: a slow script that came after its wait was over is now used by the next press; the focus was lost when the button went quiet; the page scrolled though the box was in view. Left open: docs/PENDING.md.
+- **Files:** apps/vendor-portal and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
+
 ### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
 
 - **Question:** on 2026-12-31, CI's Trivy scan began blocking every pull request on CVE-2026-162252 and CVE-2026-162253 (high) in ws 8.23.0, published the evening before. The OSV database lists two more for the same version, CVE-2026-162250 and CVE-2026-162251.
