@@ -3,7 +3,6 @@ import { type KeyObject, createPublicKey } from "node:crypto";
 import { appendFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import type { Readable } from "node:stream";
 
 import { unstable_getMiniflareWorkerOptions } from "wrangler";
 
@@ -29,11 +28,15 @@ interface WorkerOptions {
 /** What is used of Miniflare, which only Wrangler depends on. */
 interface MiniflareModule {
   Miniflare: new (options: object) => { ready: Promise<URL>; dispose(): Promise<void> };
+  /** From the shape Wrangler's `unstable_getMiniflareWorkerOptions` gives to Miniflare 5's own. */
+  convertV4MiniflareOptions: (options: object) => object;
   Response: typeof Response;
 }
-const { Miniflare, Response: Answer } = createRequire(require.resolve("wrangler"))(
-  "miniflare",
-) as MiniflareModule;
+const {
+  Miniflare,
+  convertV4MiniflareOptions,
+  Response: Answer,
+} = createRequire(require.resolve("wrangler"))("miniflare") as MiniflareModule;
 
 const LIMIT_MS = 600_000;
 
@@ -191,20 +194,18 @@ export async function startWorkers(stack: Stack): Promise<() => Promise<void>> {
     })),
   ];
 
-  const mf = new Miniflare({
-    host: "127.0.0.1",
-    port: REAL_PORT,
-    cf: false,
-    handleRuntimeStdio: (stdout: Readable, stderr: Readable) => {
-      for (const stream of [stdout, stderr]) {
-        stream.on("data", (chunk: Buffer) => {
-          appendFileSync(stack.printed, chunk);
-          if (process.env["E2E_REAL_LOG"] === "1") process.stderr.write(chunk);
-        });
-      }
-    },
-    workers,
-  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      host: "127.0.0.1",
+      port: REAL_PORT,
+      cf: false,
+      handleStructuredLogs: ({ message }: { message: string }) => {
+        appendFileSync(stack.printed, `${message}\n`);
+        if (process.env["E2E_REAL_LOG"] === "1") process.stderr.write(`${message}\n`);
+      },
+      workers,
+    }),
+  );
   await mf.ready;
   return () => mf.dispose();
 }

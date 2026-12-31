@@ -37,6 +37,8 @@ export async function expectNoCspViolations(page: Page, fromConsole: string[]): 
 }
 
 export async function expectAccessible(page: Page): Promise<void> {
+  // A page just opened has its words before its styles, and so before the fade its styles start.
+  await page.waitForLoadState("load");
   await page.waitForFunction(() =>
     document.getAnimations().every((a) => a.playState !== "running"),
   );
