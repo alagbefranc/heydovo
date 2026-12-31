@@ -3086,6 +3086,24 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
 
+### D-250 Ready for pickup, and no driver to be had (agent-orchestrator) (2026-12-31)
+
+- **Owner (items 29 to 34, "yes to all six open questions", 2026-12-24):** when no courier can be had, the customer chooses: pick the order up, or cancel with everything refunded. The contract is D-241. And a customer who picks up hears that the order is ready, with the code.
+- **This change:** agent-orchestrator only, behind `PICKUP_READY_ENABLED` (off; on for staging). `order.ready` for a pickup is texted with the store's address, the end of the hold and the pickup code. `delivery.no_courier` is texted as an offer with two buttons, and its answer goes to order-booking-service's `chooseOverCapOption`, which alone changes the order and its money.
+- **Readings (Claude):**
+  1. (C) The code is in that one text and nowhere else: never a log, the conversation's storage, the model's history or a dead-letter queue. One text per readiness (the order and its `readyAt`), so an order ready again later is told again.
+  2. (C) Our code reads the answer, never the model: a button, or the whole message in plain English or French, straight after the offer. Once anything else was said, by the customer or by us, words must name the order. An answer that is not clear is asked about once more, and only while order-booking-service says the order still waits.
+  3. (C) While a person on our team has the conversation, only the button or words that name the order answer: "yes cancel it" may be meant for that person.
+  4. (C) An opt-out closes the offer and withdraws a waiting summary, whatever the flag. The agent cancels nothing: order-booking-service does, on the same event (D-112, unchanged).
+  5. (C) An offer belongs to the person it was texted to. If the number changes hands it is neither answered nor named.
+  6. (C) The refund reason `no_courier` says nothing by itself (the cancellation's text covers it); `no_courier_pickup` is told, since that order goes on.
+- **Before real customers:** order-booking-service publishes `delivery.no_courier` last, after it takes this answer, sends a fresh `order.ready` after "pickup" (a new `readyAt`, `fulfilment: "pickup"`, the code) and cancels on an opt-out; and the text gets a one-tap link, since by SMS a lone "Cancel" is an opt-out word (as D-111 item 2). Until then nothing publishes the offer's event; the ready text works now.
+- **Unchanged:** the money, the PIN, order states, the contract, the limits on answers.
+- **Tests:** unit (`no-courier`, `pickup-ready`, `vault`; 482 in all) and integration on real bindings; fifteen of the rules above broken on purpose, each caught. Not run: the 14 integration tests that need Telnyx or Stripe test keys.
+- **Review:** one independent pass, general and security together (Fable). Fixed: two High ("cancel it" about something else could cancel the offer's order, after a change of subject and during a handoff), one Medium (an opt-out made the agent cancel, against D-112) and five Low. Two Medium are requirements on order-booking-service and the link above (docs/PENDING.md).
+- **Files:** services/agent-orchestrator, docs/ENV.md (D-052) and these docs. No contract, migration or dependency.
+- **Status:** built; not yet on staging.
+
 ### D-251 One emailed code per tap: the table first (2026-12-31)
 
 - **Owner (item 31 (d), "yes to all six open questions", 2026-12-24):** "Email me a code" tapped twice sends one code, by an optional key on `startEmailCode`. The contract is D-241.
