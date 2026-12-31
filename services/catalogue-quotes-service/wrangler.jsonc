@@ -37,7 +37,8 @@
       },
     ],
   },
-  // Every minute: the embedding jobs (§2). 04:23 UTC: quote expiry and retention (§22).
+  // Every minute: quote and import expiry, the outbox, then the embedding jobs (§2). 04:23 UTC:
+  // retention (§22).
   "triggers": { "crons": ["* * * * *", "23 4 * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
   "vars": {

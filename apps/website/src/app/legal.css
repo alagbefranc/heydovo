@@ -30,6 +30,22 @@
     text-wrap: balance;
   }
 
+  /* `/stop`'s one button, what it does, and the number. */
+  .legal__action {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 20px;
+  }
+
+  .legal__action p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
   .legal__meta {
     display: flex;
     flex-wrap: wrap;

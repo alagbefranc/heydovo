@@ -27,11 +27,11 @@ export function robotsTxt(environment: BuildEnvironment): string {
 
 /**
  * The pages a search engine may index, each with its twin: the landing page, `/start`, the
- * security note, and every legal page whose text is approved in that language. Pages still waiting
+ * security note, `/stop`, and every legal page whose text is approved in that language. Pages still waiting
  * for approved text are left out (they are `noindex`, D-066).
  */
 export function sitemapPages(): { path: string; twins: Readonly<Record<Language, string>> }[] {
-  const keys: (keyof LocalePaths)[] = ["home", "start", "security"];
+  const keys: (keyof LocalePaths)[] = ["home", "start", "security", "stop"];
   const pages: { path: string; twins: Readonly<Record<Language, string>> }[] = [];
   for (const key of keys) {
     const twins = twinsOf(key);

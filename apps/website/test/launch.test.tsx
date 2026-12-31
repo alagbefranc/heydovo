@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { SecurityPolicyPage } from "../src/components/SecurityPolicyPage";
+import { StopPage } from "../src/components/StopPage";
 import { LandingPage } from "../src/components/landing/LandingPage";
 import { StartPage } from "../src/components/start/StartPage";
 import { CHANNELS, type ChannelDefinition } from "../src/config/channels";
@@ -29,7 +30,7 @@ const DESKTOP =
 
 /**
  * The markup of the pages that make product claims (the landing page, `/start` on a phone and a
- * computer, and the security note), with the channels a build shows: by default every one, as
+ * computer, the security note and `/stop`), with the channels a build shows: by default every one, as
  * local and staging do.
  */
 function pagesMarkup(lang: "en" | "fr", channels?: readonly ChannelDefinition[]): string {
@@ -46,7 +47,8 @@ function pagesMarkup(lang: "en" | "fr", channels?: readonly ChannelDefinition[])
     ),
   );
   const security = renderToStaticMarkup(<SecurityPolicyPage lang={lang} />);
-  return [landing, ...starts, security].join(" ");
+  const stop = renderToStaticMarkup(<StopPage lang={lang} device="desktop" />);
+  return [landing, ...starts, security, stop].join(" ");
 }
 
 const textOf = (html: string): string => html.replace(/<[^>]+>/g, " ");
@@ -119,6 +121,12 @@ describe("the claims register (src/config/launch.ts)", () => {
     const claim = CLAIMS.find((c) => c.id === "security-contact");
     expect(claim?.ready).toBe(false);
     expect(launchBlockers()).toContain("claim not yet true: security-contact (step 23)");
+  });
+
+  it("keeps what `/stop` says of STOP out of production until the code does it (D-253)", () => {
+    const blockers = claimBlockers(launchBlockers());
+    expect(blockers).toContain("claim not yet true: stop-is-everything (step 8)");
+    expect(blockers).toContain("claim not yet true: stop-cancels-waiting (step 13, 16)");
   });
 
   it("has unique ids", () => {
