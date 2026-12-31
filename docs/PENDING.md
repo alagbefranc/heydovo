@@ -346,7 +346,7 @@ For Claude (before slice 2, the orders queue):
 
 ### Decisions still open
 
-- [ ] **A bigger staging database (D-227), recommended: yes.** Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. Without it the database can refuse connections again when most services are busy at once, and analytics-service is not deployed.
+- [x] A bigger staging database (D-227): the owner took it, 90 connections instead of 60; analytics-service is live (D-245).
 - [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
 - [ ] A light-background version of the Hey Dovo logo (D-065).
 - [ ] Real photographs of partner stores (D-070). Since D-155 the landing page shows no photographs; real ones could come back on later pages once there are partner stores.
