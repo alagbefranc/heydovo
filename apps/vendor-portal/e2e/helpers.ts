@@ -36,9 +36,18 @@ export async function expectNoCspViolations(page: Page, fromConsole: string[]): 
   expect([...inPage, ...fromConsole]).toEqual([]);
 }
 
-export async function expectAccessible(page: Page): Promise<void> {
-  await page.waitForFunction(() =>
-    document.getAnimations().every((a) => a.playState !== "running"),
+/**
+ * Axe on the screen at rest. `isWaiting`: a loading screen, whose shapes pulse for as long as it
+ * stands. Only what ends is waited for there; else the screen checked is the one that comes after.
+ */
+export async function expectAccessible(page: Page, isWaiting = false): Promise<void> {
+  await page.waitForFunction(
+    (skipEndless) =>
+      document
+        .getAnimations()
+        .filter((a) => !skipEndless || a.effect?.getComputedTiming().endTime !== Infinity)
+        .every((a) => a.playState !== "running"),
+    isWaiting,
   );
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

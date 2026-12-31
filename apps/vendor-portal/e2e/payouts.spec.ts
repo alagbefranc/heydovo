@@ -52,7 +52,7 @@ async function picture(page: Page, name: string, isAsking = false): Promise<void
 /** The screen as a whole: accessible, no blue, no sideways scroll, and its picture. */
 async function expectGood(page: Page, name: string, isAsking = false): Promise<void> {
   await picture(page, name, isAsking);
-  await expectAccessible(page);
+  await expectAccessible(page, isAsking);
   await expectNoBlue(page);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
@@ -464,7 +464,8 @@ test("asked once when the page opens and once a press, never by itself", async (
   await page.waitForTimeout(500);
   expect(bank.checks).toBe(2);
   // The same answer: the card stays, the button works again, and a screen reader is told.
-  const said = page.getByRole("main").getByRole("status");
+  // Every Astryx button holds a status of its own, for its busy state: ours is the one outside them.
+  const said = page.getByRole("main").locator('[role="status"]:not(button *, a *)');
   await expect(said).toHaveText("");
   await expect(title(page, t.payoutsReviewTitle)).toBeVisible();
   answer();
@@ -554,11 +555,15 @@ for (const lang of LANGS) {
     };
     await page.goto(`/${lang}/setup/payouts`);
     await expect.poll(() => bank.checks).toBe(1);
-    await expect(page.getByRole("status")).toHaveText(t.payoutsOpening);
+    await expect(page.getByRole("main").getByRole("status")).toHaveText(t.payoutsOpening);
     const out = page.getByRole("button", { name: t.signOut });
     await expect(out).toBeVisible();
     const before = await out.boundingBox();
     await expectGood(page, `step-4-loading-${lang}`, true);
+    // It is step 4's waiting screen that was looked at, not the page it gives way to after ten
+    // seconds: that one waits under the same words.
+    expect(new URL(page.url()).pathname).toBe(`/${lang}/setup/payouts`);
+    expect(bank.checks).toBe(1);
     answer();
     await expect(title(page, t.payoutsTitle)).toBeVisible();
     // The bar was there from the start: nothing in it moves.
