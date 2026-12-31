@@ -39,18 +39,14 @@ const HOUR = 60 * MINUTE;
 const REFUSED_WAIT_MIN = [1, 1, 2, 2, 10, 20, 30];
 export const REFUSALS_TOLD = 5;
 
-/** delivery-service's answers that are Uber's own no, as it names them. */
-const UBER_SAYS_NO: readonly string[] = ["NO_COVERAGE"];
+/** delivery-service's answers that are Uber's own no, as it names them (COURIER_REFUSED: D-241). */
+const UBER_SAYS_NO: readonly string[] = ["NO_COVERAGE", "COURIER_REFUSED"];
 
 /**
  * Whether Uber said no, to the quote or to the booking. Anything else is not its refusal: an outage,
  * a lost answer (a courier may be booked, asked again under the same key), an expired quote, an order
  * that has a delivery already, or a request of ours that is wrong. Staff are told of those once an
  * hour has passed (src/alerts.ts `courier_not_booked`).
- *
- * shortcut: Uber's refusal of the request itself (a phone number it does not take) is not seen here:
- * delivery-service answers UNAVAILABLE for it, as for an outage. Its code joins `UBER_SAYS_NO` once it
- * has one (a contract change, docs/PENDING.md step 13).
  */
 function refusedByUber(error: unknown): boolean {
   if (!(error instanceof RpcError)) return false;
@@ -249,7 +245,7 @@ async function askFor(
 }
 
 /** delivery-service's answers to `book` that mean no courier is booked on that quote. */
-const NONE_BOOKED: readonly string[] = ["QUOTE_EXPIRED", "NO_COVERAGE", "NOT_FOUND"];
+const NONE_BOOKED: readonly string[] = ["QUOTE_EXPIRED", "NOT_FOUND", ...UBER_SAYS_NO];
 
 /**
  * The courier to cancel with an order that ended while its booking's answer was unknown (D-239):

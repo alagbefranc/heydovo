@@ -131,6 +131,15 @@ describe("a courier Uber refuses", () => {
     expect(t.order(d.draftId)).toMatchObject({ status: "READY", courierPending: true });
   });
 
+  it("COURIER_REFUSED (a detail Uber does not take, such as a phone number) is one too", async () => {
+    const t = setup();
+    t.control.fails.book = "COURIER_REFUSED";
+    await ready(t);
+    expect(await triedAt(t, 6)).toEqual([1, 2, 4, 6]);
+    await sweeps(t, 1);
+    expect(t.alerts.map((a) => a.record["kind"])).toEqual(["courier_refused"]);
+  });
+
   it("a refused quote is one too (no courier covers the address)", async () => {
     const t = setup();
     const d = await preparing(t);
