@@ -205,12 +205,17 @@ test("the 30 minutes: a warning, more time when asked, then nothing left on the 
   await page.clock.runFor(70_000);
   await expect(alert(page).getByText(WORDS.soon, { exact: true })).toBeVisible();
   await expectAccessible(page);
-  await expectNoBlue(page);
   await expectFits(page);
   await shot(page, "18-soon");
   await button(page, WORDS.stay).click();
   await expect(page.getByText(WORDS.soon)).toHaveCount(0);
   expect(calls.sent).toEqual(["session", "session"]);
+  // Any use of the page is an answer too: going through it with the keyboard (as this check does).
+  await page.clock.runFor(28 * 60_000 + 10_000);
+  await expect(alert(page).getByText(WORDS.soon, { exact: true })).toBeVisible();
+  await expectNoBlue(page);
+  await expect(page.getByText(WORDS.soon)).toHaveCount(0);
+  expect(calls.sent).toEqual(["session", "session", "session"]);
 
   calls.signOut = (route) => route.abort();
   await page.clock.runFor(31 * 60_000);

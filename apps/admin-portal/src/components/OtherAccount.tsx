@@ -34,7 +34,7 @@ export function OtherAccount({ isDisabled }: { isDisabled: boolean }): ReactNode
         }}
       />
       {state === "failed" ? (
-        <Banner className="ap-notice" role="alert" status="error" title={WORDS.notCancelled} />
+        <Banner className="ap-note" role="alert" status="error" title={WORDS.notCancelled} />
       ) : null}
     </>
   );

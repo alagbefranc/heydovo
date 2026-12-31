@@ -113,9 +113,9 @@ export function EnrolForm(): ReactNode {
               </Text>
               <Button
                 label={isCopied ? WORDS.copied : WORDS.copy}
-                className="ap-btn--secondary ap-enrol__copy"
+                className="ap-btn ap-btn--secondary ap-enrol__copy"
                 variant="secondary"
-                size="sm"
+                size="lg"
                 type="button"
                 onClick={() => {
                   void copy();

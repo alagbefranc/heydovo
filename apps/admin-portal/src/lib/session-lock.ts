@@ -1,8 +1,8 @@
 /**
- * Turns for the portal's calls (D-249): every call shares one lock, and what replaces the session's
- * tokens (a fresh code, src/lib/step-up.ts) has it alone, so nothing else is on its way with the
- * tokens it is about to spend. The lock is the browser's own (Web Locks): it holds across tabs, in
- * the order asked, and is let go when its page closes. Every wait here ends by itself.
+ * Turns for the portal's calls (as the vendor portal's, D-249): every call shares one lock, and
+ * signing out has it alone, so no answer that carries session cookies is on its way while the
+ * session ends. The lock is the browser's own (Web Locks): it holds across tabs, in the order
+ * asked, and is let go when its page closes. Every wait here ends by itself.
  */
 const NAME = "ap-session";
 

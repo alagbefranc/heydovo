@@ -101,6 +101,7 @@ export function StaffPortal({ children }: { children: ReactNode }): ReactNode {
       <div className="ap-page">
         {shown.signingOut === "failed" ? (
           <Banner
+            className="ap-note"
             role="alert"
             status="error"
             title={WORDS.notSignedOut}
@@ -134,6 +135,7 @@ export function StaffPortal({ children }: { children: ReactNode }): ReactNode {
       {shown.soon === "no" || shown.view !== "in" ? null : (
         <div className="ap-toast">
           <Banner
+            className="ap-note"
             role="alert"
             status="warning"
             title={WORDS.soon}

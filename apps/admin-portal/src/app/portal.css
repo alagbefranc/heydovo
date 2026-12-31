@@ -39,6 +39,7 @@
      */
     --color-neutral: var(--color-soft);
     --color-overlay-pressed: var(--color-hairline);
+    --color-text-disabled: var(--color-text-echo);
     /* The scrim behind a drawer or dialog: Astryx's is navy (#01122866); a warm ink instead. */
     --color-overlay: rgb(23 21 19 / 40%);
     --color-shadow: transparent;
@@ -507,15 +508,6 @@
     user-select: all;
   }
 
-  /* A 36 px white chip, as the portal's other small choices: never a second strong button. */
-  .ap-auth .ap-enrol__copy {
-    min-height: 36px;
-    padding-inline: 16px;
-    border-radius: var(--radius-pill);
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-  }
-
   .ap-enrol__open a {
     text-decoration-line: underline;
     text-decoration-thickness: 1px;
@@ -618,6 +610,59 @@
     font-weight: 400;
   }
 
+  /*
+   * Something that needs an answer (a sign-out that failed, the last two minutes): ink words on a
+   * white card, the status's colour on its sign alone. Astryx's own red on its red tint is under
+   * 4.5:1 on the grey page.
+   */
+  .ap-note .astryx-banner {
+    align-items: flex-start;
+    padding: 16px;
+    border: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+  }
+
+  .ap-note .astryx-banner-title,
+  .ap-note .astryx-banner-description {
+    color: var(--color-ink);
+  }
+
+  .ap-note .astryx-banner-title {
+    font-size: 1rem;
+    line-height: 24px;
+  }
+
+  .ap-note .astryx-banner-description {
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+
+  /* Its button: at the end of the line, or on a line of its own on a phone. */
+  .ap-note .astryx-banner-message + * {
+    align-self: center;
+    margin: 0;
+    margin-inline-start: 16px;
+  }
+
+  @media (max-width: 767px) {
+    .ap-note .astryx-banner {
+      flex-wrap: wrap;
+    }
+
+    .ap-note .astryx-banner-message {
+      flex-basis: calc(100% - 48px);
+    }
+
+    .ap-note .astryx-banner-message + * {
+      flex-basis: 100%;
+      margin: 4px 0 0;
+    }
+
+    .ap-note .astryx-banner-message + * .ap-btn {
+      flex: 1;
+    }
+  }
+
   /* "Change" is small text: its hit area reaches 44 px without moving the line. */
   .ap-who button {
     position: relative;
@@ -654,9 +699,14 @@
     padding-top: 48px;
   }
 
+  .ap-state .astryx-empty-state-description {
+    margin-top: 8px;
+  }
+
   /* The id a refusal is logged under, to read out: whole, on its own line. */
   .ap-ref {
-    margin: 0;
+    display: block;
+    margin: 8px 0 0;
     font-size: 0.875rem;
     line-height: 20px;
     text-align: center;
@@ -775,6 +825,23 @@
 
   .ap-side__head .ap-mark {
     padding-inline: 10px;
+  }
+
+  /* In the phone's drawer: the X in the corner beside the mark, the email the drawer's width. */
+  .astryx-mobile-nav-drawer > :first-child {
+    position: relative;
+  }
+
+  .astryx-mobile-nav-drawer .ap-side__head {
+    flex: 1;
+  }
+
+  .astryx-mobile-nav-drawer > :first-child > .astryx-button {
+    position: absolute;
+    top: 4px;
+    inset-inline-end: 4px;
+    min-width: var(--size-touch);
+    min-height: var(--size-touch);
   }
 
   /* Who is signed in: at the head of the menu, and of the phone's page. */

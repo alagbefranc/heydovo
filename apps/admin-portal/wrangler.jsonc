@@ -23,8 +23,8 @@
   "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway" }],
   // Not bound yet: AP_AUTH_IP_LIMIT, AP_AUTH_ACCOUNT_LIMIT and AP_AUTH_CODE_LIMIT, the limits on
   // `/auth/*`. A rate limit must be on infra/bindings/allow-list.json first. Until then every
-  // sign-in and staff check answers UNAVAILABLE (src/worker/limits.ts); the browser suites run the
-  // Worker with a configuration of their own that has them (e2e/).
+  // sign-in and staff check answers UNAVAILABLE (src/worker/limits.ts). Only the real-stack suite
+  // gives the Worker all three (e2e-real/global-setup.ts).
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
