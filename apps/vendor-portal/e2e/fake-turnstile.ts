@@ -1,0 +1,107 @@
+import type { Page } from "@playwright/test";
+
+import { TURNSTILE_SCRIPT } from "../src/lib/security-headers";
+
+/**
+ * What Cloudflare does with the next check: lets the person through unseen, asks them to tick the
+ * box, or says nothing at all (what its real script does when a blocker stops its frame).
+ */
+type Does = "pass" | "ask" | "silent";
+
+declare global {
+  interface Window {
+    __standIn?: { does: string; checks: number };
+  }
+}
+
+/**
+ * Cloudflare's Turnstile stood in for, in the suite without a backend: the calls, the callbacks and
+ * their order as its real script makes them (read from it, and seen with Cloudflare's test site
+ * keys), and a box of its size. `script` is how the script itself arrives.
+ */
+export async function fakeTurnstile(page: Page, first: Does) {
+  const state = {
+    script: "comes" as "comes" | "never" | "refused",
+    /** How often the page asked for the script. */
+    fetched: 0,
+  };
+  const body = (does: Does): string => `(${standIn.toString()})(${JSON.stringify(does)});`;
+  // Also with what a later try adds to the address.
+  const script = (url: URL): boolean => url.href.startsWith(TURNSTILE_SCRIPT);
+  await page.route(script, async (route) => {
+    state.fetched += 1;
+    if (state.script === "never") return;
+    if (state.script === "refused") return route.abort("blockedbyclient");
+    await route.fulfill({ contentType: "text/javascript", body: body(first) });
+  });
+  return Object.assign(state, {
+    /** The box to tick, as the person sees it. */
+    box: page.getByRole("checkbox", { name: "Verify you are human" }),
+    does: (next: Does) =>
+      page.evaluate((does) => {
+        if (window.__standIn !== undefined) window.__standIn.does = does;
+      }, next),
+    /** How many checks were run. */
+    checks: () => page.evaluate(() => window.__standIn?.checks ?? 0),
+  });
+}
+
+/** Runs in the page, in place of Cloudflare's script: it can use nothing from this file. */
+function standIn(first: string): void {
+  type Options = Record<string, ((token?: string) => void) | undefined>;
+  const state = { does: first, checks: 0 };
+  window.__standIn = state;
+  const widgets = new Map<string, { host: HTMLElement; options: Options }>();
+  let made = 0;
+  const api = {
+    render(container: HTMLElement, options: Options): string {
+      const host = document.createElement("div");
+      host.attachShadow({ mode: "open" });
+      container.append(host);
+      made += 1;
+      widgets.set(`w${String(made)}`, { host, options });
+      return `w${String(made)}`;
+    },
+    reset(id: string): void {
+      widgets.get(id)?.host.shadowRoot?.replaceChildren();
+    },
+    remove(id: string): void {
+      widgets.get(id)?.host.remove();
+      widgets.delete(id);
+    },
+    execute(id: string): void {
+      const widget = widgets.get(id);
+      if (widget === undefined) return;
+      const { host, options } = widget;
+      state.checks += 1;
+      const token = `token-${String(state.checks)}`;
+      const does = state.does;
+      window.setTimeout(() => {
+        if (!widgets.has(id) || does === "silent") return;
+        if (does === "pass") {
+          options["callback"]?.(token);
+          return;
+        }
+        options["before-interactive-callback"]?.();
+        const box = document.createElement("button");
+        box.type = "button";
+        box.setAttribute("role", "checkbox");
+        box.setAttribute("aria-checked", "false");
+        box.textContent = "Verify you are human";
+        Object.assign(box.style, {
+          ...{ display: "block", boxSizing: "border-box", width: "300px", height: "65px" },
+          ...{ border: "1px solid #d9d9d9", background: "#fafafa", color: "#232323" },
+          ...{ padding: "0 12px", textAlign: "left", font: "14px sans-serif" },
+          ...{ outlineColor: "#000", borderRadius: "0" },
+        });
+        box.addEventListener("click", () => {
+          box.setAttribute("aria-checked", "true");
+          options["after-interactive-callback"]?.();
+          options["callback"]?.(token);
+        });
+        host.shadowRoot?.append(box);
+      }, 200);
+    },
+  };
+  Object.assign(window, { turnstile: api });
+}
