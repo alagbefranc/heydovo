@@ -336,28 +336,28 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
 
   it("D-250: delivery.no_courier is offered once for the real READY order; an opt-out asks the real order-booking to cancel, which has no such offer yet, so it only closes here", async () => {
     const c = await routed(SHOPPER, seed.shopperId, seed.noCourierOrderId, "D4832");
-    // The real order-booking, its answers to our one call read here.
+    // The real order-booking, its answers to our one call read here. The object is the shopper's in
+    // the tests below too, so its own binding is put back at the end.
     const answers: string[] = [];
-    await runInDurableObject(c.stub, (instance: ConversationDO) => {
-      const self = instance as unknown as { env: Env };
-      const real = self.env.ORDER_BOOKING as unknown as {
-        chooseOverCapOption: (input: unknown, meta: unknown) => Promise<unknown>;
-      };
-      self.env = {
-        ...self.env,
-        ORDER_BOOKING: {
-          chooseOverCapOption: async (input: { choice: string }, meta: unknown) => {
-            try {
-              const out = await real.chooseOverCapOption(input, meta);
-              answers.push(`${input.choice}: ok`);
-              return out;
-            } catch (error) {
-              answers.push(`${input.choice}: ${error instanceof Error ? error.message : "?"}`);
-              throw error;
-            }
-          },
-        },
-      } as unknown as Env;
+    const real = env.ORDER_BOOKING as unknown as {
+      chooseOverCapOption: (input: unknown, meta: unknown) => Promise<unknown>;
+    };
+    const bindOrders = (orders: unknown) =>
+      runInDurableObject(c.stub, (instance: ConversationDO) => {
+        const self = instance as unknown as { env: Env };
+        self.env = { ...self.env, ORDER_BOOKING: orders } as unknown as Env;
+      });
+    await bindOrders({
+      chooseOverCapOption: async (input: { choice: string }, meta: unknown) => {
+        try {
+          const out = await real.chooseOverCapOption(input, meta);
+          answers.push(`${input.choice}: ok`);
+          return out;
+        } catch (error) {
+          answers.push(`${input.choice}: ${String((error as { code?: unknown }).code)}`);
+          throw error;
+        }
+      },
     });
     const envelope = (event: unknown, data: Record<string, unknown>) =>
       buildEnvelope(
@@ -378,31 +378,34 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
       cancelRefundCents: 2048,
       replyBy: new Date(Date.now() + 2 * 3_600_000).toISOString(),
     });
-    expect(await deliver(offer)).toEqual(["ack"]);
-    expect(await deliver(offer)).toEqual(["ack"]);
-    expect(c.sent).toHaveLength(1);
-    expect(c.sent[0]?.text).toContain(
-      "Order D4832 from Corner Store is ready, but we can't find a driver. You can pick it up at the store and get $4.99 back for the delivery, or we can cancel it and refund you in full, $20.48.",
-    );
-    const offers = () =>
-      runInDurableObject(
-        c.stub,
-        async (_i: ConversationDO, ctx) =>
-          (await ctx.storage.get<ConversationState>("state"))?.offers ?? [],
+    try {
+      expect(await deliver(offer)).toEqual(["ack"]);
+      expect(await deliver(offer)).toEqual(["ack"]);
+      expect(c.sent).toHaveLength(1);
+      expect(c.sent[0]?.text).toContain(
+        "Order D4832 from Corner Store is ready, but we can't find a driver. You can pick it up at the store and get $4.99 back for the delivery, or we can cancel it and refund you in full, $20.48.",
       );
-    expect((await offers()).map((o) => o.ref)).toEqual(["D4832"]);
+      const offers = () =>
+        runInDurableObject(
+          c.stub,
+          async (_i: ConversationDO, ctx) =>
+            (await ctx.storage.get<ConversationState>("state"))?.offers ?? [],
+        );
+      expect((await offers()).map((o) => o.ref)).toEqual(["D4832"]);
 
-    const optedOut = envelope(messagingGatewayEvents["messaging.opted_out"], {
-      phoneE164: SHOPPER,
-      keyword: "CANCEL",
-    });
-    expect(await deliver(optedOut)).toEqual(["ack"]);
-    expect(answers).toHaveLength(1);
-    expect(answers[0]).toMatch(/^cancel: .*INVALID_TRANSITION/);
-    expect(await offers()).toEqual([]);
-    expect(await deliver(optedOut)).toEqual(["ack"]);
-    expect(answers).toHaveLength(1);
-    expect(c.sent).toHaveLength(1);
+      const optedOut = envelope(messagingGatewayEvents["messaging.opted_out"], {
+        phoneE164: SHOPPER,
+        keyword: "CANCEL",
+      });
+      expect(await deliver(optedOut)).toEqual(["ack"]);
+      expect(answers).toEqual(["cancel: INVALID_TRANSITION"]);
+      expect(await offers()).toEqual([]);
+      expect(await deliver(optedOut)).toEqual(["ack"]);
+      expect(answers).toHaveLength(1);
+      expect(c.sent).toHaveLength(1);
+    } finally {
+      await bindOrders(env.ORDER_BOOKING);
+    }
   });
 
   /** An order-booking booking event, as its outbox writes it. */
