@@ -338,6 +338,42 @@ describe("Cloudflare's script", () => {
     expect(await second).toBe(api);
   });
 
+  it("is used as soon as any try brings it, also one that was given up on", async () => {
+    const { api } = silentApi();
+    const first = press(loadTurnstileScript as unknown as () => Promise<string>);
+    await seconds(21);
+    expect(first.now()).toHaveProperty("error");
+    // Pressed again, the slow script comes after all while the second one is still on its way.
+    const second = press(loadTurnstileScript as unknown as () => Promise<string>);
+    await seconds(3);
+    expect(second.now()).toBeUndefined();
+    arrives(0, api);
+    await seconds(0);
+    expect(second.now()).toEqual({ token: api });
+    // The second one, coming later still, changes nothing.
+    arrives(1, api);
+    expect(await loadTurnstileScript()).toBe(api);
+    expect(scripts).toHaveLength(2);
+  });
+
+  it("that fails after it was given up on ends no later try, and is not counted twice", async () => {
+    const first = press(loadTurnstileScript as unknown as () => Promise<string>);
+    await seconds(21);
+    expect(first.now()).toHaveProperty("error");
+    const second = press(loadTurnstileScript as unknown as () => Promise<string>);
+    scripts[0]?.onerror?.();
+    scripts[0]?.onload?.();
+    await seconds(0);
+    expect(second.now()).toBeUndefined();
+    const tryOf = (n: number): number =>
+      Number(new URL(scripts[n]?.src ?? "").searchParams.get("try"));
+    scripts[1]?.onerror?.();
+    await seconds(0);
+    expect(second.now()).toHaveProperty("error");
+    void loadTurnstileScript().catch(() => undefined);
+    expect(tryOf(2)).toBe(tryOf(1) + 1);
+  });
+
   it("is not fetched twice when it arrives after it was given up on", async () => {
     const { api } = silentApi();
     const first = press(loadTurnstileScript as unknown as () => Promise<string>);

@@ -51,16 +51,30 @@ export function HumanCheck({
 }): ReactNode {
   const area = useRef<HTMLDivElement>(null);
 
-  // On a phone the keyboard may cover the box: it is put away, and the box brought into view.
+  // The focus goes to the box: the next Tab lands in it, and on a phone the keyboard, which may
+  // cover it, is put away. A box out of view is brought into it; one in view moves nothing.
   useEffect(() => {
-    if (!asked) return;
-    const field = document.activeElement;
-    if (field instanceof HTMLInputElement) field.blur();
-    area.current?.scrollIntoView({ block: "center" });
+    const here = area.current;
+    if (!asked || here === null) return;
+    const before = document.activeElement;
+    if (before instanceof HTMLInputElement) before.blur();
+    here.focus({ preventScroll: true });
+    const { top, bottom } = here.getBoundingClientRect();
+    const seen = window.visualViewport;
+    const from = seen?.offsetTop ?? 0;
+    if (top < from || bottom > from + (seen?.height ?? window.innerHeight))
+      here.scrollIntoView({ block: "center" });
+    return () => {
+      // Over: back to the button that was pressed, unless the person has gone elsewhere. Not to a
+      // field, which would bring the keyboard up again.
+      const now = document.activeElement;
+      if (before instanceof HTMLButtonElement && (now === document.body || here.contains(now)))
+        before.focus({ preventScroll: true });
+    };
   }, [asked]);
 
   return (
-    <div ref={area} className="vp-check" data-asked={asked || undefined}>
+    <div ref={area} tabIndex={-1} className="vp-check" data-asked={asked || undefined}>
       <Text as="p" role="status" className="vp-check__line">
         {asked ? line : null}
       </Text>

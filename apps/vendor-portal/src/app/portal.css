@@ -565,6 +565,11 @@
     margin-top: calc(-1 * var(--space-4));
   }
 
+  /* It takes the focus only to lead to the box, which shows its own. */
+  .vp-check:focus {
+    outline: none;
+  }
+
   .vp-check[data-asked] {
     display: flex;
     flex-direction: column;

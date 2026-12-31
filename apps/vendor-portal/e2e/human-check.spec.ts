@@ -155,7 +155,8 @@ for (const lang of ["en", "fr"] as const) {
       await expect(button).not.toHaveAttribute("aria-busy", "true");
       await expect(button).toBeDisabled();
       expect(await placeOf()).toBe(before);
-      expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("INPUT");
+      // Out of the field, so a phone puts its keyboard away, and right before the box.
+      expect(await page.evaluate(() => document.activeElement?.className)).toBe("vp-check");
       await button.click({ force: true });
       await page.keyboard.press("Enter");
       expect(await cloudflare.checks()).toBe(1);
@@ -183,10 +184,36 @@ for (const lang of ["en", "fr"] as const) {
     test(`${form.name}: the box at the page's own size (${lang})`, async ({ page }) => {
       await form.open(page, lang);
       const cloudflare = await fakeTurnstile(page, "ask");
-      await page.getByRole("button", { name: t[form.button] }).click();
+      const button = page.getByRole("button", { name: t[form.button] });
+      await button.scrollIntoViewIfNeeded();
+      const scrolled = () => page.evaluate(() => window.scrollY);
+      const [before, place] = [await scrolled(), await button.boundingBox()];
+      await button.click();
       await expectSeen(page, page.getByText(t[form.line], { exact: true }));
       await expectSeen(page, cloudflare.box);
+      // Room for the box already: the page does not move under the pointer.
+      const room = (page.viewportSize()?.height ?? 0) - (place?.y ?? 0) - (place?.height ?? 0);
+      if (room > 220) expect(await scrolled()).toBe(before);
       await shot(page, `${form.name}-asked-${lang}`);
+    });
+
+    test(`${form.name}: by keyboard, the box is one Tab away and the button waits (${lang})`, async ({
+      page,
+    }) => {
+      await form.open(page, lang);
+      const cloudflare = await fakeTurnstile(page, "ask");
+      const call = await held(page, form);
+      const button = page.getByRole("button", { name: t[form.button] });
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByText(t[form.line], { exact: true })).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(cloudflare.box).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect.poll(() => call.tokens).toEqual(["token-1"]);
+      await expect(button).toBeFocused();
+      call.answer();
+      await expect(inPage(page, t.errRateLimited)).toBeVisible();
     });
 
     test(`${form.name}: silence ends in 20 seconds, and the next press starts afresh (${lang})`, async ({

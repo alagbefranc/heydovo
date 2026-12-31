@@ -53,6 +53,8 @@ const ASKED_MS = 90_000;
 
 /** The script on its way: kept only until it has come or failed, so a failed one is fetched again. */
 let coming: Promise<TurnstileApi> | undefined;
+/** Ends that wait: whichever try brings the script, also one that was given up on, serves it. */
+let arrived: ((api: TurnstileApi) => void) | undefined;
 let failures = 0;
 
 /**
@@ -63,9 +65,12 @@ export function loadTurnstileScript(): Promise<TurnstileApi> {
   if (window.turnstile !== undefined) return Promise.resolve(window.turnstile);
   coming ??= new Promise<TurnstileApi>((resolve, reject) => {
     const script = document.createElement("script");
+    let over = false;
     const done = (api: TurnstileApi | undefined, why: string): void => {
+      if (over) return;
+      over = true;
       clearTimeout(timer);
-      coming = undefined;
+      coming = arrived = undefined;
       if (api !== undefined) {
         resolve(api);
         return;
@@ -83,10 +88,14 @@ export function loadTurnstileScript(): Promise<TurnstileApi> {
       failures === 0 ? TURNSTILE_SCRIPT : `${TURNSTILE_SCRIPT}&try=${String(failures + 1)}`;
     script.async = true;
     script.onload = () => {
-      done(window.turnstile, "Turnstile did not start");
+      if (window.turnstile !== undefined) arrived?.(window.turnstile);
+      else done(undefined, "Turnstile did not start");
     };
     script.onerror = () => {
       done(undefined, "Turnstile could not load");
+    };
+    arrived = (api) => {
+      done(api, "");
     };
     document.head.appendChild(script);
   });
