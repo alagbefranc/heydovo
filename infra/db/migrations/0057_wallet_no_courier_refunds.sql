@@ -4,7 +4,9 @@
 -- them, nothing writes either.
 -- Only wider: every reason allowed before is allowed still, so no stored refund can break it, and
 -- the service live before this works as before. Policies, rights and indexes are unchanged; each of
--- the two is once per order (refunds_once, 0052), as every reason but a person's own.
+-- the two is once per order and part (refunds_once, 0052), as every reason but a person's own.
+-- A table in use makes this fail within seconds, to run again, rather than hold up the refunds.
+set local lock_timeout = '5s';
 set local role svc_wallet_owner;
 
 alter table wallet.refunds
