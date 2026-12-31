@@ -25,31 +25,39 @@ import { WhatYouCanAsk } from "./WhatYouCanAsk";
  */
 export function LandingPage({
   copy,
+  intro,
   channels = channelsFor(buildEnvironment()),
 }: {
   copy: LandingCopy;
+  intro?: ReactNode;
   channels?: readonly ChannelDefinition[];
 }): ReactNode {
   const { chrome } = copy;
   return (
     <>
       <BrandHeader
-        homeHref={PATHS[copy.lang].home}
+        homeHref={intro ? "#main" : PATHS[copy.lang].home}
         homeSuffix={chrome.homeSuffix}
         links={[
           { href: "#how", label: chrome.nav.how },
           { href: "#ask", label: chrome.nav.ask },
+          ...(intro ? [{ href: "#money", label: copy.lang === "fr" ? "Tarifs" : "Pricing" }] : []),
           { href: "#vendors", label: chrome.nav.vendors },
           { href: "#questions", label: chrome.nav.questions },
         ]}
         linksLabel={chrome.navLabel}
         languageToggle={
-          <LanguageToggle current={copy.lang} hrefs={HOME_HREFS} label={chrome.languageLabel} />
+          <LanguageToggle
+            current={copy.lang}
+            hrefs={intro ? { en: "/cinema", fr: "/fr/cinema" } : HOME_HREFS}
+            label={chrome.languageLabel}
+          />
         }
         cta={{ href: startHref("nav", copy.lang), label: chrome.cta }}
         skipLink={{ href: "#main", label: chrome.skip }}
       />
       <main id="main" tabIndex={-1}>
+        {intro}
         <Hero copy={copy} channels={channels} />
         <Statement copy={copy} />
         <HowItWorks copy={copy} />

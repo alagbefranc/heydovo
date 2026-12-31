@@ -13,7 +13,8 @@ import { STATIC_SECURITY_HEADERS, buildCsp, createNonce } from "./lib/security-h
  */
 export function middleware(request: NextRequest): NextResponse {
   const nonce = createNonce();
-  const csp = buildCsp({ nonce, dev: process.env.NODE_ENV === "development" });
+  const cinema = ["/cinema", "/fr/cinema"].includes(request.nextUrl.pathname);
+  const csp = buildCsp({ nonce, cinema, dev: process.env.NODE_ENV === "development" });
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("Content-Security-Policy", csp);

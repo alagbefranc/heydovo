@@ -200,3 +200,11 @@ describe("the CSPs for responses the middleware does not reach", () => {
     expect(FALLBACK_HTML_CSP).not.toContain("unsafe");
   });
 });
+
+it("only enables local film playback for the cinematic preview", () => {
+  const normal = directives(buildCsp({ nonce: NONCE }));
+  const cinema = directives(buildCsp({ nonce: NONCE, cinema: true }));
+  expect(cinema.get("media-src")).toEqual(["'self'"]);
+  normal.set("media-src", ["'self'"]);
+  expect(cinema).toEqual(normal);
+});

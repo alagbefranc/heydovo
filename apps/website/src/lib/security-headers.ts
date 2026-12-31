@@ -19,6 +19,7 @@ export interface CspOptions {
   nonce: string;
   /** `next dev` only: React's dev build needs eval, and the dev server injects <style> and a websocket. */
   dev?: boolean;
+  cinema?: boolean;
 }
 
 /**
@@ -44,7 +45,7 @@ export const FALLBACK_HTML_CSP =
 
 const NONCE_PATTERN = /^[A-Za-z0-9+/]{16,}={0,2}$/;
 
-export function buildCsp({ nonce, dev = false }: CspOptions): string {
+export function buildCsp({ nonce, dev = false, cinema = false }: CspOptions): string {
   if (!NONCE_PATTERN.test(nonce)) {
     throw new Error("CSP nonce must be base64 of at least 12 random bytes");
   }
@@ -64,9 +65,9 @@ export function buildCsp({ nonce, dev = false }: CspOptions): string {
     ["connect-src", "'self'", ANALYTICS_REPORT_ORIGIN, ...(dev ? ["ws:"] : [])],
     // No service worker, ever (apps/website/CLAUDE.md "Hostnames").
     ["worker-src", "'none'"],
-    // The site embeds no frame, audio or video.
+    // Allow same-origin video only on the two film preview pages.
     ["frame-src", "'none'"],
-    ["media-src", "'none'"],
+    ["media-src", cinema ? "'self'" : "'none'"],
     ["frame-ancestors", "'none'"],
     ["base-uri", "'none'"],
     ["form-action", "'none'"],

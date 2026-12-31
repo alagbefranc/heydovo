@@ -19,7 +19,7 @@ export function PhoneConversation({ copy }: { copy: LandingCopy }): ReactNode {
   const { thread } = copy;
   return (
     <figure className="phone-figure">
-      <div className="phone">
+      <div className="phone" id="cinema-example">
         <span className="phone__button phone__button--action" aria-hidden="true" />
         <span className="phone__button phone__button--up" aria-hidden="true" />
         <span className="phone__button phone__button--down" aria-hidden="true" />
