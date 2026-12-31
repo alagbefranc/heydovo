@@ -93,6 +93,16 @@ async function expectAsked(page: Page, line: Locator, box: Locator): Promise<voi
 const small = (page: Page) =>
   page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 420 });
 
+/**
+ * A browser with passkeys, which the PIN reset screen asks for by itself as it opens: Playwright's
+ * WebKit names `PublicKeyCredential` and has none, unlike every Safari people use.
+ */
+const withPasskeys = (page: Page) =>
+  page.addInitScript(() => {
+    if (typeof window.PublicKeyCredential === "function") return;
+    Object.defineProperty(window, "PublicKeyCredential", { value: () => undefined });
+  });
+
 const token = (call: { headers: Record<string, string> }) => call.headers["x-turnstile-token"];
 
 for (const lang of ["en", "fr"] as const) {
@@ -523,12 +533,11 @@ test("someone already in the box is left there when another call comes to wait f
     [`${AUTH}/resolveLink`]: view("pin_reset"),
     [`${AUTH}/startEmailCode`]: { body: { ok: true } },
   });
+  await withPasskeys(page);
   const cloudflare = await fakeTurnstile(page, "ask");
   await page.goto(PAGE);
   await cloudflare.box.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.resetTitle);
-  const passkeys = await page.evaluate(() => "PublicKeyCredential" in window);
-  test.skip(!passkeys, "This browser has no WebAuthn, so no call is made on this screen");
   await expectAsked(page, page.getByText(t.checkAsk, { exact: true }), cloudflare.box);
   await page.keyboard.press("Tab");
   await expect(cloudflare.box).toBeFocused();
@@ -568,13 +577,12 @@ test("someone who goes on without ticking is led back to the box by the next pre
     [`${AUTH}/resolveLink`]: view("pin_reset"),
     [`${AUTH}/startEmailCode`]: { body: { ok: true } },
   });
+  await withPasskeys(page);
   const cloudflare = await fakeTurnstile(page, "ask");
   await page.goto(PAGE);
   await cloudflare.box.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.resetTitle);
   // The passkey's options are read as the screen opens, and that call has its own check.
-  const passkeys = await page.evaluate(() => "PublicKeyCredential" in window);
-  test.skip(!passkeys, "This browser has no WebAuthn, so no call is made on this screen");
   await expectAsked(page, page.getByText(t.checkAsk, { exact: true }), cloudflare.box);
   await page.evaluate(() => {
     window.scrollTo(0, 0);
