@@ -3348,3 +3348,22 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Tests:** 1,254 unit tests; the browser suites, 432 on the stand-in and 271 on the real local backend (7 skipped, as before); the new ones also in WebKit at iPhone and desktop size (28), over https, since WebKit keeps no Secure cookie on http://localhost. Each fix's tests failed first. Not run: Firefox, a real phone.
 - **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
 - **Status:** built; not yet on staging.
+
+### D-267 The store portal's "Verify you are human": an old press sends nothing (2026-12-31)
+
+- **Owner:** the store sign-in has to work on their iPhone (D-260). This is the follow-up D-262's review left for the portal (docs/PENDING.md).
+- **Found:** the 90 seconds to tick the box were only a timer, and a sleeping phone's timers stand still. A tick an hour later still sent the old press, password included. One widget served every check, so a token given twice could answer the next one.
+- **This change:** apps/vendor-portal only (`src/lib/turnstile.ts`, `HumanCheck.tsx`).
+  1. Every wait ends by the clock too. After a sleep nothing old is sent, no dead box is left, and the form says to try again with what was typed still in it.
+  2. Each check has a widget of its own, as on the payment pages.
+  3. Where Cloudflare's usual box (300 px) does not fit, its small one is used: the sign-in column is 272 px wide on a 320 px phone. The setup's box now has its side margins before it shows, since the width is measured then.
+  4. Leaving the form ends its check.
+- **Readings (Claude):**
+  1. (C) The person has their 90 seconds from the moment the box shows, not from the press as on the payment pages: no PIN waits here. One check takes 150 seconds at most, also when Cloudflare asks twice.
+  2. (C) A sleep is not blamed on a content blocker: the line says to check the connection and try again.
+- **Unchanged:** what is verified, when a token is asked for, every limit, the CSP. Whoever Cloudflare does not doubt sees nothing.
+- **Limits:** the box keeps the language and the width it was drawn with.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing (Medium); a box left after a wake that says only `focus` or `pageshow`; a clock put back; a sleep taken for a blocker; no end to repeated asking; a token lost when Cloudflare's own clean-up breaks; a check that went on after the form was left; tests for each.
+- **Tests:** TESTS_LINE
+- **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** built; not yet on staging.

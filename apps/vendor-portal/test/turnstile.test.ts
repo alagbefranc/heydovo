@@ -11,9 +11,13 @@ import {
 
 /** The page's own document, as far as a check needs it: it tells when the page is looked at again. */
 let page: EventTarget;
+/** Its window. */
+let around: EventTarget;
 beforeEach(() => {
   page = new EventTarget();
+  around = new EventTarget();
   vi.stubGlobal("document", page);
+  vi.stubGlobal("window", around);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -395,6 +399,38 @@ describe("a phone that slept while the check was on its way", () => {
     expect(asked).toEqual([true, false]);
   });
 
+  it.each(["focus", "pageshow"])("sees it too when the page only says %s", async (says) => {
+    const { widgets, asked, solve } = setUp();
+    const first = press(solve);
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    sleeps(3600);
+    around.dispatchEvent(new Event(says));
+    await seconds(0);
+    expect(first.now()).toEqual(NOT_TICKED);
+    expect(asked).toEqual([true, false]);
+  });
+
+  it("does not take the sleep for a content blocker", async () => {
+    const { solve } = setUp();
+    const first = press(solve);
+    await seconds(5);
+    sleeps(3600);
+    // Awake again, the timer that stood still goes on before anything says the page is back.
+    await seconds(15);
+    expect(first.now()).toEqual(NOT_TICKED);
+  });
+
+  it("waits no longer for a clock that is put back", async () => {
+    const { solve } = setUp();
+    const first = press(solve);
+    await seconds(5);
+    sleeps(-3600);
+    await looksAgain();
+    await seconds(21);
+    expect(first.now()).toEqual({ error: expect.any(TurnstileSilent) as unknown });
+  });
+
   it("starts no check when the script itself came an hour late", async () => {
     let comes = (): void => undefined;
     const { at, widgets, solve } = setUp(() => new Promise((resolve) => (comes = resolve)));
@@ -433,6 +469,133 @@ describe("a phone that slept while the check was on its way", () => {
   });
 });
 
+describe("a check that does not end as it should", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** What the page still hears, by name; empty once nothing of a check is left. */
+  function setUp(signal?: AbortSignal) {
+    const heard: string[] = [];
+    for (const target of [page, around]) {
+      vi.spyOn(target, "addEventListener").mockImplementation((type) => void heard.push(type));
+      vi.spyOn(target, "removeEventListener").mockImplementation((type) => {
+        heard.splice(heard.indexOf(type), 1);
+      });
+    }
+    const cloudflare = silentApi();
+    const asked: boolean[] = [];
+    const solve = createTurnstile({
+      ...{ siteKey: "k", container, locale: "en", ...(signal === undefined ? {} : { signal }) },
+      load: () => Promise.resolve(cloudflare.api),
+      onAsk: (yes) => {
+        asked.push(yes);
+      },
+    });
+    return { ...cloudflare, asked, heard, solve };
+  }
+
+  it("leaves nothing listening to the page, however it ends", async () => {
+    const { api, widgets, heard, solve } = setUp();
+    const ends: ((o: WidgetOptions | undefined) => unknown)[] = [
+      (o) => o?.callback("one"),
+      (o) => o?.["error-callback"](),
+      (o) => o?.["expired-callback"](),
+      (o) => o?.["timeout-callback"](),
+      () => seconds(21),
+    ];
+    for (const [i, end] of ends.entries()) {
+      const one = press(solve);
+      await seconds(1);
+      expect(new Set(heard)).toEqual(new Set(["focus", "pageshow", "visibilitychange"]));
+      await end(widgets[i]?.options);
+      await seconds(0);
+      expect(one.now()).toBeDefined();
+      expect(heard).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    // Cloudflare's own code breaks as the box is drawn, or draws none.
+    for (const broken of [
+      () => {
+        throw new Error("broken");
+      },
+      () => undefined,
+    ]) {
+      vi.spyOn(api, "render").mockImplementationOnce(broken);
+      const one = press(solve);
+      await seconds(0);
+      expect(one.now()).toHaveProperty("error");
+      expect(heard).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it("keeps the token when Cloudflare's box does not go away as asked", async () => {
+    const { api, widgets, solve } = setUp();
+    vi.spyOn(api, "remove").mockImplementationOnce(() => {
+      throw new Error("broken");
+    });
+    const first = press(solve);
+    await seconds(1);
+    widgets[0]?.options.callback("one");
+    await seconds(0);
+    expect(first.now()).toEqual({ token: "one" });
+  });
+
+  it.each(["timeout-callback", "expired-callback", "error-callback"] as const)(
+    "ends the asking when a box that waits says %s",
+    async (says) => {
+      const { widgets, asked, solve } = setUp();
+      const first = press(solve);
+      await seconds(1);
+      widgets[0]?.options["before-interactive-callback"]();
+      widgets[0]?.options[says]();
+      await seconds(0);
+      expect(first.now()).toHaveProperty("error");
+      expect(asked).toEqual([true, false]);
+      expect(widgets[0]?.removed).toBe(true);
+    },
+  );
+
+  it("asks again as Cloudflare does after a tick it refused, but not without end", async () => {
+    const { widgets, asked, solve } = setUp();
+    const first = press(solve);
+    await seconds(1);
+    const asks = (): void => widgets[0]?.options["before-interactive-callback"]();
+    const ticked = (): void => widgets[0]?.options["after-interactive-callback"]();
+    asks();
+    await seconds(80);
+    ticked();
+    asks();
+    // 150 seconds in all: the script's 20, the answer's 20, the person's 90 and the token's 20.
+    await seconds(68);
+    expect(first.now()).toBeUndefined();
+    await seconds(2);
+    expect(first.now()).toEqual(NOT_TICKED);
+    expect(asked).toEqual([true, false, true, false]);
+  });
+
+  it("is over when the person leaves the form, and says nothing to it any more", async () => {
+    const left = new AbortController();
+    const { widgets, at, asked, heard, solve } = setUp(left.signal);
+    const [first, second] = [press(solve), press(solve)];
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    left.abort();
+    await seconds(0);
+    expect(first.now()).toHaveProperty("error");
+    expect(second.now()).toHaveProperty("error");
+    expect(widgets[0]?.removed).toBe(true);
+    expect(at).toEqual(["w1"]);
+    expect(heard).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(asked).toEqual([true, false]);
+  });
+});
+
 describe("each check has a widget of its own", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -463,31 +626,6 @@ describe("each check has a widget of its own", () => {
     await seconds(0);
     expect(second.now()).toEqual({ token: "one" });
   });
-
-  it("and leaves nothing listening to the page once it ends, however it ends", async () => {
-    const listening = new Set<unknown>();
-    vi.spyOn(page, "addEventListener").mockImplementation((_type, on) => void listening.add(on));
-    vi.spyOn(page, "removeEventListener").mockImplementation(
-      (_type, on) => void listening.delete(on),
-    );
-    const { api, widgets } = silentApi();
-    const load = () => Promise.resolve(api);
-    const solve = createTurnstile({ siteKey: "k", container, locale: "en", load });
-    const ends: ((o: WidgetOptions | undefined) => unknown)[] = [
-      (o) => o?.callback("one"),
-      (o) => o?.["error-callback"](),
-      () => seconds(21),
-    ];
-    for (const [i, end] of ends.entries()) {
-      const one = press(solve);
-      await seconds(1);
-      expect(listening.size).toBe(1);
-      await end(widgets[i]?.options);
-      await seconds(0);
-      expect(one.now()).toBeDefined();
-      expect(listening.size).toBe(0);
-    }
-  });
 });
 
 describe("Cloudflare's script", () => {
@@ -499,12 +637,12 @@ describe("Cloudflare's script", () => {
     remove: () => void;
   }
   let scripts: FakeScript[];
-  let site: { turnstile?: TurnstileApi };
+  let site: EventTarget & { turnstile?: TurnstileApi };
 
   beforeEach(() => {
     vi.useFakeTimers();
     scripts = [];
-    site = {};
+    site = new EventTarget();
     vi.stubGlobal("window", site);
     vi.stubGlobal("document", {
       addEventListener: () => undefined,

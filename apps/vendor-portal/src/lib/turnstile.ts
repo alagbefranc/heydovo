@@ -52,8 +52,11 @@ const SILENT_MS = 20_000;
 /** How long a person has to notice the box and tick it. */
 const ASKED_MS = 90_000;
 
-/** The longest a press may take, or wait for the one before it: the script, the check, the tick. */
-const WHOLE_MS = 2 * SILENT_MS + ASKED_MS;
+/** The longest one check may take in all: its script, its answer, the person's tick, the token. */
+const WHOLE_MS = 3 * SILENT_MS + ASKED_MS;
+
+/** A timer this much behind the clock stood still for a while: the phone slept. */
+const SLEPT_MS = 5_000;
 
 /** Cloudflare's usual box is this wide. */
 const BOX_PX = 300;
@@ -115,6 +118,8 @@ export interface TurnstileOptions {
   locale: "en" | "fr";
   /** Told `true` when the person has to tick the box, `false` once that is over, however it ends. */
   onAsk?: (asked: boolean) => void;
+  /** Ends the check on its way, and every later one: the person has left the form. */
+  signal?: AbortSignal;
   load?: () => Promise<TurnstileApi>;
 }
 
@@ -130,34 +135,48 @@ export function createTurnstile({
   container,
   locale,
   onAsk,
+  signal,
   load = loadTurnstileScript,
 }: TurnstileOptions): () => Promise<string> {
   let queue: Promise<unknown> = Promise.resolve();
 
   const solve = async (pressed: number): Promise<string> => {
     if (siteKey === "") throw new Error("No Turnstile site key");
-    const old = (): boolean => Date.now() - pressed > WHOLE_MS;
-    if (old()) throw notTicked();
+    // Also a press that waited for the one before it.
+    const goOn = (): void => {
+      signal?.throwIfAborted();
+      if (Date.now() - pressed > WHOLE_MS) throw notTicked();
+    };
+    goOn();
+    const began = Date.now();
     const api = await load();
-    if (old()) throw notTicked();
+    goOn();
     let id = undefined as string | undefined;
     let over = (): void => undefined;
     try {
       return await new Promise<string>((resolve, reject) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        /** When the wait it is in ends. */
-        let until = Date.now() + SILENT_MS;
         let asking = false;
         let ended = false;
+        /** How long the wait it is in may take, and when it ends. */
+        let within = SILENT_MS;
+        let until = Date.now() + within;
         const late = (): boolean => Date.now() >= until;
         const tooLate = (): void => {
           reject(notTicked());
         };
         const run = (): void => {
           clearTimeout(timer);
-          timer = setTimeout(() => {
-            reject(asking ? notTicked() : new TurnstileSilent("Turnstile never answered"));
-          }, until - Date.now());
+          timer = setTimeout(
+            () => {
+              const slept = Date.now() - until > SLEPT_MS;
+              reject(
+                asking || slept ? notTicked() : new TurnstileSilent("Turnstile never answered"),
+              );
+            },
+            // Never longer than the wait itself, should the clock be put back meanwhile.
+            Math.min(until - Date.now(), within),
+          );
         };
         const ask = (asked: boolean): void => {
           if (asked === asking) return;
@@ -171,7 +190,8 @@ export function createTurnstile({
             return;
           }
           ask(asked);
-          until = Date.now() + (asked ? ASKED_MS : SILENT_MS);
+          within = asked ? ASKED_MS : SILENT_MS;
+          until = Math.min(Date.now() + within, began + WHOLE_MS);
           run();
         };
         const refused = (): void => {
@@ -182,11 +202,20 @@ export function createTurnstile({
           if (late()) tooLate();
           else run();
         };
+        const left = (): void => {
+          reject(new Error("The person left the form"));
+        };
         document.addEventListener("visibilitychange", lookedAt);
+        window.addEventListener("pageshow", lookedAt);
+        window.addEventListener("focus", lookedAt);
+        signal?.addEventListener("abort", left);
         over = () => {
           ended = true;
           clearTimeout(timer);
           document.removeEventListener("visibilitychange", lookedAt);
+          window.removeEventListener("pageshow", lookedAt);
+          window.removeEventListener("focus", lookedAt);
+          signal?.removeEventListener("abort", left);
           ask(false);
         };
         id = api.render(container, {
@@ -217,7 +246,11 @@ export function createTurnstile({
     } finally {
       // Whatever this widget still says is nobody's: the next check has its own.
       over();
-      if (id !== undefined) api.remove(id);
+      try {
+        if (id !== undefined) api.remove(id);
+      } catch {
+        // Cloudflare's own code broke: the token, or why there is none, still stands.
+      }
     }
   };
 

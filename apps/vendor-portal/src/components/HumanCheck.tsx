@@ -24,13 +24,28 @@ export function useHumanCheck(lang: Lang): {
 } {
   const [asked, setAsked] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const solve = useRef<(() => Promise<string>) | undefined>(undefined);
+  const check = useRef<{ solve: () => Promise<string>; left: AbortController } | undefined>(
+    undefined,
+  );
+  // Gone from the page, the form waits for nobody: no box, timer or listener stays behind.
+  useEffect(
+    () => () => {
+      check.current?.left.abort();
+      check.current = undefined;
+    },
+    [],
+  );
   const token = (): Promise<string> => {
     if (box.current === null) return Promise.reject(new Error("no widget"));
-    solve.current ??= createTurnstile({
-      ...{ siteKey: SITE_KEY, container: box.current, locale: lang, onAsk: setAsked },
-    });
-    return solve.current();
+    if (check.current === undefined) {
+      const left = new AbortController();
+      const solve = createTurnstile({
+        ...{ siteKey: SITE_KEY, container: box.current, locale: lang, onAsk: setAsked },
+        signal: left.signal,
+      });
+      check.current = { solve, left };
+    }
+    return check.current.solve();
   };
   return { asked, box, token };
 }

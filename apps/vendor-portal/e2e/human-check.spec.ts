@@ -191,6 +191,8 @@ for (const lang of ["en", "fr"] as const) {
       await button.click();
       await expectSeen(page, page.getByText(t[form.line], { exact: true }));
       await expectSeen(page, cloudflare.box);
+      // Cloudflare's usual box, which fits here.
+      expect((await cloudflare.box.boundingBox())?.width).toBe(300);
       // Room for the box already: the page does not move under the pointer.
       const room = (page.viewportSize()?.height ?? 0) - (place?.y ?? 0) - (place?.height ?? 0);
       if (room > 220) expect(await scrolled()).toBe(before);
