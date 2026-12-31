@@ -152,14 +152,17 @@ export async function call(
   return { status: res.status, code: error?.code, body: answer, jar: after };
 }
 
-/** The password step, with the token Turnstile's test key gives: the cookies it leaves. */
-export async function passwordStep(person: Person): Promise<Jar> {
-  const { email, password } = person;
-  const first = await call(
+/** The password step's call, with the token Turnstile's test key gives. */
+export const givePassword = ({ email, password }: Person, jar: Jar = {}): Promise<Answered> =>
+  call(
     "/auth/sign-in",
     { email, password, turnstileToken: "XXXX.DUMMY.TOKEN.XXXX" },
-    { ip: email },
+    { jar, ip: email },
   );
+
+/** The password step, on a browser that may have cookies already: the cookies it leaves. */
+export async function passwordStep(person: Person, jar: Jar = {}): Promise<Jar> {
+  const first = await givePassword(person, jar);
   if (first.status !== 200) throw new Error(`the password step answered ${String(first.code)}`);
   return first.jar;
 }

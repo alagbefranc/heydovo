@@ -7,6 +7,7 @@ import {
   after,
   cleared,
   codeOf,
+  ctx,
   get,
   kit,
   maxAgeOf,
@@ -77,7 +78,7 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
         headers: { cookie },
         body: "{}",
       });
-      expect((await worker.fetch(bare, kit.env, {})).status).toBe(403);
+      expect((await worker.fetch(bare, kit.env, ctx)).status).toBe(403);
     }
     expect([kit.calls.length, kit.gateway.length]).toEqual([0, 0]);
     expect(kit.env.AP_AUTH_IP_LIMIT.keys).toEqual([]);
@@ -115,11 +116,16 @@ describe("what is not there", () => {
   });
 });
 
-describe("rate limits on /auth/*, /auth/session included (finding 4)", () => {
-  it("counts every one per client IP, and refuses past the limit before anything is asked", async () => {
+/**
+ * The steps of signing in. Signing out still does something for the browser past the limit
+ * (worker-sign-out.test.ts), and the staff check has a count of its own (worker-session.test.ts).
+ */
+const STEPS = AUTH.filter((p) => p !== "/auth/sign-out" && p !== "/auth/session");
+
+describe("the limit per client IP (finding 4)", () => {
+  it("counts every sign-in step, and refuses past the limit before anything is asked", async () => {
     const cookie = sessionCookie(token("aal2", "s-1"));
-    // Signing out is the one that still does something for the browser (worker-sign-out.test.ts).
-    for (const path of AUTH.filter((p) => p !== "/auth/sign-out")) {
+    for (const path of STEPS) {
       kit.env.AP_AUTH_IP_LIMIT = new Limiter(0);
       kit.calls.length = 0;
       const res = await post(path, {}, cookie);
@@ -131,12 +137,20 @@ describe("rate limits on /auth/*, /auth/session included (finding 4)", () => {
     }
   });
 
+  it("does not count the staff check: an office behind one address goes on working", async () => {
+    kit.env.AP_AUTH_IP_LIMIT = new Limiter(0);
+    for (const id of ["s-1", "s-2", "s-3"])
+      expect((await post("/auth/session", {}, sessionCookie(token("aal2", id)))).status).toBe(200);
+    expect(kit.env.AP_AUTH_IP_LIMIT.keys).toEqual([]);
+    expect(kit.env.AP_AUTH_ACCOUNT_LIMIT.keys).toHaveLength(3);
+  });
+
   it("refuses when the limiter is missing or fails: never through without a count", async () => {
     const cookie = sessionCookie(token("aal2", "s-1"));
     const broken = { limit: () => Promise.reject(new Error("down")) };
     for (const limiter of [undefined, broken]) {
       Object.assign(kit.env, { AP_AUTH_IP_LIMIT: limiter });
-      for (const path of AUTH.filter((p) => p !== "/auth/sign-out")) {
+      for (const path of STEPS) {
         const res = await post(path, {}, cookie);
         expect(res.status, path).toBe(503);
         expect(await codeOf(res)).toBe("UNAVAILABLE");
@@ -146,14 +160,14 @@ describe("rate limits on /auth/*, /auth/session included (finding 4)", () => {
   });
 
   it("counts an IPv6 address by its /64, and does not count one the edge did not vouch for", async () => {
-    await post("/auth/session", {}, undefined, { "cf-connecting-ip": "2001:db8:0:7:aaaa::1" });
+    await post("/auth/sign-in", {}, undefined, { "cf-connecting-ip": "2001:db8:0:7:aaaa::1" });
     expect(kit.env.AP_AUTH_IP_LIMIT.keys).toEqual(["ip|2001:db8:0:7::/64"]);
-    const unmarked = new Request(`${ORIGIN}/auth/session`, {
+    const unmarked = new Request(`${ORIGIN}/auth/sign-in`, {
       method: "POST",
       headers: { origin: ORIGIN, "cf-connecting-ip": "203.0.113.9" },
       body: "{}",
     });
-    await worker.fetch(unmarked, kit.env, {});
+    await worker.fetch(unmarked, kit.env, ctx);
     expect(kit.env.AP_AUTH_IP_LIMIT.keys).toHaveLength(1);
   });
 });

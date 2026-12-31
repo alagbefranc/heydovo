@@ -42,6 +42,8 @@ export interface Kit {
   /** Every request api-gateway got. */
   gateway: Request[];
   gatewayAnswer: () => Response | Promise<Response>;
+  /** What the Worker left running after its answer (`ctx.waitUntil`). */
+  later: Promise<unknown>[];
   /** What the Worker logged. */
   logged: string[];
   pages: number;
@@ -65,6 +67,14 @@ const inner = {
   },
 };
 
+export const ctx = {
+  waitUntil: (work: Promise<unknown>): void => {
+    kit.later.push(work);
+  },
+};
+/** Everything the Worker left for after its answer is done; it must never fail. */
+export const settled = (): Promise<unknown> => Promise.all(kit.later);
+
 export const workerWith = (staffPortalEnabled: unknown, buildEnvironment: unknown = "local") =>
   portalWorker(inner, { buildEnvironment, staffPortalEnabled });
 export const worker = workerWith(true);
@@ -76,6 +86,7 @@ export function useKit(): void {
       answers: {},
       gateway: [],
       gatewayAnswer: () => Response.json({ blocks: [] }),
+      later: [],
       logged: [],
       pages: 0,
       env: {
@@ -151,7 +162,7 @@ export function post(
   });
   // As Cloudflare's edge marks a request it received (the IP header is then trusted).
   Object.defineProperty(request, "cf", { value: {} });
-  return to.fetch(request, kit.env, {});
+  return to.fetch(request, kit.env, ctx);
 }
 
 export const get = (
@@ -165,12 +176,15 @@ export const get = (
       headers: { ...(cookie === undefined ? {} : { cookie }), ...headers },
     }),
     kit.env,
-    {},
+    ctx,
   );
 
 export const errorOf = async (r: Response) =>
   ((await r.json()) as { error: { code: string; requestId: string } }).error;
 export const codeOf = async (r: Response) => (await errorOf(r)).code;
+
+/** What Supabase Auth was asked, in order: each path with the token it came with. */
+export const asked = () => kit.calls.map((c) => `${c.path} ${c.auth ?? ""}`.trim());
 
 const setCookies = (r: Response) => r.headers.getSetCookie();
 /** Whether the answer deletes this cookie. */

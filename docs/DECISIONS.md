@@ -3055,6 +3055,27 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
 
+### D-247 The staff portal's sign-in and empty shell (admin portal) (2026-12-31)
+
+- **Question:** the first part of the staff portal (step 19): how staff get in, before any page with data exists.
+- **Decision:** what was already decided is built, and nothing else: Google through Cloudflare Access, then email, password with the human check, and a 6-digit code (D-060, D-080, D-084; docs/AUTH.md §4). Behind `NEXT_PUBLIC_STAFF_PORTAL_ENABLED`, off. English only.
+- **Built (apps/admin-portal alone; no contract change, no migration, no new dependency):** the sign-in, the first set-up of an authenticator, the check that lets a person in, sign-out, 30 minutes without use, and a shell with Home and Sign out.
+- **Readings (Claude):**
+  1. (C) The browser never talks to Supabase or the gateway. The portal's Worker does, and keeps the tokens in HttpOnly `__Host-` cookies, as the store portal's does (D-167). A one-step token never becomes a session.
+  2. (C) Access's header goes unchanged to api-gateway, which decides (D-080). The portal never says why beyond the gateway's own code.
+  3. (C) The check asks `listBlocks` for a customer nobody has, a read all four roles may make, because the contract has no method that says who is signed in. So the page does not know the role, and the menu holds only what every role may open.
+  4. (C) No sign-up and no password reset, and no route for either: the owner makes the accounts. An account with a store cannot set up an authenticator here.
+  5. (C) A sign-out is shown only when the Worker confirmed it, and as one everywhere only when Supabase ended the session or said there is none. After it, a late answer cannot sign that browser in again.
+  6. (C) The page asks only when someone opened it or used it, never on a timer, because each check that lets a person in starts the server's 30 minutes again. The browser's tabs share those minutes.
+  7. (C) A banned account is told what a wrong password is told: Supabase says it is banned whatever the password was.
+  8. (C) A new sign-in ends the session it takes the place of at Supabase, and so does a gateway that says the session is over: after the answer, best effort.
+  9. (C) The staff check is limited per session and not per address, so an office behind one address can work. Every other call is limited per address as well.
+- **Tests:** unit; `e2e/` (the built Worker with the page's calls answered in the browser, 390 and 1440 px, axe, no blue, CSP); `e2e-real/` (Postgres with every migration, Supabase Auth, this portal, api-gateway and auth-security-service as real Workers; Access's published keys are a stand-in). Chromium only, and neither browser suite is in CI.
+- **Limits:** wrong codes are limited per Supabase session, with no count over an hour. Whoever has a new account's password can set up its authenticator first. Ten sign-in tries a minute that name a colleague block that colleague for the minute. With the flag off, the static files (code, words, pictures; no data) are still served, as the store portal's are.
+- **Review:** one independent Fable pass, general and security together: nothing Critical or High; three Medium, nine Low. Fixed: any 401 from Supabase counted as signed out; our own limit was told as Supabase's silence; the per-address limit could sign an office out; an idle tab dropped its page while another was in use; a banned account was told to try again in a minute; sessions left live at Supabase; six guards had no test; these documents were missing. Written down, not changed: the limits above.
+- **Files:** apps/admin-portal; docs/AUTH.md, docs/ENV.md and docs/THREAT_MODEL.md under D-052; docs/PENDING.md.
+- **Status:** built, off, not deployed. What staging needs and four questions for the owner: docs/PENDING.md, "The staff portal (D-247)".
+
 ### D-248 A store owner's bank set-up link works, behind a switch (wallet) (2026-12-24)
 
 - **Owner:** "We are using stripe connect" (2026-12-24); D-128 item 5 (vendor-service gives the wallet the owner's email); no duplicates first (2026-12-23).

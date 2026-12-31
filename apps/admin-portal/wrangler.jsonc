@@ -9,6 +9,8 @@
   "main": "worker.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Served before the Worker runs, as the vendor portal's: the flag does not close these files, and
+  // public/_headers has their headers. They hold the pages' code, words and pictures, never data.
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   // Only the Worker's own console lines (no token, no personal data) are kept.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },

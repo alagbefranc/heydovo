@@ -260,6 +260,8 @@ export default async function setup(): Promise<() => Promise<void>> {
       E2E_REAL_DB_CONTAINER: container,
       E2E_REAL_AUTH_ADMIN: `http://127.0.0.1:${authPort}`,
       E2E_REAL_AUTH_TOKEN: serviceToken(jwtSecret, legacyKid),
+      E2E_REAL_SUPABASE: supabase,
+      E2E_REAL_SUPABASE_KEY: publishableKey,
       E2E_REAL_ACCESS_KEY: accessKey.export({ format: "pem", type: "pkcs8" }) as string,
       E2E_REAL_PRINTED: printed,
     });

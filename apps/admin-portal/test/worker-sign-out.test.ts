@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { COOKIES } from "../src/worker/session";
 import {
   Limiter,
+  after,
   cleared,
   codeOf,
   enrolCookie,
@@ -46,12 +47,24 @@ describe("signing out", () => {
     expect(setTo(res, COOKIES.said)).toBe("out-local");
   });
 
-  it("still signs this browser out past the limit, or with no limiter, and claims no more", async () => {
-    for (const limiter of [new Limiter(0), undefined]) {
+  it("says the same when Supabase could not be reached at all", async () => {
+    kit.answers["/logout"] = () => Promise.reject(new TypeError("fetch failed"));
+    const res = await post("/auth/sign-out", {}, sessionCookie(token("aal2", "s-1")));
+    expect(await res.json()).toEqual({ signedOut: true, everywhere: false });
+    expect(allCleared(res)).toBe(true);
+    expect(setTo(res, COOKIES.said)).toBe("out-local");
+  });
+
+  it("still signs this browser out past the limit, or with no limiter, and says that was why", async () => {
+    for (const [limiter, said] of [
+      [new Limiter(0), "out-limit"],
+      [undefined, "out-local"],
+    ] as const) {
       Object.assign(kit.env, { AP_AUTH_IP_LIMIT: limiter });
       const res = await post("/auth/sign-out", {}, sessionCookie(token("aal2", "s-1")));
       expect(await res.json()).toEqual({ signedOut: true, everywhere: false });
       expect(allCleared(res)).toBe(true);
+      expect(setTo(res, COOKIES.said)).toBe(said);
     }
     expect(kit.calls).toEqual([]);
   });
@@ -73,6 +86,48 @@ describe("signing out", () => {
       "/logout?scope=local",
     ]);
     expect(kit.calls[1]?.auth).toBe(`Bearer ${fresh}`);
+  });
+
+  it("claims no more than this browser when that renewal does not show the session is over", async () => {
+    const runningOut = sessionCookie(token("aal2", "s-1", { expIn: 30 }));
+    const refused = (status: number, error_code?: string) => () =>
+      Response.json({ error_code }, { status });
+    const answers = [
+      refused(500),
+      () => Promise.reject(new TypeError("fetch failed")),
+      refused(401),
+      // Someone else has used it: they hold a live token of this very session.
+      refused(400, "refresh_token_already_used"),
+      refused(400, "user_banned"),
+    ];
+    for (const answer of answers) {
+      kit.answers["/token"] = answer;
+      const res = await post("/auth/sign-out", {}, runningOut);
+      expect(await res.json()).toEqual({ signedOut: true, everywhere: false });
+      expect(allCleared(res)).toBe(true);
+      expect(setTo(res, COOKIES.said)).toBe("out-local");
+    }
+    kit.answers["/token"] = refused(400, "refresh_token_not_found");
+    const over = await post("/auth/sign-out", {}, runningOut);
+    expect(await over.json()).toEqual({ signedOut: true, everywhere: true });
+  });
+
+  it("nor when its token is running out and there is nothing left to renew it with", async () => {
+    const cookie = `${COOKIES.access}=${token("aal2", "s-1", { expIn: 30 })}`;
+    const res = await post("/auth/sign-out", {}, cookie);
+    expect(await res.json()).toEqual({ signedOut: true, everywhere: false });
+    expect(kit.calls).toEqual([]);
+  });
+
+  it("keeps a late answer out also when the session could not be renewed or ended (finding 3)", async () => {
+    kit.answers["/token"] = () => new Response("down", { status: 500 });
+    const before = sessionCookie(token("aal2", "s-1", { expIn: 30 }));
+    const out = await post("/auth/sign-out", {}, before);
+    // Another tab's answer, with a new token of the same session, comes after it.
+    const jar = `${after(before, out)}; ${sessionCookie(token("aal2", "s-1"), "rt-2")}`;
+    expect((await get("/", jar)).headers.get("location")).toBe("/sign-in");
+    expect(await codeOf(await post("/auth/session", {}, jar))).toBe("SESSION_INVALID");
+    expect(kit.gateway).toEqual([]);
   });
 
   it("remembers which sessions ended, as hashes, for an hour (finding 3)", async () => {

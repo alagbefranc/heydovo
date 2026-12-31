@@ -6,7 +6,8 @@ import type { Answer, SignOut } from "./client";
  *
  * The clock here is for the person only: auth-security-service ends a staff session after 30
  * minutes by itself, and the Worker's cookie runs out then. A check that lets the person in starts
- * both again, so the page makes one only when the person opened it or did something.
+ * both again, so the page makes one only when the person opened it or did something. The session is
+ * the browser's, not the tab's, so each tab tells the others when its 30 minutes now end.
  */
 
 export interface Desk {
@@ -21,14 +22,17 @@ export interface Desk {
   soon: "no" | "yes" | "failed";
 }
 
+/** What one tab tells the others: it signed this browser out, or when the 30 minutes now end. */
+export type News = "out" | { until: number };
+
 export interface DeskDoor {
   /** The staff check (`/auth/session`); undefined when a sign-out dropped it. */
   ask: () => Promise<Answer | undefined>;
   signOut: (reason?: "idle") => Promise<SignOut>;
   now: () => number;
   go: (path: string) => void;
-  /** Tells the browser's other tabs that it has signed out. */
-  tell: () => void;
+  /** Tells the browser's other tabs. */
+  tell: (news: News) => void;
   changed: (desk: Desk) => void;
 }
 
@@ -47,10 +51,17 @@ const SOON_MS = 2 * MINUTE_MS;
 /** Access itself was refused, not just a moment's trouble: the page ends there. */
 const ENDS_THE_PAGE = new Set(["UNAUTHENTICATED", "FORBIDDEN", "TWO_FACTOR_REQUIRED"]);
 
+/** The new end of the 30 minutes in another tab's news, if that is what it is. */
+function newEnd(news: unknown): number | undefined {
+  const until = typeof news === "object" && news !== null && "until" in news ? news.until : null;
+  return typeof until === "number" && Number.isFinite(until) ? until : undefined;
+}
+
 export class StaffDesk {
   now: Desk = CHECKING;
   private readonly door: DeskDoor;
-  private until = Number.POSITIVE_INFINITY;
+  /** When the 30 minutes end; looked at only once a check let the person in (`isWorking`). */
+  private until = 0;
   private askedAt = 0;
   private isAsking = false;
   /** On its way to the sign-in page: nothing is asked or shown any more. */
@@ -68,6 +79,12 @@ export class StaffDesk {
   private leaveFor(path: string): void {
     this.isGone = true;
     this.door.go(path);
+  }
+
+  /** The 30 minutes end later than this tab knew: never earlier, whichever tab says so. */
+  private extend(until: number): void {
+    this.until = Math.max(this.until, until);
+    if (this.now.soon !== "no" && this.until - this.door.now() > SOON_MS) this.show({ soon: "no" });
   }
 
   /** The staff check with nothing on the page yet, or again after a refusal. */
@@ -93,8 +110,10 @@ export class StaffDesk {
         return { code: "LOST", requestId: undefined };
       }
       // Counted from before the call: never later than the server's own clock.
-      this.until = this.askedAt + idleInS * 1_000;
+      const until = this.askedAt + idleInS * 1_000;
+      this.extend(until);
       this.show({ view: "in", email, soon: "no" });
+      this.door.tell({ until });
       return "in";
     }
     if (answer.code === "SESSION_INVALID") {
@@ -145,13 +164,13 @@ export class StaffDesk {
     this.show({ signingOut: "busy" });
     const answer = await this.door.signOut(isIdle ? "idle" : undefined);
     if (answer.ended) {
-      this.door.tell();
+      this.door.tell("out");
       this.leaveFor(SIGN_IN);
       return;
     }
     if (isIdle && answer.idleInS !== undefined) {
       // Another tab was in use: this one goes on with the time the Worker says is left.
-      this.until = this.door.now() + answer.idleInS * 1_000;
+      this.extend(this.door.now() + answer.idleInS * 1_000);
       this.show({ view: "in", signingOut: "no" });
       return;
     }
@@ -165,8 +184,13 @@ export class StaffDesk {
     if (this.now.view === "away" && this.now.signingOut === "failed") await this.leave();
   }
 
-  /** Another tab signed this browser out: the sign-in page, where the Worker says what is so. */
-  heard(): void {
-    if (!this.isGone) this.leaveFor(SIGN_IN);
+  /**
+   * Another tab's news. In use there, this tab goes on with it; anything else is a sign-out: the
+   * sign-in page, where the Worker says what is so.
+   */
+  heard(news: unknown): void {
+    const until = newEnd(news);
+    if (until !== undefined) this.extend(until);
+    else if (!this.isGone) this.leaveFor(SIGN_IN);
   }
 }

@@ -171,6 +171,9 @@ test("30 minutes without use are counted by the server, whatever the browser kep
   );
   expect([answer.status, answer.code]).toEqual([401, "SESSION_INVALID"]);
   expect(answer.jar[COOKIES.refresh]).toBeUndefined();
+  // Supabase itself counts no 30 minutes: the portal ends the session there as it lets go of it.
+  await expect.poll(() => liveSessions(late)).toBe(0);
+  expect(liveSessions(inTime)).toBe(1);
 });
 
 test("the staff check is limited per session, and the page says to wait (finding 4)", async ({
@@ -199,10 +202,16 @@ test("the staff check is limited per session, and the page says to wait (finding
   expect(mine.status).toBe(200);
 });
 
-test("the staff check is limited per address too (finding 4)", async ({ page: _page }, info) => {
+test("signing in is limited per address, and people at work behind that address go on", async ({
+  page: _page,
+}, info) => {
+  const person = await seedPerson();
+  const jar = await signInByApi(person);
   await earlyInTheMinute();
   const ip = `${info.testId}-crowd`;
   const codes = [];
-  for (let i = 0; i < 31; i++) codes.push((await call("/auth/session", {}, { ip })).status);
+  for (let i = 0; i < 31; i++) codes.push((await call("/auth/verify", {}, { ip })).status);
   expect(codes).toEqual([...Array<number>(30).fill(401), 429]);
+  const access = accessToken(person.email);
+  expect((await call("/auth/session", {}, { jar, ip, access })).status).toBe(200);
 });

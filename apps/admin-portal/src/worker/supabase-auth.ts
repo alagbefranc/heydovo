@@ -25,11 +25,18 @@ export interface Tokens {
   refreshToken: string;
 }
 
-export type Result<T> = ({ ok: true } & T) | { ok: false; code: AuthCode };
+/** `isOver`: Supabase said that the session itself is gone, not only that this did not work. */
+export type Result<T> = ({ ok: true } & T) | { ok: false; code: AuthCode; isOver?: boolean };
 
 const FETCH_TIMEOUT_MS = 8_000;
 
-const CREDENTIALS = new Set(["invalid_credentials", "invalid_grant", "email_not_confirmed"]);
+/** A banned account is told as wrong details: Supabase says it whatever the password was. */
+const CREDENTIALS = new Set([
+  "invalid_credentials",
+  "invalid_grant",
+  "email_not_confirmed",
+  "user_banned",
+]);
 const CODE = new Set([
   "mfa_verification_failed",
   "mfa_challenge_expired",
@@ -43,6 +50,12 @@ const SESSION = new Set([
   "bad_jwt",
   "user_not_found",
 ]);
+/**
+ * The few answers that mean there is no session left (e2e-real/supabase-answers.spec.ts). Not
+ * `bad_jwt` (a token that ran out, of a session that may live on), and not
+ * `refresh_token_already_used`: whoever used it holds a good token of that session.
+ */
+const OVER = new Set(["session_not_found", "refresh_token_not_found", "user_not_found"]);
 
 /** What a refusal from Supabase Auth means for the page. */
 export function authCode(status: number, body: unknown): AuthCode {
@@ -51,7 +64,8 @@ export function authCode(status: number, body: unknown): AuthCode {
   if (code === "captcha_failed") return "CAPTCHA_FAILED";
   if (CODE.has(code)) return "CODE_INVALID";
   if (CREDENTIALS.has(code)) return "INVALID_CREDENTIALS";
-  if (SESSION.has(code) || status === 401) return "SESSION_INVALID";
+  // A bare 401 is no word on the session: Supabase did not take our own key, or got no token.
+  if (SESSION.has(code)) return "SESSION_INVALID";
   return "UNAVAILABLE";
 }
 
@@ -187,7 +201,7 @@ export interface SupabaseAuth {
   unenrol(accessToken: string, factorId: string): Promise<boolean>;
   verifyCode(accessToken: string, factorId: string, code: string): Promise<Result<Tokens>>;
   refresh(refreshToken: string): Promise<Result<Tokens>>;
-  /** True when Supabase ended the session (or it had already ended); false when unreachable. */
+  /** True only when Supabase ended the session now, or said that there is none. */
   logout(accessToken: string): Promise<boolean>;
 }
 
@@ -228,9 +242,10 @@ export function createAuth({
 
   const failed = (
     r: { status: number; body: unknown } | undefined,
-  ): { ok: false; code: AuthCode } => ({
+  ): { ok: false; code: AuthCode; isOver: boolean } => ({
     ok: false,
     code: r === undefined ? "UNAVAILABLE" : authCode(r.status, r.body),
+    isOver: r !== undefined && OVER.has(errorCode(r.body)),
   });
 
   const tokens = (r: { status: number; body: unknown } | undefined): Result<Tokens> => {
@@ -242,9 +257,7 @@ export function createAuth({
   const logout = async (accessToken: string): Promise<boolean> => {
     // This session only, not the person's other devices.
     const r = await call("/logout?scope=local", { method: "POST", token: accessToken });
-    if (r === undefined) return false;
-    // 204 ended; 401/403/404 means there was no session left to end.
-    return r.status < 300 || authCode(r.status, r.body) === "SESSION_INVALID" || r.status === 404;
+    return r?.status === 204 || failed(r).isOver;
   };
 
   const factors = async (

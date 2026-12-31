@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { authCode, qrPicture, verifiedTotp } from "../src/worker/supabase-auth";
+import { authCode, createAuth, qrPicture, verifiedTotp } from "../src/worker/supabase-auth";
 
 /** Supabase Auth's error bodies (GoTrue v2: `error_code`, `msg`). */
 const body = (error_code: string) => ({ code: 400, error_code, msg: "…" });
@@ -11,6 +11,8 @@ describe("Supabase Auth answers, mapped to what the page may say", () => {
     expect(authCode(400, { error: "invalid_grant" })).toBe("INVALID_CREDENTIALS");
     // An unconfirmed email is not told apart either: it would say the account exists.
     expect(authCode(400, body("email_not_confirmed"))).toBe("INVALID_CREDENTIALS");
+    // Nor is a banned one: Supabase says so before it looks at the password.
+    expect(authCode(400, body("user_banned"))).toBe("INVALID_CREDENTIALS");
   });
 
   it("tells a wrong or stale code from the rest", () => {
@@ -27,13 +29,95 @@ describe("Supabase Auth answers, mapped to what the page may say", () => {
     expect(authCode(400, body("refresh_token_not_found"))).toBe("SESSION_INVALID");
     expect(authCode(400, body("refresh_token_already_used"))).toBe("SESSION_INVALID");
     expect(authCode(403, body("session_not_found"))).toBe("SESSION_INVALID");
-    expect(authCode(401, {})).toBe("SESSION_INVALID");
+    expect(authCode(403, body("bad_jwt"))).toBe("SESSION_INVALID");
+  });
+
+  it("does not take a 401 for a session that is over: our own key was refused, or none was sent", () => {
+    expect(authCode(401, { message: "Invalid API key" })).toBe("UNAVAILABLE");
+    expect(authCode(401, body("no_authorization"))).toBe("UNAVAILABLE");
   });
 
   it("treats Supabase down, or an answer it cannot read, as unavailable (retry, never sign out)", () => {
     expect(authCode(500, {})).toBe("UNAVAILABLE");
     expect(authCode(503, "not json")).toBe("UNAVAILABLE");
     expect(authCode(418, null)).toBe("UNAVAILABLE");
+  });
+});
+
+describe("whether a session is over at Supabase", () => {
+  /** Supabase Auth's own answers, as e2e-real/supabase-answers.spec.ts gets them. */
+  const answering = (status: number, answer: unknown) =>
+    createAuth({
+      url: "https://project.supabase.test",
+      publishableKey: "sb_publishable_test-made-up-key",
+      fetch: () =>
+        Promise.resolve(
+          status === 204 ? new Response(null, { status }) : Response.json(answer, { status }),
+        ),
+    });
+
+  it("is yes only when it was ended now, or Supabase says that it or its account is gone", async () => {
+    const said: [number, unknown, boolean][] = [
+      [204, null, true],
+      [403, body("session_not_found"), true],
+      [403, body("user_not_found"), true],
+      // A token that ran out or cannot be read: its session may well live on.
+      [403, body("bad_jwt"), false],
+      [403, body("user_banned"), false],
+      [401, { message: "Invalid API key" }, false],
+      [401, body("no_authorization"), false],
+      [404, null, false],
+      [429, body("over_request_rate_limit"), false],
+      [500, body("unexpected_failure"), false],
+      [302, null, false],
+    ];
+    for (const [status, answer, isOver] of said)
+      expect(
+        await answering(status, answer).logout("a-token"),
+        `${String(status)} ${JSON.stringify(answer)}`,
+      ).toBe(isOver);
+  });
+
+  it("is no when Supabase cannot be reached", async () => {
+    const auth = createAuth({
+      url: "https://project.supabase.test",
+      publishableKey: "sb_publishable_test-made-up-key",
+      fetch: () => Promise.reject(new TypeError("fetch failed")),
+    });
+    expect(await auth.logout("a-token")).toBe(false);
+  });
+
+  it("is told by a refused renewal too, and not by a refresh token that was used before", async () => {
+    const said: [number, unknown, boolean][] = [
+      [400, body("refresh_token_not_found"), true],
+      [403, body("session_not_found"), true],
+      // Used by someone else: that session, and the token they got, are still good.
+      [400, body("refresh_token_already_used"), false],
+      [400, body("user_banned"), false],
+      [401, { message: "Invalid API key" }, false],
+      [500, null, false],
+    ];
+    for (const [status, answer, isOver] of said) {
+      const renewal = await answering(status, answer).refresh("rt-1");
+      expect(renewal.ok).toBe(false);
+      expect(!renewal.ok && renewal.isOver, JSON.stringify(answer)).toBe(isOver);
+    }
+  });
+
+  it("follows no redirect with the person's token, on any call", async () => {
+    const asked: (RequestInit | undefined)[] = [];
+    const auth = createAuth({
+      url: "https://project.supabase.test",
+      publishableKey: "sb_publishable_test-made-up-key",
+      fetch: (_input, init) => {
+        asked.push(init);
+        return Promise.resolve(new Response(null, { status: 302 }));
+      },
+    });
+    await auth.logout("a-token");
+    await auth.refresh("rt-1");
+    await auth.factors("a-token");
+    expect(asked.map((init) => init?.redirect)).toEqual(["manual", "manual", "manual"]);
   });
 });
 

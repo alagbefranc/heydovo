@@ -38,7 +38,9 @@ import { type Result, type SupabaseAuth, type Tokens, createAuth } from "./supab
  * The staff portal's Worker (D-247), wrapping OpenNext's. It copies the vendor portal's (D-167,
  * D-203, D-260) where the two do the same, and differs where staff do.
  *
- * - Behind the flag (`staffPortalEnabled`, off by default): off, every address is a 404.
+ * - Behind the flag (`staffPortalEnabled`, off by default): off, every page and route is a 404. The
+ *   static files (`/_next/static/*`, `/photos/*`) never come here, flag or no flag: Cloudflare serves
+ *   them itself, as the vendor portal's. They hold the pages' code and words, never data.
  * - `/auth/sign-in` (email, password, the human check, which Supabase judges), `/auth/verify` (the
  *   6-digit code), `/auth/enrol/start` and `/auth/enrol/verify` (the first authenticator): Supabase
  *   Auth by fetch. Tokens go only into the `__Host-` cookies, and a one-step (AAL1) token never
@@ -52,13 +54,21 @@ import { type Result, type SupabaseAuth, type Tokens, createAuth } from "./supab
  *   says only that (`COOKIES.said`). After it, this browser takes no answer about that session any
  *   more, however late one comes (`COOKIES.ended`).
  * - Every POST must come from this exact origin (CSRF), before anything else runs.
- * - Every `/auth/*` call is limited per client IP; besides, sign-in per account, the code steps
- *   per session, and the staff check per session (limits.ts says what such a limit is worth).
+ * - The staff check is limited per session; every other `/auth/*` call per client IP, and besides,
+ *   sign-in per account and the code steps per session (limits.ts says what such a limit is worth).
  * - Pages: GET and HEAD only; a signed-out visit goes to sign-in, and each sign-in step opens only
  *   after the one before. These redirects are for the person; the services refuse whatever they are.
+ * - A session a new sign-in takes the place of, and one the gateway says is over, also end at
+ *   Supabase, after the answer and best effort (`Later`): nobody waits for it, and only signing out
+ *   says whether it worked.
  * Every response carries the security headers and only the cookies set here. A refusal is logged
  * with its code and the id the page shows, never with personal data.
  */
+
+/** Work that goes on after the answer has gone (Cloudflare's `ExecutionContext`). */
+export interface Later {
+  waitUntil(work: Promise<unknown>): void;
+}
 
 export interface FetchWorker<Env, Ctx> {
   fetch(request: Request, env: Env, ctx: Ctx): Promise<Response>;
@@ -72,7 +82,7 @@ export interface PortalEnv {
   /** The project's origin and publishable key: public values (docs/ENV.md). */
   SUPABASE_URL?: unknown;
   SUPABASE_PUBLISHABLE_KEY?: unknown;
-  /** Every `/auth/*` request, per client IP. */
+  /** Every `/auth/*` request but the staff check, per client IP. */
   AP_AUTH_IP_LIMIT?: RateLimit;
   /** Sign-in, per account (a hash of the email); the staff check, per session (a hash of its id). */
   AP_AUTH_ACCOUNT_LIMIT?: RateLimit;
@@ -206,7 +216,41 @@ async function isEnded(cookies: Cookies, token: string): Promise<boolean> {
   return hash !== undefined && ended.includes(hash);
 }
 
-async function signIn(request: Request, env: PortalEnv): Promise<Response> {
+/**
+ * A token to end the browser's session with: its own or, when that is about to run out, a new one.
+ * Without either, nobody knows whether the session is over.
+ */
+async function tokenToEnd(
+  auth: SupabaseAuth,
+  access: string | undefined,
+  refreshToken: string | undefined,
+): Promise<Result<{ accessToken: string }>> {
+  if (access !== undefined && outlasts(access, EXPIRY_MARGIN_S)) {
+    return { ok: true, accessToken: access };
+  }
+  if (refreshToken === undefined) return { ok: false, code: "SESSION_INVALID" };
+  return auth.refresh(refreshToken);
+}
+
+/** The one-step tokens of sign-ins this browser left half-way. */
+const stepTokens = (cookies: Cookies): string[] =>
+  [COOKIES.pending, COOKIES.enrol].flatMap((name) => readStep(cookies.get(name))?.a ?? []);
+
+/** Ends the session a new sign-in takes the place of, unless it is that very one (`fresh`). */
+async function endReplaced(auth: SupabaseAuth, cookies: Cookies, fresh: string): Promise<void> {
+  const access = cookies.get(COOKIES.access);
+  const id = tokenClaims(access ?? "")?.sessionId;
+  if (id === undefined || id === tokenClaims(fresh)?.sessionId) return;
+  const live = await tokenToEnd(auth, access, readRefresh(cookies.get(COOKIES.refresh))?.token);
+  if (live.ok) await auth.logout(live.accessToken);
+}
+
+async function signIn(
+  request: Request,
+  env: PortalEnv,
+  cookies: Cookies,
+  later: Later,
+): Promise<Response> {
   const body = await readJson(request);
   const email = str(body?.["email"], 320);
   const password = str(body?.["password"], 1024);
@@ -228,7 +272,11 @@ async function signIn(request: Request, env: PortalEnv): Promise<Response> {
     return errorResponse(factor.code === "SESSION_INVALID" ? "UNAVAILABLE" : factor.code);
   }
   const step = { a: signedIn.accessToken, r: signedIn.refreshToken, f: factor.factorId ?? "" };
+  const endHalfDone = (): void => {
+    for (const token of stepTokens(cookies)) later.waitUntil(auth.logout(token));
+  };
   if (factor.factorId !== undefined) {
+    endHalfDone();
     return okResponse({ next: "code" }, [
       stepCookie(COOKIES.pending, step),
       clearCookie(COOKIES.enrol),
@@ -238,6 +286,7 @@ async function signIn(request: Request, env: PortalEnv): Promise<Response> {
     await auth.logout(signedIn.accessToken);
     return errorResponse("TWO_FACTOR_REQUIRED");
   }
+  endHalfDone();
   // The owner made the account and nobody has set up its authenticator yet: that is next.
   return okResponse({ next: "enrol" }, [
     stepCookie(COOKIES.enrol, step),
@@ -282,6 +331,12 @@ async function stepOf(
   return { step, auth };
 }
 
+/** Supabase refused a step: it is kept when that may pass, and otherwise over, whatever the code. */
+const stepRefusal = (code: Code, name: StepName): Response =>
+  isNotNow(code)
+    ? errorResponse(code)
+    : errorResponse("SESSION_INVALID", [clearCookie(COOKIES[name]), say("late")]);
+
 /**
  * A new authenticator for the account in the enrol cookie. The key and the QR picture go to the page
  * once (no-store); one left unfinished by an earlier visit is removed first. An account that has
@@ -294,7 +349,7 @@ async function enrolStart(env: PortalEnv, cookies: Cookies): Promise<Response> {
   const gone = [clearCookie(COOKIES.enrol), say("late")];
   if (!hasNoStore(step.a)) return errorResponse("SESSION_INVALID", gone);
   const has = await auth.factors(step.a);
-  if (!has.ok) return errorResponse(has.code, isNotNow(has.code) ? [] : gone);
+  if (!has.ok) return stepRefusal(has.code, "enrol");
   if (has.factorId !== undefined) {
     await auth.logout(step.a);
     return errorResponse("SESSION_INVALID", gone);
@@ -328,6 +383,7 @@ async function verify(
   env: PortalEnv,
   cookies: Cookies,
   name: StepName,
+  later: Later,
 ): Promise<Response> {
   const found = await stepOf(env, cookies, name);
   if (found instanceof Response) return found;
@@ -351,12 +407,12 @@ async function verify(
       if (tries >= MAX_CODE_TRIES) return tooMany();
       return errorResponse("CODE_INVALID", [stepCookie(COOKIES[name], { ...step, n: tries })]);
     }
-    const gone = [clearCookie(COOKIES[name]), say("late")];
-    return errorResponse(verified.code, isNotNow(verified.code) ? [] : gone);
+    return stepRefusal(verified.code, name);
   }
   if (!isAal2(verified.accessToken)) {
     return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(COOKIES[name])]);
   }
+  later.waitUntil(endReplaced(auth, cookies, verified.accessToken));
   return okResponse({ ok: true }, [
     ...sessionCookies(verified, idleDeadline()),
     setCookie(COOKIES.seen, "1", SEEN_MAX_AGE_S),
@@ -425,7 +481,12 @@ async function askGateway(
 }
 
 /** The staff check: is this browser's session one the gateway lets in, right now? */
-async function session(request: Request, env: PortalEnv, cookies: Cookies): Promise<Response> {
+async function session(
+  request: Request,
+  env: PortalEnv,
+  cookies: Cookies,
+  later: Later,
+): Promise<Response> {
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
   if (refresh === undefined) return over(cookies.has(COOKIES.seen) ? "idle" : undefined);
   let access = cookies.get(COOKIES.access);
@@ -460,6 +521,9 @@ async function session(request: Request, env: PortalEnv, cookies: Cookies): Prom
   const check = await askGateway(request, env, access);
   if (!check.isStaff) {
     if (check.code === "SESSION_INVALID") {
+      // The browser forgets it here, so it ends at Supabase too, if it has not already.
+      const auth = authFor(env);
+      if (auth !== undefined) later.waitUntil(auth.logout(access));
       return errorResponse("SESSION_INVALID", [...ALL_CLEARED, say("ended")], check.requestId);
     }
     // Anything else can be put right (Google's sign-in, a role, a service that is down) with the
@@ -476,21 +540,17 @@ async function session(request: Request, env: PortalEnv, cookies: Cookies): Prom
  * Signing out: `reason` "idle" (the page's 30 minutes ran out), "cancel" (a sign-in left half-way)
  * or none (the person asked). The answer is the only thing the page may take for a sign-out:
  * `signedOut` (this browser's cookies are gone with it) and `everywhere` (Supabase ended the
- * session, or it was over). `isCounted` false: past the limit, so Supabase is not asked.
+ * session, or said it was over). `refused`: the limit's own answer, and then Supabase is not asked.
  */
 async function signOut(
   request: Request,
   env: PortalEnv,
   cookies: Cookies,
-  isCounted: boolean,
+  refused: Code | undefined,
 ): Promise<Response> {
   const reason = (await readJson(request))?.["reason"];
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
   const access = cookies.get(COOKIES.access);
-  const steps = [COOKIES.pending, COOKIES.enrol].flatMap((name) => {
-    const step = readStep(cookies.get(name));
-    return step === undefined ? [] : [step.a];
-  });
   const isLive =
     refresh !== undefined && !(access !== undefined && (await isEnded(cookies, access)));
   // Another tab was in use meanwhile: this tab's clock was the wrong one.
@@ -498,16 +558,15 @@ async function signOut(
     return okResponse({ signedOut: false, idleInS: refresh.deadlineS - nowS() });
   }
 
-  const auth = isCounted ? authFor(env) : undefined;
+  const auth = refused === undefined ? authFor(env) : undefined;
   let everywhere = auth !== undefined;
-  const ending = [...steps];
-  if (access !== undefined && outlasts(access, EXPIRY_MARGIN_S)) ending.push(access);
-  else if (auth !== undefined && refresh !== undefined) {
-    const answer = await auth.refresh(refresh.token);
-    if (answer.ok) ending.push(answer.accessToken);
-    else if (answer.code !== "SESSION_INVALID") everywhere = false;
-  }
+  const ending = stepTokens(cookies);
   if (auth !== undefined) {
+    if (access !== undefined || refresh !== undefined) {
+      const live = await tokenToEnd(auth, access, refresh?.token);
+      if (live.ok) ending.push(live.accessToken);
+      else if (live.isOver !== true) everywhere = false;
+    }
     for (const token of ending) everywhere = (await auth.logout(token)) && everywhere;
   }
 
@@ -516,8 +575,9 @@ async function signOut(
   );
   const ended = [...endedSessions(cookies), ...hashes.filter((h) => h !== undefined)];
   const list = [...new Set(ended)].slice(-ENDED_KEPT);
+  const here: Said = refused === "RATE_LIMITED" ? "out-limit" : "out-local";
   const said: Said | undefined =
-    reason === "cancel" ? undefined : reason === "idle" ? "idle" : everywhere ? "out" : "out-local";
+    reason === "cancel" ? undefined : reason === "idle" ? "idle" : everywhere ? "out" : here;
   return okResponse({ signedOut: true, everywhere }, [
     ...ALL_CLEARED,
     said === undefined ? clearCookie(COOKIES.said) : say(said),
@@ -593,18 +653,19 @@ async function authRoute(
   env: PortalEnv,
   cookies: Cookies,
   pathname: string,
+  later: Later,
 ): Promise<Response> {
+  // The staff check has a count of its own, per session: people who work behind one address would
+  // use up the address's together.
+  if (pathname === "/auth/session") return session(request, env, cookies, later);
   const refused = await ipLimited(env.AP_AUTH_IP_LIMIT, request);
   // Signing out signs this browser out whatever the limit says.
-  if (pathname === "/auth/sign-out") {
-    return signOut(request, env, cookies, refused === undefined);
-  }
+  if (pathname === "/auth/sign-out") return signOut(request, env, cookies, refused);
   if (refused !== undefined) return errorResponse(refused);
-  if (pathname === "/auth/sign-in") return signIn(request, env);
-  if (pathname === "/auth/verify") return verify(request, env, cookies, "pending");
+  if (pathname === "/auth/sign-in") return signIn(request, env, cookies, later);
+  if (pathname === "/auth/verify") return verify(request, env, cookies, "pending", later);
   if (pathname === "/auth/enrol/start") return enrolStart(env, cookies);
-  if (pathname === "/auth/enrol/verify") return verify(request, env, cookies, "enrol");
-  return session(request, env, cookies);
+  return verify(request, env, cookies, "enrol", later);
 }
 
 /** The code and the id the page shows (they can be matched), and nothing personal. */
@@ -620,7 +681,7 @@ async function logRefusal(res: Response, route: string): Promise<void> {
 }
 
 /** `stamp`: what the build was made with (scripts/build-stamp.mjs). Anything but true is off. */
-export function portalWorker<Env extends PortalEnv, Ctx>(
+export function portalWorker<Env extends PortalEnv, Ctx extends Later>(
   inner: FetchWorker<Env, Ctx>,
   stamp: { buildEnvironment: unknown; staffPortalEnabled: unknown },
 ): FetchWorker<Env, Ctx> {
@@ -639,7 +700,7 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
       if (AUTH_PATHS.has(pathname)) {
         if (request.method !== "POST") return secureResponse(notAllowed("POST"));
         if (!sameOrigin(request)) return secureResponse(errorResponse("FORBIDDEN"));
-        const res = await authRoute(request, env, cookies, pathname);
+        const res = await authRoute(request, env, cookies, pathname, ctx);
         if (!res.ok) await logRefusal(res, pathname);
         return secureResponse(res, res.headers.getSetCookie());
       }

@@ -750,6 +750,36 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
 - [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp`, and `payoutsNeedsTitle` to `payoutsSupport` from D-259, in `src/lib/i18n.ts`).
 
+### The staff portal (D-247, 2026-12-31)
+
+The sign-in and an empty shell are built (apps/admin-portal), off and not deployed.
+
+For the owner, before it can go on staging:
+
+- [ ] The Google account with 2-Step Verification, and Google as a login method in Cloudflare Zero Trust: "Admin sign-in" at the top of this file.
+- [ ] The staff accounts in staging Supabase with confirmed emails, `STAFF_ROLES`, and the staff-records workflow (plan, then apply): "Staging logins and staff" at the top of this file. The same email in all three places, and in the `ADMIN_EMAILS` secret.
+- [ ] **Set up the authenticator in the same sitting as you make each account.** Until it is set up, whoever has the password can set up their own first, and the person is then locked out.
+- [ ] Cloudflare dashboard → Turnstile → the staging widget: add the admin portal's address to its hostnames.
+
+For Claude, after those:
+
+- [ ] The Access application in Terraform (`access_google_idp_id`), and its team domain and audience in api-gateway's staging configuration (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`).
+- [ ] The three limits (`AP_AUTH_IP_LIMIT` 30, `AP_AUTH_ACCOUNT_LIMIT` 10, `AP_AUTH_CODE_LIMIT` 5, each a minute) and the admin host in infra/bindings/allow-list.json, and a staging block in apps/admin-portal/wrangler.jsonc.
+- [ ] `ALLOWED_ORIGINS`: api-gateway's staging value already names the admin portal's address. Check that it is the one used.
+- [ ] A deploy job with the flag on and a smoke check that a request without Access is refused. The address is added only once Access stands in front of it.
+
+Questions for the owner:
+
+- [ ] Count a staff member's wrong codes over an hour, as the store portal does for people already signed in (D-257)? Today it is five a minute for each sign-in, with no longer count. Recommended: yes. It needs a count kept on the server.
+- [ ] A contract method `getMyAccess` that says who is signed in and in which role, so the menu shows each person only their pages? Recommended: yes, before the first page that not every role may open.
+- [ ] Whoever has a new account's password can set up its authenticator first. Accept it for the pilot? Recommended: yes, with the same-sitting rule above.
+- [ ] A lost authenticator is reset by hand in the Supabase dashboard. Accept it for the pilot? Recommended: yes.
+
+Left open:
+
+- [ ] Claude: the portal's two browser suites run in Chromium only and are not in CI. Try the sign-in once in Safari on staging.
+- [ ] Claude, Low: when Supabase refuses to renew a session because its refresh token was used somewhere else, the portal signs that browser out but does not end the session at Supabase. Whoever used the token still needs the person's own Google sign-in to get in.
+
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 
 - [ ] Meta Muse, in this order (docs/CONTRACTS.md "Changes for Meta Muse"): infra and migrations; auth-security-service; order-booking-service; user-, vendor-, delivery- and notification-service; mcp-connector A (sign-in); secure-pages; api-gateway; mcp-connector B and C (tools); agent-orchestrator UNLINK; the reviewer Worker (staging only); the submission.

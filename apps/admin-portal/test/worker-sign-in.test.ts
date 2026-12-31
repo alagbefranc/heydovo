@@ -4,6 +4,7 @@ import { COOKIES } from "../src/worker/session";
 import {
   Limiter,
   after,
+  asked,
   cleared,
   codeOf,
   enrolCookie,
@@ -13,7 +14,9 @@ import {
   now,
   pendingCookie,
   post,
+  sessionCookie,
   setTo,
+  settled,
   token,
   tokensAnswer,
   useKit,
@@ -73,6 +76,7 @@ describe("the password step", () => {
     const said: [number, string, string][] = [
       [400, "invalid_credentials", "INVALID_CREDENTIALS"],
       [400, "email_not_confirmed", "INVALID_CREDENTIALS"],
+      [400, "user_banned", "INVALID_CREDENTIALS"],
       [400, "captcha_failed", "CAPTCHA_FAILED"],
       [429, "over_request_rate_limit", "RATE_LIMITED"],
       [500, "unexpected_failure", "UNAVAILABLE"],
@@ -146,6 +150,63 @@ describe("the password step", () => {
   });
 });
 
+describe("a sign-in over what this browser still had", () => {
+  const halves = [token("aal1", "half-1"), token("aal1", "half-2")] as const;
+  const cookies = `${pendingCookie(halves[0])}; ${enrolCookie(halves[1])}`;
+  const old = token("aal2", "old");
+  const signInAgain = () => {
+    kit.answers["/token?grant_type=password"] = tokensAnswer(token("aal1", "s-1"), "rt-1");
+    kit.answers["/user"] = () => Response.json(verified);
+    return post("/auth/sign-in", GIVEN, cookies);
+  };
+  const codeOver = (cookie: string) => {
+    codesAnswer(tokensAnswer(token("aal2", "s-1"), "rt-2"));
+    const pending = pendingCookie(token("aal1", "s-1"));
+    return post("/auth/verify", { code: "123456" }, `${pending}; ${cookie}`);
+  };
+  const logouts = () => asked().filter((line) => line.startsWith("/logout"));
+
+  it("ends the half-done sign-ins that the new one takes the place of", async () => {
+    expect(await (await signInAgain()).json()).toEqual({ next: "code" });
+    await settled();
+    expect(logouts()).toEqual(halves.map((half) => `/logout?scope=local Bearer ${half}`));
+  });
+
+  it("ends the old session once the new one is made", async () => {
+    const res = await codeOver(sessionCookie(old));
+    expect(res.status).toBe(200);
+    expect(setTo(res, COOKIES.refresh)).toMatch(/\.rt-2$/);
+    await settled();
+    expect(logouts()).toEqual([`/logout?scope=local Bearer ${old}`]);
+  });
+
+  it("renews the old one's token first when it is running out", async () => {
+    const fresh = token("aal2", "old");
+    kit.answers["/token?grant_type=refresh_token"] = tokensAnswer(fresh, "rt-9");
+    await codeOver(sessionCookie(token("aal2", "old", { expIn: 30 }), "rt-old"));
+    await settled();
+    expect(kit.calls.find((c) => c.path.startsWith("/token"))?.body).toContain("rt-old");
+    expect(logouts()).toEqual([`/logout?scope=local Bearer ${fresh}`]);
+  });
+
+  it("never ends the session it has just made (the same code step sent twice)", async () => {
+    await codeOver(sessionCookie(token("aal2", "s-1")));
+    await settled();
+    expect(logouts()).toEqual([]);
+  });
+
+  it("neither waits for that nor fails with it", async () => {
+    for (const answer of [
+      () => new Promise<Response>(() => undefined),
+      () => Promise.reject(new TypeError("fetch failed")),
+    ]) {
+      kit.answers["/logout"] = answer;
+      expect((await signInAgain()).status).toBe(200);
+      expect((await codeOver(sessionCookie(old))).status).toBe(200);
+    }
+  });
+});
+
 describe("the code step", () => {
   it("makes the session of a right code: 30 minutes, and the step's own cookie gone", async () => {
     const access = token("aal2", "s-1");
@@ -202,6 +263,19 @@ describe("the code step", () => {
     expect(await codeOf(over)).toBe("SESSION_INVALID");
     expect(cleared(over, COOKIES.pending)).toBe(true);
     expect(setTo(over, COOKIES.said)).toBe("late");
+  });
+
+  it("ends the step of an account banned meanwhile, and does not speak of a password", async () => {
+    kit.answers["/factors/factor-1/challenge"] = () =>
+      Response.json({ error_code: "user_banned" }, { status: 403 });
+    const pending = pendingCookie(token("aal1", "s-1"));
+    const res = await post("/auth/verify", { code: "123456" }, pending);
+    expect(await codeOf(res)).toBe("SESSION_INVALID");
+    expect(cleared(res, COOKIES.pending)).toBe(true);
+    kit.answers["/user"] = () => Response.json({ error_code: "user_banned" }, { status: 403 });
+    const start = await post("/auth/enrol/start", {}, enrolCookie(token("aal1", "s-1")));
+    expect(await codeOf(start)).toBe("SESSION_INVALID");
+    expect(cleared(start, COOKIES.enrol)).toBe(true);
   });
 });
 

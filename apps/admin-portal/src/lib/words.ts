@@ -91,7 +91,9 @@ export const WORDS = {
 const NOTICES: Readonly<Record<Said, string>> = {
   out: "You're signed out.",
   "out-local":
-    "You're signed out on this browser. We couldn't reach the sign-in service to end the session there too; without use it stops working after 30 minutes.",
+    "You're signed out on this browser. We couldn't end the session at the sign-in service too; without use it stops working after 30 minutes.",
+  "out-limit":
+    "You're signed out on this browser. There were too many requests from your network in the last minute, so we didn't end the session at the sign-in service too; without use it stops working after 30 minutes.",
   idle: "You were signed out after 30 minutes without use.",
   codes: WORDS.lockedBody,
   ended: "Your sign-in has ended, so sign in again.",

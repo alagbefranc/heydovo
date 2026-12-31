@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Answer, SignOut } from "../src/lib/client";
-import { type Desk, StaffDesk } from "../src/lib/desk";
+import { type Desk, type News, StaffDesk } from "../src/lib/desk";
 
 /**
  * What the signed-in page shows and when it asks: the staff check on opening, the 30 minutes, and
@@ -17,7 +17,7 @@ let answers: (Answer | undefined)[];
 let outs: { reason: string | undefined; at: number }[];
 let outAnswers: SignOut[];
 let gone: string[];
-let told: number;
+let told: News[];
 let desk: StaffDesk;
 let shown: Desk;
 
@@ -35,7 +35,7 @@ beforeEach(() => {
   outs = [];
   outAnswers = [];
   gone = [];
-  told = 0;
+  told = [];
   desk = new StaffDesk({
     ask: () => {
       asked += 1;
@@ -47,7 +47,7 @@ beforeEach(() => {
     },
     now: () => now,
     go: (path) => gone.push(path),
-    tell: () => (told += 1),
+    tell: (news) => told.push(news),
     changed: (next) => (shown = next),
   });
   shown = desk.now;
@@ -56,6 +56,8 @@ beforeEach(() => {
 const open = async (): Promise<void> => {
   await desk.open();
 };
+/** What was told of signing out: the rest is about the 30 minutes. */
+const outsTold = () => told.filter((news) => news === "out").length;
 const at = async (minutes: number): Promise<void> => {
   now = START + minutes * MIN;
   await desk.tick();
@@ -160,7 +162,7 @@ describe("30 minutes without use", () => {
     await done;
     expect(during).toMatchObject({ view: "away", signingOut: "busy" });
     expect(gone).toEqual(["/sign-in"]);
-    expect(told).toBe(1);
+    expect(outsTold()).toBe(1);
     await at(31);
     expect(outs).toHaveLength(1);
   });
@@ -176,11 +178,50 @@ describe("30 minutes without use", () => {
     expect(outs).toHaveLength(2);
   });
 
+  it("tells the other tabs when they end, each time they start again, and at no other time", async () => {
+    expect(told).toEqual([{ until: START + 30 * MIN }]);
+    now = START + 20 * MIN;
+    await desk.acted();
+    expect(told.at(-1)).toEqual({ until: START + 50 * MIN });
+    now = START + 25 * MIN;
+    answers = [no("UNAVAILABLE")];
+    await desk.acted();
+    await at(26);
+    expect(told).toHaveLength(2);
+  });
+
+  it("go on here while another tab is in use, with the page's content never gone and nothing asked", async () => {
+    await at(28);
+    expect(shown.soon).toBe("yes");
+    const views = new Set<string>();
+    desk.heard({ until: START + 58 * MIN });
+    expect(shown).toMatchObject({ view: "in", soon: "no" });
+    for (let m = 29; m < 56; m += 1) {
+      await at(m);
+      views.add(`${shown.view} ${shown.soon}`);
+    }
+    expect([...views]).toEqual(["in no"]);
+    expect([asked, outs, told.length]).toEqual([1, [], 1]);
+    await at(56);
+    expect(shown.soon).toBe("yes");
+    await at(58);
+    expect(outs).toEqual([{ reason: "idle", at: START + 58 * MIN }]);
+  });
+
+  it("are never made shorter by what another tab says, nor by its last two minutes", async () => {
+    desk.heard({ until: START + 5 * MIN });
+    await at(6);
+    expect(shown).toMatchObject({ view: "in", soon: "no" });
+    await at(28);
+    desk.heard({ until: START + 30 * MIN });
+    expect(shown.soon).toBe("yes");
+  });
+
   it("shows neither the page nor a sign-out when that did not work, and offers it again", async () => {
     outAnswers = [{ ended: false }];
     await at(30);
     expect(shown).toMatchObject({ view: "away", signingOut: "failed" });
-    expect([gone, told]).toEqual([[], 0]);
+    expect([gone, outsTold()]).toEqual([[], 0]);
     await at(35);
     await desk.acted();
     expect(outs).toHaveLength(1);
@@ -227,19 +268,19 @@ describe("signing out (finding 1)", () => {
   it("leaves for sign-in, and tells the other tabs, only once the Worker said it is done", async () => {
     const left = desk.leave();
     expect(shown.signingOut).toBe("busy");
-    expect([gone, told]).toEqual([[], 0]);
+    expect([gone, outsTold()]).toEqual([[], 0]);
     await left;
     expect(outs).toEqual([{ reason: undefined, at: START }]);
-    expect([gone, told]).toEqual([["/sign-in"], 1]);
+    expect([gone, outsTold()]).toEqual([["/sign-in"], 1]);
   });
 
   it("stays on the page and says it did not work when nothing confirmed it, then tries again", async () => {
     outAnswers = [{ ended: false }];
     await desk.leave();
     expect(shown).toMatchObject({ view: "in", signingOut: "failed" });
-    expect([gone, told]).toEqual([[], 0]);
+    expect([gone, outsTold()]).toEqual([[], 0]);
     await desk.leave();
-    expect([gone, told]).toEqual([["/sign-in"], 1]);
+    expect([gone, outsTold()]).toEqual([["/sign-in"], 1]);
   });
 
   it("sends one call however often it is pressed", async () => {
@@ -260,7 +301,7 @@ describe("signing out (finding 1)", () => {
       },
       now: () => now,
       go: (path) => gone.push(path),
-      tell: () => (told += 1),
+      tell: (news) => told.push(news),
       changed: (next) => (shown = next),
     });
     void slow.open();
@@ -268,10 +309,23 @@ describe("signing out (finding 1)", () => {
     expect(shown).toMatchObject({ view: "in", signingOut: "failed" });
   });
 
+  it("reads anything it does not know from another tab as a sign-out: the Worker decides", () => {
+    for (const odd of ["", undefined, null, 5, {}, { until: "soon" }, { until: Number.NaN }]) {
+      gone.length = 0;
+      const other = new StaffDesk({
+        ...{ ask: () => Promise.resolve(yes), signOut: () => Promise.resolve({ ended: true }) },
+        ...{ now: () => now, tell: () => undefined, changed: () => undefined },
+        go: (path) => gone.push(path),
+      });
+      other.heard(odd);
+      expect(gone, JSON.stringify(odd)).toEqual(["/sign-in"]);
+    }
+  });
+
   it("follows a sign-out in another tab to the sign-in page, where the Worker decides", async () => {
-    desk.heard();
+    desk.heard("out");
     expect(gone).toEqual(["/sign-in"]);
-    expect(told).toBe(0);
+    expect(outsTold()).toBe(0);
     await desk.acted();
     await at(31);
     expect([asked, outs.length]).toEqual([1, 0]);

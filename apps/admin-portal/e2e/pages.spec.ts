@@ -54,7 +54,7 @@ test("nobody can sign up or reset a password here", async ({ page, request, base
 });
 
 test("the sign-in page says what the Worker did, and nothing a link says", async ({ page }) => {
-  for (const said of ["out", "out-local", "idle", "ended", "late"]) {
+  for (const said of ["out", "out-local", "out-limit", "idle", "ended", "late"]) {
     await page.context().addCookies(asCookies({ [COOKIES.said]: said }));
     await page.goto("/sign-in");
     await expect(page.getByText(noticeText(said) ?? "", { exact: true }), said).toBeVisible();

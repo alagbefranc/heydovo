@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 
 import { authSecurityMethods, webInput, webPath } from "@heydovo/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { COOKIES } from "../src/worker/session";
 import {
   Limiter,
   ORIGIN,
   after,
+  asked,
   cleared,
   codeOf,
   errorOf,
@@ -19,6 +20,7 @@ import {
   post,
   sessionCookie,
   setTo,
+  settled,
   token,
   tokensAnswer,
   useKit,
@@ -49,17 +51,19 @@ describe("the two locks: the gateway decides (D-080)", () => {
     });
     expect(await res.json()).toEqual({ ok: true, email: "ada@heydovo.example", idleInS: 1_800 });
     expect(kit.gateway).toHaveLength(1);
-    const [asked] = kit.gateway;
-    if (asked === undefined) throw new Error("nothing was asked");
-    expect([asked.method, new URL(asked.url).pathname]).toEqual(["POST", webPath(CHECK)]);
-    expect([...asked.headers.entries()].sort()).toEqual([
+    const [check] = kit.gateway;
+    if (check === undefined) throw new Error("nothing was asked");
+    expect([check.method, new URL(check.url).pathname]).toEqual(["POST", webPath(CHECK)]);
+    expect([...check.headers.entries()].sort()).toEqual([
       ["authorization", `Bearer ${access}`],
       ["cf-access-jwt-assertion", ACCESS],
       ["content-type", "application/json"],
       ["origin", ORIGIN],
     ]);
+    // A redirect in answer is not followed with them.
+    expect(check.redirect).toBe("manual");
     // What it asks is a question the contract takes, about nobody.
-    const body: unknown = await asked.json();
+    const body: unknown = await check.json();
     expect(webInput(CHECK).safeParse(body).success).toBe(true);
   });
 
@@ -124,6 +128,11 @@ describe("a refused staff check (finding 5): the gateway's own code, and what be
       () => Response.json({ error: { code: "MADE_UP" } }, { status: 418 }),
       () => new Response(null, { status: 302, headers: { location: "https://login.example" } }),
       () => Response.json({ error: { code: "toString" } }, { status: 400 }),
+      // A 200 is a yes only with the list that was asked for in it.
+      () => Response.json({}),
+      () => Response.json({ blocks: "none" }),
+      () => Response.json(null),
+      () => Response.json({ blocks: [] }, { status: 202 }),
     ];
     for (const answer of odd) {
       kit.gatewayAnswer = answer;
@@ -134,6 +143,46 @@ describe("a refused staff check (finding 5): the gateway's own code, and what be
     }
     delete kit.env.API_GATEWAY;
     expect(await codeOf(await post("/auth/session", {}, cookie))).toBe("UNAVAILABLE");
+  });
+
+  it("waits 20 seconds for the gateway and no longer", async () => {
+    const limit = new AbortController();
+    const waits = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    kit.gatewayAnswer = () =>
+      new Promise((_, reject) => {
+        kit.gateway[0]?.signal.addEventListener("abort", () => {
+          reject(new Error("aborted"));
+        });
+        limit.abort();
+      });
+    const res = await post("/auth/session", {}, sessionCookie(token("aal2", "s-1")));
+    expect(await codeOf(res)).toBe("UNAVAILABLE");
+    expect(waits.mock.calls).toEqual([[20_000]]);
+  });
+
+  it("ends the session at Supabase too when the gateway says it is over", async () => {
+    const access = token("aal2", "s-1");
+    kit.gatewayAnswer = refusal(401, "SESSION_INVALID");
+    await post("/auth/session", {}, sessionCookie(access));
+    await settled();
+    expect(asked()).toEqual([`/logout?scope=local Bearer ${access}`]);
+    // Any other refusal keeps it.
+    kit.calls.length = 0;
+    kit.gatewayAnswer = refusal(403, "FORBIDDEN");
+    await post("/auth/session", {}, sessionCookie(access));
+    await settled();
+    expect(asked()).toEqual([]);
+  });
+
+  it("neither waits for that nor changes its answer when it does not work", async () => {
+    kit.gatewayAnswer = refusal(401, "SESSION_INVALID");
+    const cookie = sessionCookie(token("aal2", "s-1"));
+    kit.answers["/logout"] = () => new Promise(() => undefined);
+    expect(await codeOf(await post("/auth/session", {}, cookie))).toBe("SESSION_INVALID");
+    kit.later.length = 0;
+    kit.answers["/logout"] = () => Promise.reject(new TypeError("fetch failed"));
+    expect(await codeOf(await post("/auth/session", {}, cookie))).toBe("SESSION_INVALID");
+    await settled();
   });
 
   it("never shows an id that is not a plain one", async () => {
@@ -218,6 +267,12 @@ describe("the 30 minutes", () => {
     const over = await post("/auth/session", {}, cookie);
     expect(await codeOf(over)).toBe("SESSION_INVALID");
     expect(setTo(over, COOKIES.said)).toBe("ended");
+    // A banned account's is over as well: trying again would never help.
+    kit.answers["/token"] = () => Response.json({ error_code: "user_banned" }, { status: 400 });
+    expect(await codeOf(await post("/auth/session", {}, cookie))).toBe("SESSION_INVALID");
+    // Supabase did not take our own key: nothing is said about the session.
+    kit.answers["/token"] = () => Response.json({ message: "Invalid API key" }, { status: 401 });
+    expect(await codeOf(await post("/auth/session", {}, cookie))).toBe("UNAVAILABLE");
     expect(kit.gateway).toEqual([]);
   });
 });

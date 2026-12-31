@@ -4,7 +4,7 @@ import { WORDS } from "../src/lib/words";
 import { letIn, sessionCookies, signedIn } from "./browser";
 
 /**
- * Two tabs of one browser, one of them signing out (finding 3). A tab's staff check may be on its
+ * Two tabs of one browser, one of them in use or signing out (finding 3). A tab's staff check may be on its
  * way then, and its answer brings session cookies with it. Two things keep them out: the tabs take
  * turns (src/lib/session-lock.ts), and the Worker counts a session this browser signed out of for
  * nothing, however its cookies came back. e2e-real/sign-out.spec.ts has the same with real cookies.
@@ -86,4 +86,36 @@ test("cookies a late answer puts back count for nothing, with no turns taken at 
   await context.addCookies(sessionCookies("session-2"));
   await page.goto("/");
   await expect(home(page)).toBeVisible();
+});
+
+test("a tab left alone keeps its page while the other one is in use", async ({ page, context }) => {
+  // One clock for both tabs, so one of them can be used while the other's minutes pass.
+  await context.clock.install();
+  const calls = await signedIn(page);
+  const idle = await context.newPage();
+  await idle.goto("/");
+  await expect(home(idle)).toBeVisible();
+  // What a person has half-done on the idle tab: gone if its content is ever taken away.
+  await home(idle).evaluate((title) => {
+    title.setAttribute("data-mark", "kept");
+  });
+  await page.goto("/");
+  await expect(home(page)).toBeVisible();
+  for (let i = 1; i <= 3; i += 1) {
+    await context.clock.runFor(20 * 60_000);
+    await page.keyboard.press("Shift");
+    await expect.poll(() => calls.sent).toHaveLength(2 + i);
+  }
+  await context.clock.runFor(27 * 60_000);
+  expect(calls.sent.every((sent) => sent === "session")).toBe(true);
+  await expect(home(idle)).toHaveAttribute("data-mark", "kept");
+  await expect(idle.getByText(WORDS.soon)).toHaveCount(0);
+
+  // With neither in use, both end.
+  calls.signOut = async (route) => {
+    await context.clearCookies();
+    await route.fulfill({ json: { signedOut: true, everywhere: true } });
+  };
+  await context.clock.runFor(4 * 60_000);
+  for (const tab of [page, idle]) await expect(tab).toHaveURL(/\/sign-in$/);
 });

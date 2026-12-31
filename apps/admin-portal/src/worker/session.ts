@@ -32,10 +32,10 @@ export const COOKIES = {
 /**
  * What the sign-in page may say, and only because this Worker did it (never a word from the
  * address, which anyone can write): signed out here and at Supabase, signed out here but Supabase
- * did not answer, 30 minutes without use, too many wrong codes, the session was over, a sign-in
- * step that took too long.
+ * did not say so, signed out here with Supabase not asked (our own limit), 30 minutes without use,
+ * too many wrong codes, the session was over, a sign-in step that took too long.
  */
-export const SAID = ["out", "out-local", "idle", "codes", "ended", "late"] as const;
+export const SAID = ["out", "out-local", "out-limit", "idle", "codes", "ended", "late"] as const;
 export type Said = (typeof SAID)[number];
 
 export const ACCESS_MAX_AGE_S = 3_600;

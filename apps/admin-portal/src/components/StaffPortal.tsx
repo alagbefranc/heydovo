@@ -17,7 +17,8 @@ import { Shell } from "./Shell";
 const TICK_MS = 5_000;
 /** What counts as someone using the page. Moving the mouse past it does not. */
 const ACTS = ["pointerdown", "keydown", "wheel", "touchmove"] as const;
-const CHANNEL = "ap-signed-out";
+/** Between this browser's tabs (`News`, src/lib/desk.ts). */
+const CHANNEL = "ap-session";
 
 /**
  * Every signed-in page's frame: nothing of the page is drawn until the gateway has let the person
@@ -37,8 +38,8 @@ export function StaffPortal({ children }: { children: ReactNode }): ReactNode {
       go: (path) => {
         window.location.replace(path);
       },
-      tell: () => {
-        channel.postMessage("");
+      tell: (news) => {
+        channel.postMessage(news);
       },
       changed: setShown,
     });
@@ -50,8 +51,8 @@ export function StaffPortal({ children }: { children: ReactNode }): ReactNode {
     const again = (e: PageTransitionEvent): void => {
       if (e.persisted) window.location.reload();
     };
-    channel.addEventListener("message", () => {
-      mine.heard();
+    channel.addEventListener("message", (e: MessageEvent<unknown>) => {
+      mine.heard(e.data);
     });
     for (const act of ACTS) window.addEventListener(act, acted, { capture: true, passive: true });
     document.addEventListener("visibilitychange", tick);
