@@ -99,7 +99,8 @@ select is(
           and has_column_privilege('svc_auth_app', a.attrelid, a.attname, 'update')
         order by 1),
   array['authsec.email_challenges.attempts', 'authsec.email_challenges.email_factor_id',
-        'authsec.email_challenges.ended_at', 'authsec.email_challenges.pass_expires_at',
+        'authsec.email_challenges.ended_at', 'authsec.email_challenges.handed_over_at',
+        'authsec.email_challenges.handovers', 'authsec.email_challenges.pass_expires_at',
         'authsec.email_challenges.pass_hash', 'authsec.email_challenges.pass_used_at',
         'authsec.email_challenges.passed_at', 'authsec.email_challenges.voided_at',
         'authsec.email_factors.confirmed_at', 'authsec.email_factors.removed_at'],
