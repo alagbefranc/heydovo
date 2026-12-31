@@ -251,10 +251,11 @@ test("another account: only once the Worker has dropped this one", async ({ page
   expect(calls.sent).toEqual(["sign-out cancel", "sign-out cancel"]);
 });
 
-const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+/** As long as Supabase's, and plainly nobody's. */
+const MADE_UP = "ABCDEFGH".repeat(4);
 const setup = {
-  secret: SECRET,
-  uri: `otpauth://totp/Hey%20Dovo%20staff:ada?secret=${SECRET}`,
+  secret: MADE_UP,
+  uri: `otpauth://totp/Hey%20Dovo%20staff:ada?secret=${MADE_UP}`,
   qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0h2v2H0z"/></svg>',
 };
 
@@ -266,7 +267,7 @@ test("the first authenticator: the key asked for once, then its first code", asy
   await page.goto("/sign-in/authenticator");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(WORDS.enrolTitle);
   await expect(page.getByAltText(WORDS.enrolQrAlt)).toBeVisible();
-  await expect(page.getByTestId("ap-secret")).toHaveText(SECRET.replace(/(.{4})(?=.)/g, "$1 "));
+  await expect(page.getByTestId("ap-secret")).toHaveText(MADE_UP.replace(/(.{4})(?=.)/g, "$1 "));
   await expectAccessible(page);
   await expectNoBlue(page);
   await expectFits(page);
