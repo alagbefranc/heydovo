@@ -7,6 +7,7 @@ import { describe, expect, inject, it } from "vitest";
 
 import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
+import { phonesOf } from "./phones";
 
 /**
  * agent-orchestrator's entrypoint (D-128 item 2) over a real service binding to user-service's
@@ -50,10 +51,7 @@ const agent = () =>
 const call = () => ({ correlationId: uuidv7() });
 const key = (label = "it") => `${label}-${uuidv7()}`;
 
-/** A fresh, made-up Winnipeg number (555 exchange) per test. */
-/** Distinct within a run: a per-run random block of 1,000 numbers, then a counter. */
-let next = Math.floor(Math.random() * 9) * 1_000;
-const phone = () => `+1204555${String(next++).padStart(4, "0")}`;
+const phone = phonesOf("agent-api");
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
   try {
