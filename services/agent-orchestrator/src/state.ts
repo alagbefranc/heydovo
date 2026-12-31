@@ -23,6 +23,8 @@ export interface PendingSummary {
   totalCents: number;
   /** order-booking answered FIRST_NAME_REQUIRED (D-129): the name is asked, then this summary again. */
   needsName?: boolean;
+  /** An order's store location, for the address in its "ready for pickup" text (D-250). */
+  locationId?: string;
   /** A booking's service and the customer's time zone, for its `booking.confirmed` text. */
   booking?: { service: string; zone: string };
   /**
@@ -37,6 +39,7 @@ export interface RefNote {
   refId: string;
   refType: "order" | "booking";
   ref: string;
+  locationId?: string;
   service?: string;
   zone?: string;
 }

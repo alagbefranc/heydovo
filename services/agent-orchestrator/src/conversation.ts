@@ -44,10 +44,10 @@ import {
 import type { NoticeEvent } from "./notices";
 import { commitHistory, newState, RETAIN_MS, withOurText } from "./state";
 import type { ConversationState } from "./state";
-import { zoneOf } from "./tools";
+import { pickupAddress, zoneOf } from "./tools";
 import { runTurn } from "./turn";
 import type { Inbound, TurnOutcome } from "./turn";
-import { linkKeyFor, linkWanted, updateFor } from "./updates";
+import { linkKeyFor, linkWanted, readyHoldEnd, updateFor } from "./updates";
 import type { StatusFacts, UpdateEvent } from "./updates";
 import type { VerifiedEvent } from "./vault";
 
@@ -65,6 +65,7 @@ import type { VerifiedEvent } from "./vault";
  * - `notify` sends one status update (src/updates.ts) as a template; no model. A `payment.failed`
  *   text joins the model's history (our own words, no vendor text), and any summary still waiting
  *   is withdrawn before it goes, so no reply can approve one (D-158 item 3).
+ *   An `order.ready` text carries the pickup code, which is kept nowhere here (D-250).
  * - `notice` sends one PIN notice (src/notices.ts): `pin.locked` with a `pin_reset` link our code
  *   makes (its URL stored nowhere), `pin.reset` with the cap's end in the customer's time zone; no
  *   model, not in history.
@@ -80,6 +81,8 @@ const RECENT_IDS = 50;
 const TRACK_SENT_MS = 8 * 24 * 60 * 60 * 1000;
 /** How long an order's `payment.failed` text is remembered (`failed-sent:`): a day, past its staleness. */
 const FAILED_SENT_MS = 24 * 60 * 60 * 1000;
+/** How long an `order.ready` text is remembered (`ready-sent:`): a day, past the 2-hour hold. */
+const READY_SENT_MS = 24 * 60 * 60 * 1000;
 
 export interface ReceiveInput {
   phoneE164: string;
@@ -419,9 +422,12 @@ export class ConversationDO extends DurableObject<Env> {
     if (state === undefined || phone === undefined) return "no_number";
     const mark = `ev:${input.event.id}`;
     if (state.recent.includes(mark)) return "duplicate";
-    // Marked only when it carried a link our code minted (src/updates.ts `linkWanted`).
-    if ((await this.ctx.storage.get(`track-sent:${input.event.id}`)) !== undefined) {
-      return "duplicate";
+    // Marked only when it carried a link our code minted (src/updates.ts `linkWanted`), or a
+    // pickup code.
+    for (const sent of ["track-sent:", "ready-sent:"]) {
+      if ((await this.ctx.storage.get(`${sent}${input.event.id}`)) !== undefined) {
+        return "duplicate";
+      }
     }
     if (
       state.recent.includes(`cancelled:${input.event.refId}`) &&
@@ -458,6 +464,10 @@ export class ConversationDO extends DurableObject<Env> {
       const link = await this.secureLink(input, facts, wanted, linkKey);
       if (link !== undefined && wanted === "track") facts.trackUrl = link.url;
       else if (link !== undefined) facts.finalLink = link;
+    }
+    if (facts !== undefined && readyHoldEnd(input.event, facts, now) !== undefined) {
+      const place = await this.pickupPlace(input.event, kept?.locationId);
+      if (place !== undefined) facts.pickup = place;
     }
     const update = updateFor(input.event, facts, input.ref, now, state.locale);
     if (update === undefined) {
@@ -501,7 +511,13 @@ export class ConversationDO extends DurableObject<Env> {
               prefix: "failed-sent:",
               keepMs: FAILED_SENT_MS,
             }
-          : undefined;
+          : update.key === "order.ready_pickup"
+            ? {
+                key: `ready-sent:${input.event.id}`,
+                prefix: "ready-sent:",
+                keepMs: READY_SENT_MS,
+              }
+            : undefined;
     const stale =
       sentMark === undefined
         ? []
@@ -517,6 +533,31 @@ export class ConversationDO extends DurableObject<Env> {
     await Promise.all(stored);
     await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
     return "sent";
+  }
+
+  /**
+   * Where an order waits for pickup (D-250): the store's address and time zone, from the location
+   * its summary was made for. None known (an order this conversation did not make), or one
+   * vendor-service does not find: nothing can be texted, and ops is told which order, since its
+   * customer has no code. vendor-service's other failures throw (the event is retried).
+   */
+  private async pickupPlace(event: UpdateEvent, locationId: string | undefined) {
+    const meta = { correlationId: event.correlationId };
+    const place =
+      locationId === undefined
+        ? undefined
+        : await servicesFrom(this.env)
+            .vendor?.getPickupLocation({ locationId }, meta)
+            .catch((error: unknown) => {
+              if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+              throw error;
+            });
+    const zone = place === undefined ? undefined : zoneOf(place.address.province);
+    if (place === undefined || zone === undefined) {
+      this.logger(event.correlationId).error("pickup_ready_no_address", { orderId: event.refId });
+      return undefined;
+    }
+    return { address: pickupAddress(place.address), zone };
   }
 
   /**

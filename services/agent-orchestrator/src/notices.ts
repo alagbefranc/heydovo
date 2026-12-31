@@ -159,29 +159,48 @@ const nextDay = (day: string) => {
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 };
 
-/**
- * When the cap ends, in the customer's own time and words: "3:42 p.m. tomorrow",
- * "demain à 15 h 42", or the day ("Thu, Dec 10, 3:42 p.m."). Today and tomorrow are the
- * customer's own days, not UTC's.
- */
-export function untilLabel(iso: string, zone: string, locale: Locale, now: number): string {
-  const at = Date.parse(iso);
-  const tag = locale === "fr" ? "fr-CA" : "en-CA";
-  const time = plain(
-    new Intl.DateTimeFormat(tag, { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(at),
+/** The time of `iso` in `zone`: "3:42 p.m.", "15 h 42". */
+export const clock = (iso: string, zone: string, locale: Locale) =>
+  plain(
+    new Intl.DateTimeFormat(locale === "fr" ? "fr-CA" : "en-CA", {
+      timeZone: zone,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(Date.parse(iso)),
   );
+
+/** The day of `iso` in `zone` when it is not today: "tomorrow" / "demain", or "Thu, Dec 10". */
+export function dayWord(
+  iso: string,
+  zone: string,
+  locale: Locale,
+  now: number,
+): string | undefined {
+  const at = Date.parse(iso);
   const target = dayIn(at, zone);
   const today = dayIn(now, zone);
-  if (target === today) return locale === "fr" ? `aujourd'hui à ${time}` : `${time} today`;
-  if (target === nextDay(today)) return locale === "fr" ? `demain à ${time}` : `${time} tomorrow`;
-  const day = plain(
-    new Intl.DateTimeFormat(tag, {
+  if (target === today) return undefined;
+  if (target === nextDay(today)) return locale === "fr" ? "demain" : "tomorrow";
+  return plain(
+    new Intl.DateTimeFormat(locale === "fr" ? "fr-CA" : "en-CA", {
       timeZone: zone,
       weekday: "short",
       month: "short",
       day: "numeric",
     }).format(at),
   );
+}
+
+/**
+ * When the cap ends, in the customer's own time and words: "3:42 p.m. tomorrow",
+ * "demain à 15 h 42", or the day ("Thu, Dec 10, 3:42 p.m."). Today and tomorrow are the
+ * customer's own days, not UTC's.
+ */
+export function untilLabel(iso: string, zone: string, locale: Locale, now: number): string {
+  const time = clock(iso, zone, locale);
+  const day = dayWord(iso, zone, locale, now);
+  if (day === undefined) return locale === "fr" ? `aujourd'hui à ${time}` : `${time} today`;
+  if (day === "tomorrow") return `${time} tomorrow`;
   return locale === "fr" ? `${day} à ${time}` : `${day}, ${time}`;
 }
 

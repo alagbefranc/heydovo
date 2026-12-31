@@ -3,11 +3,11 @@ import {
   orderBookingEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
-import { ProductOrderRef } from "@heydovo/contracts";
+import { ProductOrderRef, SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
-import { expiresMinutes, linkUsable } from "./notices";
+import { clock, dayWord, expiresMinutes, linkUsable } from "./notices";
 import { slotLabel } from "./tools";
 
 /**
@@ -24,6 +24,7 @@ import { slotLabel } from "./tools";
 export const UPDATE_EVENTS = {
   "order.confirmed": orderBookingEvents["order.confirmed"],
   "order.accepted": orderBookingEvents["order.accepted"],
+  "order.ready": orderBookingEvents["order.ready"],
   "order.delivered": orderBookingEvents["order.delivered"],
   "order.cancelled": orderBookingEvents["order.cancelled"],
   "booking.confirmed": orderBookingEvents["booking.confirmed"],
@@ -100,6 +101,8 @@ export interface StatusFacts {
     state: string;
     revision: number;
   };
+  /** Where a pickup is collected and that place's time zone (vendor-service's getPickupLocation). */
+  pickup?: { address: string; zone: string };
   /** order-booking's `getFinalQuoteLink` (D-184): the final-price page or the difference's pay link. */
   finalLink?: { url: string; expiresAt: string };
 }
@@ -122,6 +125,41 @@ export function relativeWhen(at: string | undefined, now: number, locale: Locale
   return locale === "fr"
     ? `dans environ ${String(minutes)} min`
     : `in about ${String(minutes)} min`;
+}
+
+/**
+ * How long the store keeps a pickup: order-booking ends the order (UNCLAIMED) this long after the
+ * event's `readyAt` (its src/jobs.ts reads the same contract default).
+ */
+const PICKUP_HOLD_MS = SETTINGS_DEFAULTS.pickupHoldMinutes * 60_000;
+
+/**
+ * When an `order.ready` text's hold ends, or undefined when that text must not go (D-250): a
+ * delivery order (its driver's pick-up is told instead, `delivery.picked_up`), an event with no
+ * code, an order no longer waiting at the counter (collected, cancelled, ended), or a hold already
+ * over. So an event that arrives late says nothing.
+ */
+export function readyHoldEnd(
+  event: UpdateEvent,
+  facts: StatusFacts | undefined,
+  now: number,
+): string | undefined {
+  const d = event.data;
+  if (event.type !== "order.ready" || d["fulfilment"] !== "pickup") return undefined;
+  if (d["pickupCode"] === undefined || facts?.status !== "READY_FOR_PICKUP") return undefined;
+  const end = Date.parse(d["readyAt"] as string) + PICKUP_HOLD_MS;
+  return end > now ? new Date(end).toISOString() : undefined;
+}
+
+/**
+ * The end of a pickup's hold in the store's own time, as `order.ready_pickup` reads it after "by" /
+ * "avant": "8:30 pm", "20 h 30"; after midnight with its day ("1:30 am tomorrow", "demain, 1 h 30").
+ */
+export function holdLabel(iso: string, zone: string, locale: Locale, now: number): string {
+  const time = clock(iso, zone, locale).replace(/ ([ap])\.m\./u, " $1m");
+  const day = dayWord(iso, zone, locale, now);
+  if (day === undefined) return time;
+  return locale === "fr" ? `${day}, ${time}` : `${time} ${day}`;
 }
 
 const pickupEta = (event: UpdateEvent, facts: StatusFacts | undefined) =>
@@ -236,6 +274,21 @@ export function updateFor(
           vendorName: facts.vendorName.slice(0, 80),
           fulfilment: facts.fulfilment,
           ready,
+        },
+      };
+    }
+    case "order.ready": {
+      const end = readyHoldEnd(event, facts, now);
+      const pickup = facts?.pickup;
+      if (facts === undefined || end === undefined || pickup === undefined) return undefined;
+      return {
+        key: "order.ready_pickup",
+        vars: {
+          ref,
+          vendorName: facts.vendorName.slice(0, 80),
+          address: pickup.address,
+          holdUntil: holdLabel(end, pickup.zone, locale, now),
+          pickupCode: d["pickupCode"],
         },
       };
     }

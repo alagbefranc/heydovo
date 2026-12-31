@@ -279,6 +279,60 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(await c.stored()).toEqual([]);
   });
 
+  it("D-250: order.ready texts a pickup's code with the store's real address, unit line included, once; the code is kept nowhere, on the last try either", async () => {
+    const code = "K7Q2M9";
+    const logs = vi.spyOn(console, "log");
+    const c = await routed(SHOPPER, seed.shopperId, seed.pickupOrderId, "P4831");
+    const ready = (readyAt: number) =>
+      buildEnvelope(
+        orderBookingEvents["order.ready"],
+        {
+          data: {
+            orderId: seed.pickupOrderId,
+            ref: "P4831",
+            readyAt: new Date(readyAt).toISOString(),
+            fulfilment: "pickup",
+            pickupCode: code,
+          },
+          actor: { kind: "system" },
+          correlationId: uuidv7(),
+          idempotencyKey: `it-${uuidv7()}`,
+        } as never,
+        () => Date.now(),
+      );
+    // The location its summary was made for, as create_order_draft keeps it (src/tools.ts).
+    await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<ConversationState>("state");
+      if (s === undefined) throw new Error("no state");
+      s.refs = [
+        {
+          refId: seed.pickupOrderId,
+          refType: "order",
+          ref: "P4831",
+          locationId: seed.closingLocationId,
+        },
+      ];
+      await ctx.storage.put("state", s);
+    });
+    const event = ready(Date.now());
+    // A send that fails on the last try: dropped, never kept by our dead-letter queue.
+    c.failSend();
+    expect(await deliver(event, INBOX, 5)).toEqual(["ack"]);
+    expect(c.sent).toEqual([]);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(c.sent[0]?.text).toContain(
+      `Order P4831 is ready at Corner Store, 9 Main St, Unit 4, Winnipeg. Show this code at the counter: ${code}. Please pick it up by `,
+    );
+    // Past the 2-hour hold: nothing.
+    expect(await deliver(ready(Date.now() - 2 * 3_600_000))).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(await c.everything()).not.toContain(code);
+    expect(logs.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain(code);
+    logs.mockRestore();
+  });
+
   /** An order-booking booking event, as its outbox writes it. */
   const bookingEvent = (type: string, data: Record<string, unknown>) =>
     buildEnvelope(

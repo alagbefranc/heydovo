@@ -66,6 +66,7 @@ export default {
     try {
       config = loadEnv(Config, env, log);
     } catch {
+      for (const message of batch.messages) if (keepsACode(message, log)) message.ack();
       batch.retryAll({ delaySeconds: 30 });
       return;
     }
@@ -85,7 +86,8 @@ export default {
               queue: batch.queue.slice(0, 80),
               type: typeof type === "string" ? type.slice(0, 60) : "none",
             });
-            message.retry({ delaySeconds: 30 });
+            if (type === "order.ready") message.ack();
+            else message.retry({ delaySeconds: 30 });
             return;
           }
           if (type === "user.closed") {
@@ -127,6 +129,10 @@ export default {
           message.ack();
         } catch (error) {
           log.error("event_failed", { errorType: error instanceof Error ? error.name : "unknown" });
+          if (keepsACode(message, log)) {
+            message.ack();
+            return;
+          }
           if (message.attempts >= 5) {
             // max_retries is 4: this retry sends it to the dead-letter queue.
             log.error("event_dead_lettered", {
@@ -161,6 +167,21 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 type QueueMessage = Message;
+
+/**
+ * An `order.ready` on its last try (max_retries is 4): its next retry would put it in our
+ * dead-letter queue, which keeps it, and it carries a pickup code (docs/ALGORITHMS.md §16: never
+ * stored). It is dropped instead, and ops is told which order, whose customer has no code.
+ */
+function keepsACode(message: QueueMessage, log: Logger): boolean {
+  if ((message.body as { type?: unknown } | null)?.type !== "order.ready") return false;
+  if (message.attempts < 5) return false;
+  const event = parseUpdate(message.body);
+  log.error("pickup_ready_dropped", {
+    orderId: event === undefined || "invalid" in event ? "unknown" : event.refId,
+  });
+  return true;
+}
 
 async function handleReceived(
   message: QueueMessage,
@@ -240,6 +261,15 @@ async function handleUpdate(
       message.ack();
       return;
     }
+  }
+  if (
+    event.type === "order.ready" &&
+    (config.PICKUP_READY_ENABLED !== "true" || event.data["fulfilment"] !== "pickup")
+  ) {
+    // A delivery order's customer hears of its driver's pick-up instead (delivery.picked_up).
+    log.info("update_not_told", { type: event.type });
+    message.ack();
+    return;
   }
   const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
   const route = await db.transaction((tx) => routeFor(tx, event.refId));

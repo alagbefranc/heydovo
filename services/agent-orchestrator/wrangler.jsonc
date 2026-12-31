@@ -30,6 +30,8 @@
     // D-158 item 2: the Vault link and offer; off by default.
     "VAULT_ENABLED": "false",
     "BOOKINGS_ENABLED": "false",
+    // D-250: the "your order is ready" text with a pickup order's code; off by default.
+    "PICKUP_READY_ENABLED": "false",
   },
   "durable_objects": {
     "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
@@ -121,6 +123,8 @@
         // D-158 item 2: the Vault link and offer, on for staging.
         "VAULT_ENABLED": "true",
         "BOOKINGS_ENABLED": "true",
+        // D-250: the "your order is ready" text with a pickup order's code, on for staging.
+        "PICKUP_READY_ENABLED": "true",
       },
       "durable_objects": {
         "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
