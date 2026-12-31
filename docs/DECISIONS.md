@@ -3319,3 +3319,19 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Tests:** 1,669 unit tests; the database suite on a real Postgres and real bindings (106 and 42 passed; 9 skipped for want of Uber and Stripe test keys, which CI has). 43 guards were broken on purpose, 41 caught; the other two repeat a check made elsewhere.
 - **Files:** services/order-booking-service, docs/ENV.md (D-052), docs/ALGORITHMS.md §19, docs/THREAT_MODEL.md, docs/PENDING.md. No contract, migration or dependency.
 - **Status:** built; not yet on staging.
+
+### D-265 What Uber's "no" to a booking means (delivery-service) (2026-12-31)
+
+- **Owner:** "yes to all six open questions" (2026-12-24, item 30), whose contract (D-241) gives "the courier service refused this request" a code of its own, COURIER_REFUSED; and "prioritize dedup and loops" (2026-12-23).
+- **This change:** delivery-service only.
+  - `book` answers COURIER_REFUSED when Uber does not take the customer's phone number and complains of nothing else.
+  - Uber's `used_quote` and `request_timeout` to a booking are an unknown outcome, no longer a "no". They used to free the order, so the next try went out under a new delivery id and could book a second courier. Now the order stays reserved and is asked again with the same id.
+- **Readings (Claude):**
+  1. (C) COURIER_REFUSED is kept narrow: five of them offer the customer a cancellation, which may end in a full refund with the store paid by Hey Dovo (D-264). A fault of ours, of our Uber account or of Uber's (a missing field, a time, an address, billing, an outage), or wording we do not know, stays UNAVAILABLE.
+  2. (C) A store's phone number Uber does not take is not a refusal of the order: it would end every delivery of that store at Hey Dovo's cost, and the number can be put right. It answers UNAVAILABLE and is logged as an error for staff.
+  3. (C) An order whose outcome stays unknown for 50 minutes waits for staff, as before (D-232; the open question on the reconcile pass, docs/PENDING.md).
+- **Seen from Uber itself** (its test app, 2026-12-31): the words are those of its public specification; a refused booking does not spend the quote; `used_quote` comes only once a courier is booked on it. The real tests check this on every push.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the store's number (2), and a complaint named `__proto__` that went unseen. Answered by the test app: whether a refused booking spends its quote.
+- **Tests:** 154 unit tests; the real suites against Uber's test app and Postgres (15 passed, 1 skipped: a webhook sent by Uber itself). Every new guard broken on purpose, each caught.
+- **Files:** services/delivery-service, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** built; not yet on staging.

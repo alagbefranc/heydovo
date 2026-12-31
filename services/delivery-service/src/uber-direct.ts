@@ -19,14 +19,15 @@ import type {
  * a minute before it expires; Get Delivery Quote, Create Delivery and Cancel Delivery under our
  * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
  * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
- * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, a phone number Uber
- * does not take is `request_refused`, any other is `rejected`) except 408, 409 and a Create's
- * `request_timeout` or `used_quote`, whose outcome is unknown; a request that never reached Uber (no token, a 429, the breaker open) is a `not_sent`
- * refusal; anything else throws and the service answers UNAVAILABLE. The token, the secret and
- * Uber's error messages are never logged or put in an error. Money must be CAD in whole cents.
- * Quote, Create, Get, Cancel and a retried Create (409 `duplicate_delivery`) are checked against
- * Uber's test app (test/integration, D-126). shortcut: the refusal codes below follow Uber's
- * OpenAPI (Direct API 1.0.1) and are not produced in the test app.
+ * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, a customer's phone
+ * number Uber does not take is `request_refused`, any other is `rejected`) except 408, 409 and a
+ * Create's `request_timeout` or `used_quote`, whose outcome is unknown; a request that never reached
+ * Uber (no token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the
+ * service answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
+ * put in an error. Money must be CAD in whole cents.
+ * Quote, Create, Get, Cancel, a retried Create (409 `duplicate_delivery`), a phone number not taken
+ * and a used quote are checked against Uber's test app (test/integration, D-126, D-265). shortcut:
+ * the other refusal codes below follow Uber's OpenAPI (Direct API 1.0.1) and are not produced there.
  */
 
 export const UBER_TOKEN_URL = "https://auth.uber.com/oauth/v2/token";
@@ -44,8 +45,8 @@ const REFUSALS: Record<string, RefusalKind> = {
 };
 
 /**
- * The one refusal of a request itself (D-241): a phone number, first sent at Create, that Uber does
- * not take. Its OpenAPI answers 400 `invalid_params` with the field and this sentence in `metadata`.
+ * A phone number, first sent at Create, that Uber does not take: 400 `invalid_params` with the field
+ * and this sentence in `metadata`. The customer's is the one refusal of a request itself (D-241).
  * `invalid_params` alone is not enough: the same code is a field we forgot, a time or an address
  * that changed since the quote, or Uber's geocoder failing. Other words: `rejected`, as before.
  */
