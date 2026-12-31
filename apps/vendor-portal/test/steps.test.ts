@@ -396,7 +396,7 @@ describe("whose answers this device holds (D-207): never the last person's", () 
 describe("setupSteps with drafts: a saved step is not the next one, and is not done", () => {
   it("moves the one next step past the steps kept on this device", () => {
     const steps = setupSteps(
-      { kind: "application", status: "applied", payoutAccountReady: false, submittedAt: undefined },
+      { kind: "application", status: "applied", submittedAt: undefined },
       "restaurant",
       new Set(["where"] as const),
     );
@@ -421,7 +421,6 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
     const steps = setupSteps({
       kind: "application",
       status: "applied",
-      payoutAccountReady: false,
       submittedAt: undefined,
     });
     expect(Object.fromEntries(steps.map((s) => [s.id, s.href]))).toEqual({

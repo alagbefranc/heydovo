@@ -11,9 +11,10 @@ import type { Logger } from "./lib/logger";
  * bound queue keeps the event in the outbox (NO_ROUTE), never half-sent: its row is backed off, up
  * to five minutes between tries, so it holds up no other event, but it stays until the queue is
  * bound. Every consumer's queue is bound, so none waits like that. analytics-service, `stock.changed`'s
- * only consumer, does not read its queue yet, so those events are lost when the queue's retention
- * ends. Each run logs the oldest row's age, and warns `outbox_stale` past 15
- * minutes. Runs after each call that can write an event, after each inbox batch, and every minute.
+ * only consumer, keeps nothing of it (none of its reports uses it), so one that is never read before
+ * the queue's retention ends is no loss. Each run logs the oldest row's age, and warns
+ * `outbox_stale` past 15 minutes. Runs after each call that can write an event, after each inbox
+ * batch, and every minute.
  */
 
 export const STALE_AFTER_MS = 15 * 60 * 1000;

@@ -398,6 +398,8 @@ describe("statements, payouts and the bank account are the owner's alone", () =>
     "/api/wallet-payments-service/listVendorPayouts",
   ];
   const BANK = "/api/wallet-payments-service/createConnectOnboardingLink";
+  /** Both of the bank page's routes: the link, and where the set-up stands (D-256). */
+  const BANK_ROUTES = [BANK, "/api/wallet-payments-service/getPayoutSetup"];
   const as = (vendor_role: unknown, expIn = 3_600) =>
     jwt({
       aal: "aal2",
@@ -407,15 +409,15 @@ describe("statements, payouts and the bank account are the owner's alone", () =>
     });
 
   it("lets the owner through to the gateway", async () => {
-    for (const path of [...ROUTES, BANK]) {
+    for (const path of [...ROUTES, ...BANK_ROUTES]) {
       const res = await post(path, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
       expect(res.status, path).toBe(200);
     }
-    expect(gatewayCalls).toBe(ROUTES.length + 1);
+    expect(gatewayCalls).toBe(ROUTES.length + BANK_ROUTES.length);
   });
 
   it("refuses a manager, staff and an unreadable role before the gateway, and keeps them signed in", async () => {
-    for (const path of [...ROUTES, BANK]) {
+    for (const path of [...ROUTES, ...BANK_ROUTES]) {
       for (const role of ["manager", "staff", undefined, ["owner"], "Owner"]) {
         const res = await post(path, {}, `${COOKIES.access}=${as(role)}; ${rt("rt")}`);
         expect(res.status, `${path} ${JSON.stringify(role)}`).toBe(403);
@@ -515,7 +517,7 @@ describe("statements, payouts and the bank account are the owner's alone", () =>
     expect((await page("/en/earnings", worker)).status).toBe(200);
   });
 
-  it("with the bank page's flag off, answers neither the page nor its route, whoever asks", async () => {
+  it("with the bank page's flag off, answers neither the page nor its two routes, whoever asks", async () => {
     const cookie = `${COOKIES.access}=${as("owner")}; ${rt("rt")}`;
     const page = (path: string, to: typeof worker) =>
       to.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie } }), env, {});
@@ -524,9 +526,11 @@ describe("statements, payouts and the bank account are the owner's alone", () =>
         ...{ buildEnvironment: "local", earningsEnabled: true },
         payoutsEnabled,
       });
-      const res = await post(BANK, {}, cookie, {}, off);
-      expect(res.status).toBe(404);
-      expect((await errorOf(res)).code).toBe("NOT_FOUND");
+      for (const path of BANK_ROUTES) {
+        const res = await post(path, {}, cookie, {}, off);
+        expect(res.status, path).toBe(404);
+        expect((await errorOf(res)).code).toBe("NOT_FOUND");
+      }
       expect(gatewayCalls).toBe(0);
       const moved = await page("/fr/settings/payouts?done=1", off);
       expect([moved.status, moved.headers.get("location")]).toEqual([303, "/fr"]);

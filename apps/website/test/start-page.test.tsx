@@ -6,7 +6,7 @@ import { StartPage } from "../src/components/start/StartPage";
 import { qrPath } from "../src/components/start/QrCode";
 import { CLAIMS } from "../src/config/launch";
 import { DOVO_PHONE } from "../src/config/site";
-import { LEGAL_UI, SECURITY, START } from "../src/content/pages";
+import { LEGAL_UI, SECURITY, START, STOP } from "../src/content/pages";
 import { startView } from "../src/lib/start-page";
 
 vi.mock("next/font/local", () => ({
@@ -170,7 +170,7 @@ function leaves(value: unknown): string[] {
 
 describe("French typography in the new pages' copy", () => {
   it("uses a no-break space (U+00A0, which the fonts have) before ? : ! ; and inside « »", () => {
-    const strings = leaves([START.fr, LEGAL_UI.fr, SECURITY.fr]).join("\n");
+    const strings = leaves([START.fr, LEGAL_UI.fr, SECURITY.fr, STOP.fr]).join("\n");
     expect(strings).not.toMatch(/[^\u00A0][?!;:]/);
     expect(strings).not.toMatch(/«[^\u00A0]/);
     expect(strings).not.toMatch(/[^\u00A0]»/);

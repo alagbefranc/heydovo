@@ -145,7 +145,8 @@ export function createHandlers(deps: Deps) {
     ...methods,
     /** A queue message: VALIDATION_FAILED for one that breaks its contract (dead-letter it). */
     handleEvent: (body: unknown) => handleEvent(deps, body),
-    runMinute: (correlationId: string) => runMinute(deps, correlationId),
+    runMinute: (correlationId: string, publish?: () => Promise<void>) =>
+      runMinute(deps, correlationId, publish),
     runDaily: (correlationId: string) => runDaily(deps, correlationId),
   };
 }

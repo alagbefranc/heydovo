@@ -675,17 +675,29 @@ describe.skipIf(setup.skip !== undefined)(
           { cron: "* * * * *", scheduledTime: Date.now(), noRetry: () => undefined },
           env,
         );
-      await holding(
-        "select 1 from catalogue.imports where id = $1 for update",
-        [stuck.importId],
-        minute,
-      );
-      expect(await left()).toEqual([
-        [stuck.importId, 3],
-        [young.importId, 3],
-      ]);
-      await minute();
-      expect(await left()).toEqual([[young.importId, 3]]);
+      // The Worker's clock, held still so that the hour changes only when the test says so.
+      const failedAt = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(failedAt);
+      try {
+        await holding(
+          "select 1 from catalogue.imports where id = $1 for update",
+          [stuck.importId],
+          minute,
+        );
+        const kept = [
+          [stuck.importId, 3],
+          [young.importId, 3],
+        ];
+        expect(await left()).toEqual(kept);
+        // It failed once, so it waits for the next hour (D-252), not for the next minute.
+        await minute();
+        expect(await left()).toEqual(kept);
+        clock.mockReturnValue(failedAt + 3_600_000);
+        await minute();
+        expect(await left()).toEqual([[young.importId, 3]]);
+      } finally {
+        clock.mockRestore();
+      }
       // What was published stays: only the drafts go.
       expect(await s.listed()).toHaveLength(3);
     }, 30_000);

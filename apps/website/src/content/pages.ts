@@ -64,6 +64,21 @@ export interface SecurityCopy {
   machineReadable: string;
 }
 
+export interface StopCopy {
+  meta: { title: string; description: string };
+  eyebrow: string;
+  title: string;
+  /** Each has the word START once, printed bold. */
+  lead: string;
+  button: string;
+  buttonNote: string;
+  /** Before Dovo's number, on every device: a computer has no button. */
+  number: string;
+  sections: readonly { heading: string; paragraphs: readonly string[] }[];
+  person: { heading: string; text: string };
+  store: { heading: string; text: string; link: string };
+}
+
 export const START: Readonly<Record<Language, StartCopy>> = {
   en: {
     meta: {
@@ -246,5 +261,108 @@ export const SECURITY: Readonly<Record<Language, SecurityCopy>> = {
       },
     ],
     machineReadable: `Le même contact, pour les outils${T}: /.well-known/security.txt (RFC 9116).`,
+  },
+};
+
+/**
+ * `/stop` (D-111 item 3): what the reply to STOP links to. START is the only word that brings the
+ * texts back, in French too (D-114), and a lone CANCEL, END or QUIT is a STOP (D-059).
+ */
+export const STOP: Readonly<Record<Language, StopCopy>> = {
+  en: {
+    meta: {
+      title: "Stopping and starting texts | Hey Dovo",
+      description:
+        "How to get texts from Dovo again after you sent STOP, what STOP does, and how to reach a person.",
+    },
+    eyebrow: "Texts from Dovo",
+    title: "Stopping and starting texts",
+    lead: "If you texted STOP, Dovo no longer texts you. To come back, text START to the same number.",
+    button: "Text START",
+    buttonNote: "It opens your messages with START ready to send.",
+    number: "Dovo’s number:",
+    sections: [
+      {
+        heading: "Didn’t mean to stop?",
+        paragraphs: [
+          "A text that says only CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP too. Text START, then tell Dovo in your own words what you want to cancel or change.",
+        ],
+      },
+      {
+        heading: "What STOP does",
+        paragraphs: [
+          "Dovo sends nothing more to your number, not even news about an order. An order waiting for your answer is cancelled. An order you already approved goes ahead.",
+        ],
+      },
+      {
+        heading: "What START does",
+        paragraphs: [
+          "START brings the texts back. A cancelled order does not come back with it: ask Dovo for it again.",
+        ],
+      },
+      {
+        heading: "Your information",
+        paragraphs: [
+          "STOP does not close your account or erase what we keep about you. To ask for either, email us at the address below.",
+        ],
+      },
+    ],
+    person: {
+      heading: "Talk to a person",
+      text: "Email support@heydovo.com. Never put a PIN, a code or a card number in an email.",
+    },
+    store: {
+      heading: "If you run a store with Dovo",
+      text: "The same words stop the order texts to your phone. Your orders are still in your store dashboard.",
+      link: "Open your store dashboard",
+    },
+  },
+  fr: {
+    meta: {
+      title: "Arrêter et reprendre les textos | Hey Dovo",
+      description:
+        "Comment recevoir de nouveau les textos de Dovo après avoir envoyé STOP, ce que fait STOP et comment joindre une personne.",
+    },
+    eyebrow: "Les textos de Dovo",
+    title: "Arrêter et reprendre les textos",
+    lead: "Si vous avez texté STOP ou ARRÊT, Dovo ne vous texte plus. Pour revenir, textez START au même numéro.",
+    button: "Texter START",
+    buttonNote: "Vos messages s’ouvrent avec START prêt à envoyer.",
+    number: `Le numéro de Dovo${T}:`,
+    sections: [
+      {
+        heading: `Vous ne vouliez pas arrêter${T}?`,
+        paragraphs: [
+          "Un texto qui dit seulement CANCEL, END, QUIT ou UNSUBSCRIBE compte aussi comme STOP. Textez START, puis dites à Dovo, dans vos propres mots, ce que vous voulez annuler ou changer.",
+        ],
+      },
+      {
+        heading: "Ce que fait STOP",
+        paragraphs: [
+          "Dovo n’envoie plus rien à votre numéro, pas même des nouvelles d’une commande. Une commande qui attend votre réponse est annulée. Une commande déjà approuvée suit son cours.",
+        ],
+      },
+      {
+        heading: "Ce que fait START",
+        paragraphs: [
+          `START fait revenir les textos. Le mot est le même en français${T}: «${T}Reprendre${T}» ne fonctionne pas. Une commande annulée ne revient pas avec lui${T}: redemandez-la à Dovo.`,
+        ],
+      },
+      {
+        heading: "Vos renseignements",
+        paragraphs: [
+          "STOP ne ferme pas votre compte et n’efface pas ce que nous gardons à votre sujet. Pour demander l’un ou l’autre, écrivez-nous à l’adresse ci-dessous.",
+        ],
+      },
+    ],
+    person: {
+      heading: "Parler à une personne",
+      text: "Écrivez à support@heydovo.com. Ne mettez jamais un NIP, un code ou un numéro de carte dans un courriel.",
+    },
+    store: {
+      heading: "Si vous tenez un commerce avec Dovo",
+      text: "Les mêmes mots arrêtent les textos de commandes envoyés à votre téléphone. Vos commandes restent dans votre tableau de bord.",
+      link: "Ouvrir votre tableau de bord",
+    },
   },
 };

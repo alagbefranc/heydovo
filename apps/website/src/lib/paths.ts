@@ -10,6 +10,8 @@ export interface LocalePaths {
   vendorTerms: string;
   /** The security disclosure note (security.txt's Policy). */
   security: string;
+  /** Where the reply to STOP sends people (D-111 item 3). */
+  stop: string;
 }
 
 export const PATHS: Readonly<Record<Language, LocalePaths>> = {
@@ -21,6 +23,7 @@ export const PATHS: Readonly<Record<Language, LocalePaths>> = {
     refunds: "/refunds",
     vendorTerms: "/vendor-terms",
     security: "/security",
+    stop: "/stop",
   },
   fr: {
     home: "/fr",
@@ -30,6 +33,7 @@ export const PATHS: Readonly<Record<Language, LocalePaths>> = {
     refunds: "/fr/refunds",
     vendorTerms: "/fr/vendor-terms",
     security: "/fr/security",
+    stop: "/fr/stop",
   },
 };
 

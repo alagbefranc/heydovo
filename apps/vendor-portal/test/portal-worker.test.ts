@@ -113,6 +113,8 @@ describe("/api: the allow-list and the session", () => {
       "/api/wallet-payments-service/listVendorPayouts",
       // The bank account (D-255): a page of Stripe's to set it up on, the store's owner only.
       "/api/wallet-payments-service/createConnectOnboardingLink",
+      // And where that set-up stands at Stripe (D-256).
+      "/api/wallet-payments-service/getPayoutSetup",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",

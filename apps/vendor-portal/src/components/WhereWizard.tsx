@@ -33,7 +33,7 @@ import {
   wizardProgress,
 } from "../lib/steps";
 import { useGroup } from "./useGroup";
-import { DoneScreen, LoadFailed, NextButton, WizardFrame } from "./WizardFrame";
+import { DoneScreen, LoadFailed, NextButton, SetupBar, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started, step 2 "Where and when" (D-180, D-189; GlossGenius 9970 steps 2 to 7), two screens:
@@ -69,7 +69,7 @@ export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
     });
   }, [ready, group, lang]);
   if (failed) return <LoadFailed lang={lang} />;
-  if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
+  if (start === undefined) return <Loading lang={lang} label={MESSAGES[lang].loading} />;
   return <Where lang={lang} group={group} start={start} />;
 }
 
@@ -81,7 +81,8 @@ interface Start {
   unsaved: boolean;
 }
 
-export function Loading({ label }: { label: string }): ReactNode {
+/** A step still loading, under the bar every setup screen has (D-206: "Sign out" is on it). */
+export function Loading({ lang, label }: { lang: Lang; label: string }): ReactNode {
   // Skeletons only once mounted, as Landing does: rendered on the server they carry style
   // attributes, which the portal's CSP (style-src 'self') blocks.
   const [mounted, setMounted] = useState(false);
@@ -89,15 +90,22 @@ export function Loading({ label }: { label: string }): ReactNode {
     setMounted(true);
   }, []);
   return (
-    <div className="vp-wiz" role="status">
-      <VisuallyHidden>{label}</VisuallyHidden>
-      {mounted ? (
-        <div aria-hidden="true" className="vp-wiz__card vp-loading__shape">
-          <Skeleton className="vp-sk vp-sk--kicker" />
-          <Skeleton className="vp-sk vp-sk--title" index={1} />
-          <Skeleton className="vp-sk vp-sk--line" index={2} />
-        </div>
-      ) : null}
+    <div className="vp-wiz">
+      <div className="vp-wiz__card">
+        <SetupBar lang={lang} />
+        <main className="vp-wiz__main" id="main">
+          <div className="vp-wiz__col" role="status">
+            <VisuallyHidden>{label}</VisuallyHidden>
+            {mounted ? (
+              <div aria-hidden="true" className="vp-loading__shape">
+                <Skeleton className="vp-sk vp-sk--kicker" />
+                <Skeleton className="vp-sk vp-sk--title" index={1} />
+                <Skeleton className="vp-sk vp-sk--line" index={2} />
+              </div>
+            ) : null}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

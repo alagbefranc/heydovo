@@ -2,9 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // analytics-service (docs/BUILD_PLAN.md step 20): a queue consumer and one daily job. Internal:
   // no route, never on workers.dev, no entrypoint yet (admin-service's reads wait for a contract).
-  // The top level is local development only (made-up ids).
-  // No queue is bound yet, consumer or producer (CLAUDE.md, Open items): the two inbox queues and
-  // TO_USER_SERVICE go in together, so an erasure answer never waits in the outbox for a route.
+  // The top level is local development only (made-up ids); staging's ids are listed in
+  // infra/bindings/allow-list.json.
   "name": "heydovo-analytics-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -14,6 +13,30 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  // Consumers: our inbox and the wallet's private lane to us, the only queue a refund is taken from
+  // (D-058, src/events.ts `onItsQueue`), both with our dead-letter queue. At most two at once of each
+  // (`max_concurrency`): with the daily job that is this service's five database connections (D-227).
+  // The waits between tries are src/index.ts `backOff`. Producer: user-service's inbox, for the
+  // answer to an erasure (src/publisher.ts).
+  "queues": {
+    "producers": [{ "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" }],
+    "consumers": [
+      {
+        "queue": "heydovo-local-analytics-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "max_concurrency": 2,
+        "dead_letter_queue": "heydovo-local-analytics-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-analytics-service-from-wallet",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "max_concurrency": 2,
+        "dead_letter_queue": "heydovo-local-analytics-service-dlq",
+      },
+    ],
+  },
   // Daily: retention, and any erasure answer the outbox still holds.
   "triggers": { "crons": ["41 6 * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to
@@ -36,6 +59,25 @@
       "name": "heydovo-analytics-service-staging",
       "workers_dev": false,
       "preview_urls": false,
+      "queues": {
+        "producers": [{ "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" }],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-analytics-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "max_concurrency": 2,
+            "dead_letter_queue": "heydovo-staging-analytics-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-analytics-service-from-wallet",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "max_concurrency": 2,
+            "dead_letter_queue": "heydovo-staging-analytics-service-dlq",
+          },
+        ],
+      },
       "triggers": { "crons": ["41 6 * * *"] },
       "vars": {
         "SERVICE_NAME": "analytics-service",
