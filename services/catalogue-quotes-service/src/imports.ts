@@ -42,7 +42,7 @@ import type {
   ProductRow,
   Tx,
 } from "./store";
-import { countFailedTry, withTriesLeft } from "./tries";
+import { EXPIRY_LOOK, keepFailedTry, withTryLeft } from "./tries";
 
 /**
  * The menu import (D-221): a store's file as drafts, checked item by item, that go live only when
@@ -646,19 +646,19 @@ const EXPIRY_MAX = 500;
 
 /**
  * Deletes the imports past their 30 days, with their items, each in its own transaction: one that
- * fails is named in an error and passed over, for the others and for this run, and is tried three
- * times a day (src/tries.ts).
+ * fails is named in an error and passed over, for the others and for this run, and is tried once an
+ * hour (src/tries.ts).
  */
 export async function expireImports(deps: Deps, correlationId: string): Promise<number> {
   const log = deps.logger(correlationId);
   const now = new Date(deps.now());
   let deleted = 0;
   let after: { expiresAt: Date; id: string } | undefined;
-  for (let tried = 0; tried < EXPIRY_MAX;) {
+  for (let tried = 0, looked = 0; tried < EXPIRY_MAX && looked < EXPIRY_LOOK;) {
     const past = await deps.store.tx(SYSTEM, (tx) => tx.expiredImports(now, after, EXPIRY_BATCH));
-    const due = await withTriesLeft(
+    const due = await withTryLeft(
       deps,
-      "expireImport",
+      "jobExpireImport",
       past.map((i) => i.id),
     );
     for (const id of due) {
@@ -668,10 +668,11 @@ export async function expireImports(deps: Deps, correlationId: string): Promise<
       } catch (error) {
         const errorType = error instanceof Error ? error.name : typeof error;
         log.error("import_not_deleted", { importId: id, errorType });
-        await countFailedTry(deps, "expireImport", id);
+        await keepFailedTry(deps, "jobExpireImport", id);
       }
     }
     tried += due.length;
+    looked += past.length;
     after = past.at(-1);
     if (past.length < EXPIRY_BATCH) break;
   }

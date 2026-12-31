@@ -6,11 +6,12 @@ import type { JobClaim, Tx } from "./store";
 
 /**
  * The scheduled work (wrangler.jsonc crons):
- * - every minute: quote expiry, imports past their 30 days (D-221), then the embedding jobs (§2);
+ * - every minute: quote expiry, imports past their 30 days (D-221), the outbox, then the embedding
+ *   jobs (§2);
  * - daily: retention (§22).
  * Each part runs on its own, so one failing does not stop the others (logged, tried again on the
  * next run). The embeddings come last: they wait for another company's answer, and a run that dies
- * there has done the rest.
+ * there has done the rest. They write no event, so the outbox needs no second turn after them.
  */
 
 const DAY = 86_400_000;
@@ -102,11 +103,17 @@ export async function runEmbeddings(
   return done;
 }
 
-export async function runMinute(deps: Deps, correlationId: string): Promise<void> {
+/** `publish` sends the outbox (src/index.ts): the expiries' events do not wait for a paid call. */
+export async function runMinute(
+  deps: Deps,
+  correlationId: string,
+  publish: () => Promise<void> = () => Promise.resolve(),
+): Promise<void> {
   const log = deps.logger(correlationId);
   for (const [name, work] of [
     ["quote_expiry", () => expireQuotes(deps, correlationId)],
     ["import_expiry", () => expireImports(deps, correlationId)],
+    ["outbox", publish],
     ["embeddings", () => runEmbeddings(deps, correlationId)],
   ] as const) {
     try {
@@ -140,5 +147,5 @@ export async function runDaily(deps: Deps, correlationId: string): Promise<void>
       log.error("job_failed", { job: `retention_${name}`, errorType: errorType(error) });
     }
   }
-  log.info("retention_done", counts);
+  if (Object.keys(counts).length > 0) log.info("retention_done", counts);
 }

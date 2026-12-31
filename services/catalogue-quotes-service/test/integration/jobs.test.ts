@@ -305,7 +305,7 @@ describe.skipIf(setup.skip !== undefined)("quotes past their validity (D-252)", 
       [vendorId, Array.from({ length: n }, () => uuidv7()), minutes],
     );
 
-  it("one the database never takes stops no other, is tried three times a day, and is said aloud", async () => {
+  it("one the database never takes stops no other, is tried once an hour, and is said aloud", async () => {
     const refused = uuidv7();
     const bad = await quoted(refused, 101, 120);
     const fine = uuidv7();
@@ -330,32 +330,36 @@ describe.skipIf(setup.skip !== undefined)("quotes past their validity (D-252)", 
       execute function public.it_refuse()`);
     try {
       const log = logged();
-      // One clock for every run, so the test does not depend on midnight.
-      const now = Date.now();
+      // One clock, so the test does not depend on when the hour changes.
+      let clock = Date.now();
       const expire = () =>
-        expireQuotes({ store: store(), now: () => now, logger: log.logger }, uuidv7());
-      // 100 a run: three runs for the first hundred, then three more for the last one of them.
-      for (let minute = 0; minute < 6; minute += 1) await expire();
-      expect(await expired()).toEqual(idsOf(good));
-      const tries = log.said("quote_not_expired");
-      expect(tries).toHaveLength(3 * bad.length);
-      expect(new Set(tries.map((l) => l["quoteId"]))).toEqual(new Set(bad.map((q) => q.id)));
-      expect(tries.every((l) => l["level"] === "error")).toBe(true);
-      expect(JSON.stringify(log.lines)).not.toContain("sink");
-      // Out of tries for today: the next runs ask for none of them.
+        expireQuotes({ store: store(), now: () => clock, logger: log.logger }, uuidv7());
+      // 100 a run: the first hundred, then the last one of them with the two that can be saved.
       await expire();
-      expect(log.said("quote_not_expired")).toHaveLength(3 * bad.length);
+      await expire();
+      expect(await expired()).toEqual(idsOf(good));
+      const tries = () => log.said("quote_not_expired");
+      expect(tries()).toHaveLength(bad.length);
+      expect(new Set(tries().map((l) => l["quoteId"]))).toEqual(new Set(bad.map((q) => q.id)));
+      expect(tries().every((l) => l["level"] === "error")).toBe(true);
+      expect(JSON.stringify(log.lines)).not.toContain("sink");
+      // Tried once this hour: the next runs ask for none of them. The next hour, once again each.
+      await expire();
+      expect(tries()).toHaveLength(bad.length);
+      clock += 3_600_000;
+      for (let minute = 0; minute < 3; minute += 1) await expire();
+      expect(tries()).toHaveLength(2 * bad.length);
     } finally {
       await inspect("drop function public.it_refuse() cascade");
     }
-    // Whatever refused it is gone: the next day, two runs at once end each one once.
-    const tomorrow = Date.now() + 86_400_000;
+    // Whatever refused it is gone: two hours on, two runs at once end each one once.
+    const later = Date.now() + 2 * 3_600_000;
     await Promise.all(
       [1, 2].map(() =>
-        expireQuotes({ store: store(), now: () => tomorrow, logger: logged().logger }, uuidv7()),
+        expireQuotes({ store: store(), now: () => later, logger: logged().logger }, uuidv7()),
       ),
     );
-    await expireQuotes({ store: store(), now: () => tomorrow, logger: logged().logger }, uuidv7());
+    await expireQuotes({ store: store(), now: () => later, logger: logged().logger }, uuidv7());
     expect(await expired()).toEqual(idsOf([...bad, ...good]));
   }, 60_000);
 });

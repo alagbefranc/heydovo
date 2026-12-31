@@ -492,6 +492,7 @@ export function createMemoryStore(now: () => number) {
         ? undefined
         : { requestHash: row.requestHash, response: copy(row.response) };
     },
+    keyedAmong: (method, keys) => keys.filter((key) => s.keyed.has(`${method}:${key}`)),
     putKeyed: (method, key, owner, row) => {
       if (s.keyed.has(`${method}:${key}`)) throw refuse("IDEMPOTENCY_KEY_REUSED");
       s.keyed.set(`${method}:${key}`, {

@@ -16,7 +16,7 @@ import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
 import type { QuoteRow, Tx } from "./store";
-import { countFailedTry, withTriesLeft } from "./tries";
+import { EXPIRY_LOOK, keepFailedTry, withTryLeft } from "./tries";
 
 /**
  * Custom quotes (services/catalogue-quotes-service/CLAUDE.md): a customer asks one vendor (through
@@ -171,21 +171,27 @@ export async function acceptQuote(
   });
 }
 
-/** Quotes tried in one run, and how far a run looks past those with no try left today. */
+/** Quotes tried in one run. */
 const EXPIRY_BATCH = 100;
-const EXPIRY_LOOK = 1_600;
 
 type ExpiryDeps = Pick<Deps, "store" | "now" | "logger">;
 
-/** Quoted, past their validity and with a try left today, the longest past first. */
+/**
+ * Quoted, past their validity and not failed this hour, the longest past first. It looks further
+ * while too few are left to try, and asks only about those it has not asked about yet.
+ */
 async function quotesToExpire(deps: ExpiryDeps): Promise<string[]> {
+  const asked = new Set<string>();
+  const due: string[] = [];
   for (let limit = EXPIRY_BATCH; ; limit *= 4) {
     const past = await deps.store.tx(
       SYSTEM,
       (tx) => tx.expiredQuotes(new Date(deps.now()), limit),
       "write",
     );
-    const due = await withTriesLeft(deps, "expireQuote", past);
+    const further = past.filter((id) => !asked.has(id));
+    for (const id of further) asked.add(id);
+    due.push(...(await withTryLeft(deps, "jobExpireQuote", further)));
     if (due.length >= EXPIRY_BATCH || past.length < limit || limit >= EXPIRY_LOOK) {
       return due.slice(0, EXPIRY_BATCH);
     }
@@ -218,7 +224,7 @@ const expireQuote = (deps: ExpiryDeps, quoteId: string, correlationId: string): 
 /**
  * Quoted and past their validity → expired, with quote.expired (the minute job); how many. One that
  * cannot be saved is named in an error by its id only and passed over: it stops no other quote, and
- * is tried three times a day (src/tries.ts). Nobody can accept it meanwhile (`acceptQuote`).
+ * is tried once an hour (src/tries.ts). Nobody can accept it meanwhile (`acceptQuote`).
  */
 export async function expireQuotes(deps: ExpiryDeps, correlationId: string): Promise<number> {
   const log = deps.logger(correlationId);
@@ -229,7 +235,7 @@ export async function expireQuotes(deps: ExpiryDeps, correlationId: string): Pro
     } catch (error) {
       const errorType = error instanceof Error ? error.name : typeof error;
       log.error("quote_not_expired", { quoteId, errorType });
-      await countFailedTry(deps, "expireQuote", quoteId);
+      await keepFailedTry(deps, "jobExpireQuote", quoteId);
     }
   }
   return expired;

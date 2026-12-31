@@ -343,6 +343,8 @@ export const JOBS_FINISH_SQL = `delete from catalogue.embedding_jobs
 export const KEY_LOCK_SQL = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 export const KEYED_SQL = `select request_hash, response from catalogue.idempotency
   where method = $1 and idempotency_key = $2`;
+export const KEYED_AMONG_SQL = `select idempotency_key from catalogue.idempotency
+  where method = $1 and idempotency_key = any($2::text[])`;
 export const KEYED_INSERT_SQL = `insert into catalogue.idempotency (method, idempotency_key,
   user_id, vendor_id, request_hash, response) values ($1, $2, $3, $4, $5, $6::jsonb)
   on conflict (method, idempotency_key) do nothing returning method`;
@@ -989,6 +991,10 @@ export function postgresTx(db: Queryable): Tx {
           .transform((r) => ({ requestHash: r.request_hash, response: r.response })),
         KEYED_SQL,
         [method, key],
+      ),
+    keyedAmong: async (method, keys) =>
+      (await rows(KEYED_AMONG_SQL, [method, [...keys]])).map(
+        (r) => z.object({ idempotency_key: z.string() }).parse(r).idempotency_key,
       ),
     async putKeyed(method, key, owner, row) {
       const inserted = await rows(KEYED_INSERT_SQL, [

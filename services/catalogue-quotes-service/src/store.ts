@@ -377,6 +377,8 @@ export interface Tx {
   /** Serialises writes under one key (an advisory lock for the transaction). */
   lockKey(method: string, key: string): Promise<void>;
   keyed(method: string, key: string): Promise<KeyedRow | undefined>;
+  /** Which of these keys are taken. */
+  keyedAmong(method: string, keys: readonly string[]): Promise<string[]>;
   /** Refuses IDEMPOTENCY_KEY_REUSED when the key is already taken. */
   putKeyed(
     method: string,

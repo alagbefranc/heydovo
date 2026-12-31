@@ -2,62 +2,59 @@ import { requestHash, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 
 /**
- * The minute job's items that fail (a quote to expire, an import to delete). Each is tried on the
- * next runs, three times a day (UTC) at most, so a passing fault costs a minute or two, and one that
- * can never be saved neither runs every minute for good nor stands in front of the others. It is
- * tried again each day: nothing else would end it once its cause is gone.
+ * The minute job's items that fail (a quote to expire, an import to delete). One that failed is not
+ * tried again in the same clock hour (UTC): a passing fault costs an hour at most, and one that can
+ * never be saved is tried 24 times a day, never each minute, and does not stand in front of the
+ * others. Nothing else would end it once its cause is gone, so the tries never stop.
  *
- * shortcut: the failed tries are the system's own rows among the keyed answers (the daily job prunes
- * them after 30 days), found one item at a time. Columns beside the item, as `embedding_jobs` has,
- * would let the query leave those items out; that needs a migration.
+ * shortcut: a failed try is the system's own row among the keyed answers (the daily job prunes it
+ * after 30 days), so the items out of tries are read and then left out, up to EXPIRY_LOOK of them.
+ * Columns beside the item, as `embedding_jobs` has, would let the query leave them out; that needs
+ * a migration.
  */
-const TRIES_A_DAY = 3;
 
-type Job = "expireQuote" | "expireImport";
+/** What the tries are kept under, beside the RPC methods' answers: never the name of a method. */
+export const TRY_JOBS = ["jobExpireQuote", "jobExpireImport"] as const;
+type TryJob = (typeof TRY_JOBS)[number];
 
-const keyOf = (id: string, at: number, n: number): string =>
-  `${id}:${new Date(at).toISOString().slice(0, 10)}:${String(n)}`;
+/** How many items past their time one run looks at, those with no try left this hour included. */
+export const EXPIRY_LOOK = 1_600;
 
-/** Of these items, those with a try left today, in the same order. */
-export async function withTriesLeft(
+/** The item and the hour, `2026-12-31T09`: one failed try each. */
+const keyOf = (id: string, at: number): string =>
+  `${id}:${new Date(at).toISOString().slice(0, 13)}`;
+
+/** Of these items, those that have not failed this hour, in the same order. */
+export async function withTryLeft(
   deps: Pick<Deps, "store" | "now">,
-  job: Job,
+  job: TryJob,
   ids: readonly string[],
 ): Promise<string[]> {
   if (ids.length === 0) return [];
   const now = deps.now();
-  return deps.store.tx(SYSTEM, async (tx) => {
-    const left: string[] = [];
-    for (const id of ids) {
-      if ((await tx.keyed(job, keyOf(id, now, TRIES_A_DAY))) === undefined) left.push(id);
-    }
-    return left;
-  });
+  const failed = new Set(
+    await deps.store.tx(SYSTEM, (tx) =>
+      tx.keyedAmong(
+        job,
+        ids.map((id) => keyOf(id, now)),
+      ),
+    ),
+  );
+  return ids.filter((id) => !failed.has(keyOf(id, now)));
 }
 
 /**
- * Counts a try that failed. Never throws: a count that cannot be kept (the database is down, or
- * another run counted at the same moment) leaves the item one try more.
+ * Keeps a try that failed. Never throws: one that cannot be kept (the database is down, or another
+ * run kept it at the same moment) leaves the item another try at most.
  */
-export async function countFailedTry(
+export async function keepFailedTry(
   deps: Pick<Deps, "store" | "now">,
-  job: Job,
+  job: TryJob,
   id: string,
 ): Promise<void> {
-  const now = deps.now();
-  const hash = await requestHash({ id });
+  const key = keyOf(id, deps.now());
+  const row = { requestHash: await requestHash({ id }), response: {} };
   await deps.store
-    .tx(
-      SYSTEM,
-      async (tx) => {
-        for (let n = 1; n <= TRIES_A_DAY; n += 1) {
-          const key = keyOf(id, now, n);
-          if ((await tx.keyed(job, key)) !== undefined) continue;
-          await tx.putKeyed(job, key, {}, { requestHash: hash, response: {} });
-          return;
-        }
-      },
-      "write",
-    )
+    .tx(SYSTEM, (tx) => tx.putKeyed(job, key, {}, row), "write")
     .catch(() => undefined);
 }
