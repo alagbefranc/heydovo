@@ -2737,6 +2737,7 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Decision (C, a fix within the owner's "finish this app"):** 5 for each config, Cloudflare's minimum (`origin_connection_limit`), written by `scripts/db-roles.py` whenever it creates or updates a config. It is a soft limit: Cloudflare may pass it for a moment after a network failure. To raise it, change the script: a limit changed in the dashboard goes back to 5 at the next password rotation. When a service's 5 are all busy, its next request waits, and fails after 5 seconds (`query_timeout`); the callers and the queues try again as they do for any database error.
 - **Applied to staging at once:** the database was full, so Claude set the same limit on the 14 staging configs through Cloudflare's API on 2026-12-24, 01:17 UTC. Nothing else in them changed (read back: the same user and database, caching still off), and no password was touched.
 - **Known limit, the database can still fill up:** ten minutes after the cap, eight services held 5 each and the database had 48 connections open (43 ours) of the 57 it can give. All 13 configs in use today, at 5 each, would need 65. So the cap stops one busy service from taking everything, but not all of them being busy at once, and analytics would add 5 more. The fix for that is Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. All 14 configs and Supabase's own then fit (about 75 of 87). It costs money, so it is the owner's choice (docs/PENDING.md); analytics-service waits for it.
+- **Done since (by 2026-12-31):** the owner took the bigger size, 90 connections, and analytics-service is live (D-245). It was never the number of customers: each service keeps its few connections open while idle, and there are 14 services.
 - **Review (2026-12-24, one independent review, no Critical or High):** it corrected the first count here (it had included the database's own background processes) and found two places that hold a connection while they call another service, which matters more with 5 than with 60 (docs/PENDING.md).
 - **Files:** scripts/db-roles.py and its test, infra/CLAUDE.md. No migration, no contract change, no new dependency.
 
@@ -3300,6 +3301,18 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: two Medium (a PIN sent long after its press when the phone slept; up to 31 minutes of waiting after paying) and five Low (narrow pages, the box's language, words for someone offline, the focus, a token given twice). Left open: docs/PENDING.md.
 - **Files:** apps/secure-pages and these docs. No contract, migration, dependency or protected doc.
 - **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
+
+### D-263 The wallet takes the two "no courier" refunds, and pays the store for one (2026-12-31)
+
+- **Owner ("yes to all six open questions", 2026-12-24; item 30):** when no courier can be had and the customer does not answer, the order is cancelled, everything is refunded and Hey Dovo pays the store. The contract is D-241.
+- **Built (wallet-payments-service):** `refund` takes `no_courier` (everything back on the cancellation) and `no_courier_pickup` (the delivery fee, its tax and any extra, when the customer collects the order), from order-booking-service only, never from staff. `compensateVendor` takes `no_courier`. Before, all three were refused and moved nothing.
+- **Readings (Claude):**
+  1. (C) The store is paid once per order whichever reason comes first, over the cap or no courier; a second one is refused (CONFLICT), as the contract says.
+  2. (C) Neither reason is the store's fault: after a charge, the money comes off every line of it in proportion, as for the over-cap pair.
+- **Order:** agent-orchestrator's part (D-250) first, so a cancelled customer is not told of the refund a second time; then migration 0057 on the environment; then this code (docs/PENDING.md "Step 13"). Without the migration, Stripe gives the money back and the wallet cannot write it down.
+- **Nothing asks for it yet:** order-booking-service's half is built and switched off (D-264), so nobody sees a change.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the order above named only the migration; a comment and docs/PENDING.md still told the old state. Open, older than this change: `compensateVendor` does not check that the customer got the money back, or that the order was never charged; only order-booking-service's own order of steps makes sure (docs/PENDING.md "Step 13").
+- **Status:** built; not yet on staging.
 
 ### D-264 No courier to be had: the offer, its answers and its end (order-booking-service) (2026-12-31)
 

@@ -751,8 +751,9 @@ export async function returnPoints(
 }
 
 /**
- * The vendor is paid for prepared items after an over-cap cancel (§6, D-022): refund_expense →
- * vendor_payable, once per order, bounded by what the order held (the items subtotal is not known
+ * The vendor is paid for prepared items after an over-cap cancel (§6, D-022), or when no courier
+ * could be had (D-241): refund_expense → vendor_payable, once per order whichever of the two comes
+ * first, bounded by what the order held (the items subtotal is not known
  * to the wallet before a charge; docs/overnight/step-12-decisions.md).
  */
 export async function compensateVendor(
@@ -767,9 +768,6 @@ export async function compensateVendor(
   },
   _correlationId: string,
 ) {
-  // shortcut: `no_courier` (D-241) is in the contract and refused here, as `refund` refuses it, until
-  // the database takes it as a refund reason: the store is never paid while the customer is not.
-  if (input.reasonKind === "no_courier") throw refuse("VALIDATION_FAILED");
   return keyedWrite(deps, {
     method: "compensateVendor",
     input: { ...input },

@@ -231,7 +231,7 @@ export function refundLines(
   ]);
 }
 
-/** The platform pays the vendor for prepared items after an over-cap cancel (§6, D-022). */
+/** The platform pays the vendor for prepared items: an over-cap cancel (§6, D-022), or no courier (D-241). */
 export const compensationLines = (vendorId: string, amountCents: number): Line[] => [
   { account: ACCOUNT.refundExpense, amountCents },
   { account: vendorPayable(vendorId), amountCents: -amountCents },

@@ -168,6 +168,71 @@ describe("refunds: only to the card that paid, never above what was paid (§12, 
   });
 });
 
+describe("no courier to be had (D-241): decided by policy, before anything is charged", () => {
+  it("no_courier gives everything back, the courier extra too, and the store is paid by Hey Dovo", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await placeHold(t);
+    await placeHold(t, { refId, amountCents: 300, part: "delivery_extra" });
+    const input = () => system(refId, 5482, "no_courier");
+    const first = await t.h.refund(input(), meta());
+    expect(first).toMatchObject({ refundedCents: 5482 });
+    expect(await t.h.refund(input(), meta())).toEqual(first);
+    expect(t.db.state.refunds).toHaveLength(1);
+    expect(t.db.state.holds.map((h) => h.status)).toEqual(["released", "released"]);
+    expect([...t.stripe.intents.values()].map((i) => i.status)).toEqual(["canceled", "canceled"]);
+    // Nothing was charged, so nothing is on the books until the store is paid.
+    expect(t.db.state.posts).toHaveLength(0);
+    await t.h.compensateVendor(
+      {
+        refType: "order",
+        refId,
+        vendorId: VENDOR,
+        amountCents: 3800,
+        reasonKind: "no_courier",
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    expect(t.db.balanceOf("refund_expense")).toBe(3800);
+    expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(-3800);
+    expect(isBalanced(t.db.allLines())).toBe(true);
+  });
+
+  it("no_courier_pickup gives back the delivery only: the rest is still held, once however often asked", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId, holdId } = await placeHold(t);
+    const input = () => system(refId, 1130, "no_courier_pickup");
+    const first = await t.h.refund(input(), meta());
+    expect(await t.h.refund(input(), meta())).toEqual(first);
+    expect(t.db.state.refunds.map((r) => [r.reasonKind, r.amountCents])).toEqual([
+      ["no_courier_pickup", 1130],
+    ]);
+    expect(t.db.state.holds.find((h) => h.id === holdId)).toMatchObject({
+      status: "held",
+      amountCents: 5182 - 1130,
+    });
+    // Told in a text of its own, so the event says which refund it is.
+    const issued = t.db.eventsOf("refund.issued");
+    expect(issued.map((e) => (e.data as { reasonKind: string }).reasonKind)).toEqual([
+      "no_courier_pickup",
+    ]);
+  });
+
+  it("neither is a refund staff can make from the admin side", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId } = await placeHold(t);
+    for (const reason of ["no_courier", "no_courier_pickup"]) {
+      await expect(t.h.refundAdmin(system(refId, 100, reason), meta())).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+      });
+    }
+    expect(t.db.state.refunds).toHaveLength(0);
+  });
+});
+
 describe("two refunds on one order are two refunds (D-223)", () => {
   const extra = { part: "delivery_extra" };
   const amounts = (t: Harness) => t.db.state.refunds.map((r) => r.amountCents);
