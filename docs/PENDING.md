@@ -388,10 +388,10 @@ For Claude (before slice 2, the orders queue):
 - [ ] **Claude: build "no courier can be had" (the owner's yes of 2026-12-24, item 30; the contract is D-241).** Service by service, in this order: `refund.issued`'s consumers take the two new reasons (agent-orchestrator texts `no_courier_pickup` and stays silent on `no_courier`, as for the over-cap pair in `src/updates.ts`; notification-service; analytics-service) and agent-orchestrator takes the event; the wallet takes both reasons on `refund` and `no_courier` on `compensateVendor` (a migration: `wallet.refunds`' check lists the reasons); order-booking offers, looks for 2 more hours, then cancels, refunds and pays the store, and takes staff's `cause`; delivery-service answers COURIER_REFUSED; admin-service sends `cause`. Until then such an order waits for staff and is ended at 6 days with everything given back and the store paid (D-165).
 - [ ] Claude (D-241, D-251): once their pull request is merged, start "Database (staging)" by hand; it applies 0056 and 0057 together. auth-security-service's part of D-251 merges only after that.
 - [ ] Claude (D-241): migration 0057 (the wallet takes `no_courier` and `no_courier_pickup` on a refund) is on staging **before** the wallet's change merges. A merge deploys the service by itself and a migration is started by hand; the other way round, Stripe gives the money back and the wallet cannot write it down.
-- [ ] **Owner, before order-booking builds it (D-241):** (1) what the customer reads when we cancel because no driver was found: a new reason "because we could not find a driver", in English and French (recommended; one more small contract addition), or today's "the delivery could not be completed"; (2) staff's "no courier" cancel gives everything back and pays the store: do D-026's approval amounts apply to it ($100 alone, two people above, $500 a day)? Recommended: no, because it is allowed only once the customer was sent the offer, and the same thing then happens by itself 2 hours later.
+- [ ] **Owner, before the no-courier offer is turned on (D-241, D-264; built the recommended way for (2), "delivery failed" for (1)):** (1) what the customer reads when we cancel because no driver was found: a new reason "because we could not find a driver", in English and French (recommended; one more small contract addition), or today's "the delivery could not be completed"; (2) staff's "no courier" cancel gives everything back and pays the store: do D-026's approval amounts apply to it ($100 alone, two people above, $500 a day)? Recommended: no, because it is allowed only once the customer was sent the offer, and the same thing then happens by itself 2 hours later.
 - [ ] Owner: a native French speaker reads `delivery.no_courier`; its WhatsApp template goes to Meta with the others (D-241).
 - [ ] Claude, notification-service (D-241): what the store is told when an order ends for want of a courier; `vendor.order_cancelled` has no such reason and does not say the store is paid.
-- [ ] Claude, order-booking, then delivery-service (D-229, D-241): "Uber refused this request" now has its code, COURIER_REFUSED. order-booking adds it to `UBER_SAYS_NO` (`src/courier.ts`) first, then delivery answers it on `book`. Until then it looks like an outage, so staff are told after an hour without a courier, not after five refusals.
+- [ ] Claude, delivery-service (D-229, D-241): answer COURIER_REFUSED on `book` when Uber refuses the request itself. order-booking-service counts it as a refusal since D-264. Until then it looks like an outage, so staff are told after an hour without a courier, not after five refusals.
 - [x] (Done 2026-12-24, D-239.) Claude, order-booking (found with D-229, older): cancelling an order whose courier answer was lost leaves that courier booked, and Hey Dovo pays for it: `cancelOrder` (src/orders.ts) clears `booking_quote_id` and only cancels a courier it knows. The window is usually under a minute, up to ten in a long outage. Fix: ask once more under the same key before forgetting the quote, as the hold deadline does.
 - [x] (Done 2026-12-24, D-239: a live order could also have its courier cancelled.) Claude, order-booking (found with D-229, older): `delivery.assigned` moves the order on without recording the event's `deliveryId`, so when it comes before our own answer the order has no tracking link and that courier cannot be cancelled with it.
 - [ ] Claude, order-booking (D-239): **the hold deadline still forgets an unknown courier.** `resolveBooking` asks once; with no answer, `cancelAtDeadline` (src/deadline.ts) drops the quote and only logs `hold_deadline_courier_unknown`. Give it the same quote step as `cancelOrder`.
@@ -743,7 +743,11 @@ For Claude (before slice 2, the orders queue):
 - [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
 
 **Ready for pickup, and no driver to be had (D-250, 2026-12-31), what is left:**
-- [ ] Claude, order-booking-service, in this order (item 30; the contract is D-241): consume `messaging.opted_out` and cancel the order that waits for an answer (D-112), deciding what to do when the opt-out is only Telnyx refusing our own text; take the answer to "no courier" in `chooseOverCapOption`; after "pickup" send a fresh `order.ready` (a new `readyAt`, `fulfilment: "pickup"`, the code), or that customer hears nothing; use a cancel reason the agent has words for; publish `delivery.no_courier` last. Before it: the consumers of `refund.issued` are live, and the wallet knows both refund reasons.
+- [x] Claude, order-booking-service (item 30): the offer, its answers, its end and the opt-out are built (D-264), the offer behind `NO_COURIER_OFFER_ENABLED`, off everywhere.
+- [ ] Claude (D-264): turn `NO_COURIER_OFFER_ENABLED` on for staging once migration 0057 and the wallet's part (D-263) are live there and the owner has answered the three questions below. Then one order with the courier refused, both answers and no answer.
+- [ ] Claude, agent-orchestrator: nobody texts the over-cap question (`delivery.over_cap`) yet, so the customer never sees it, and Hey Dovo absorbs the courier up to $15 or cancels above it (D-037). Its text and link were planned for step 13.
+- [ ] Claude, order-booking-service (D-264, Low): tell staff when the two hours are over but a booking's answer is still unknown; today they are told once, at the fifth refusal. And a way to read a delivery by its order, so that ending an offer need not ask for the booking again (D-239).
+- [ ] Owner to decide (D-264): when a provider refuses our own text because of an earlier STOP, should the order waiting for an answer be cancelled at once? Built and recommended: no, the no-reply rule decides.
 - [ ] Owner to decide, before real customers: by SMS a lone "Cancel" is an opt-out word at the carriers, so someone who answers the offer that way unsubscribes. Recommended: a one-tap link in the text, as for the delivery price (D-111 item 2).
 - [ ] Owner to decide: may our automatic cancellation say why ("because we could not find a driver")? Recommended: yes; a small contract addition.
 - [ ] Owner to decide: do D-026's approval amounts apply when staff cancel for "no courier"? Recommended: no.
@@ -760,6 +764,36 @@ For Claude (before slice 2, the orders queue):
 - [ ] To open it on staging, in this order: the wallet can read the owner's email (vendor-service's Supabase key, pull requests 181 and 182), the wrong-codes question above, then one change with `PAYOUT_SETUP_ENABLED` `"true"` in the wallet's staging block and `NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true"` in deploy-staging.yml (`test/wrangler-config.test.ts` holds them equal).
 - [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
 - [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp`, and `payoutsNeedsTitle` to `payoutsSupport` from D-259, in `src/lib/i18n.ts`).
+
+### The staff portal (D-247, 2026-12-31)
+
+The sign-in and an empty shell are built (apps/admin-portal), off and not deployed.
+
+For the owner, before it can go on staging:
+
+- [ ] The Google account with 2-Step Verification, and Google as a login method in Cloudflare Zero Trust: "Admin sign-in" at the top of this file.
+- [ ] The staff accounts in staging Supabase with confirmed emails, `STAFF_ROLES`, and the staff-records workflow (plan, then apply): "Staging logins and staff" at the top of this file. The same email in all three places, and in the `ADMIN_EMAILS` secret.
+- [ ] **Set up the authenticator in the same sitting as you make each account.** Until it is set up, whoever has the password can set up their own first, and the person is then locked out.
+- [ ] Cloudflare dashboard → Turnstile → the staging widget: add the admin portal's address to its hostnames.
+
+For Claude, after those:
+
+- [ ] The Access application in Terraform (`access_google_idp_id`), and its team domain and audience in api-gateway's staging configuration (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`).
+- [ ] The three limits (`AP_AUTH_IP_LIMIT` 30, `AP_AUTH_ACCOUNT_LIMIT` 10, `AP_AUTH_CODE_LIMIT` 5, each a minute) and the admin host in infra/bindings/allow-list.json, and a staging block in apps/admin-portal/wrangler.jsonc.
+- [ ] `ALLOWED_ORIGINS`: api-gateway's staging value already names the admin portal's address. Check that it is the one used.
+- [ ] A deploy job with the flag on and a smoke check that a request without Access is refused. The address is added only once Access stands in front of it.
+
+Questions for the owner:
+
+- [ ] Count a staff member's wrong codes over an hour, as the store portal does for people already signed in (D-257)? Today it is five a minute for each sign-in, with no longer count. Recommended: yes. It needs a count kept on the server.
+- [ ] A contract method `getMyAccess` that says who is signed in and in which role, so the menu shows each person only their pages? Recommended: yes, before the first page that not every role may open.
+- [ ] Whoever has a new account's password can set up its authenticator first. Accept it for the pilot? Recommended: yes, with the same-sitting rule above.
+- [ ] A lost authenticator is reset by hand in the Supabase dashboard. Accept it for the pilot? Recommended: yes.
+
+Left open:
+
+- [ ] Claude: the portal's two browser suites run in Chromium only and are not in CI. Try the sign-in once in Safari on staging.
+- [ ] Claude, Low: when Supabase refuses to renew a session because its refresh token was used somewhere else, the portal signs that browser out but does not end the session at Supabase. Whoever used the token still needs the person's own Google sign-in to get in.
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 
@@ -913,7 +947,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] D-178, for the owner: (1) the website's example iPhone keeps iOS's own blue (`--ios-blue`: suggested replies and the back chevron), as it keeps iOS's green bubbles (D-155); the no-blue e2e skips `.phone-figure`. Ink, or keep iOS's look? The no-blue checks read computed colours, not image pixels.
 - [ ] D-155 item 4, for the owner (moot since D-178 turned the light blue tint into the soft grey: every well is now light grey): the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
 
-- [ ] Claude, agent-orchestrator and order-booking (D-253, D-060): STOP is meant to cancel an order waiting for an answer, and both `/stop` and Telnyx's STOP reply say it does, but no service reads `messaging.opted_out`. Until one does, the claim `stop-cancels-waiting` keeps a production build from passing.
+- [ ] Claude, agent-orchestrator and order-booking (D-253, D-060): STOP cancels an order waiting for the customer's answer, as both `/stop` and Telnyx's STOP reply say: built in order-booking-service (D-264). Once it is live, set the claim `stop-cancels-waiting` to ready in `apps/website/src/config/launch.ts`; until then it keeps a production build from passing.
 - [ ] For the owner (D-253): should a number that sent STOP get nothing more on any channel, order news included? Recommended: yes. Today messaging-gateway refuses only low-priority messages (and everything on iMessage) itself, and the phone companies block the rest on SMS alone. The claim `stop-is-everything` waits for it.
 
 ### At the production cut-over (step 23, not before)

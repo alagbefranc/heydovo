@@ -2,6 +2,7 @@ import {
   authSecurityEvents,
   deliveryServiceEvents,
   EVENTS,
+  messagingGatewayEvents,
   orderBookingEvents,
   reviewsDisputesEvents,
   userServiceEvents,
@@ -17,6 +18,7 @@ import { extraPaid, lateMoney } from "./courier";
 import { emit, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { canMove } from "./machine";
+import { optedOut } from "./opt-out";
 import { complete, withOrder } from "./orders";
 import { onUserClosed } from "./privacy";
 import { refuse } from "./refuse";
@@ -44,6 +46,7 @@ export const CONSUMED = {
   "delivery.failed": deliveryServiceEvents["delivery.failed"],
   "dispute.resolved": reviewsDisputesEvents["dispute.resolved"],
   "user.closed": userServiceEvents["user.closed"],
+  "messaging.opted_out": messagingGatewayEvents["messaging.opted_out"],
 } as const;
 
 type Type = keyof typeof CONSUMED;
@@ -78,6 +81,7 @@ const HOLD_REFUSED = ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED"
 
 const HANDLERS: { [K in Type]: Handler<K> } = {
   "user.closed": onUserClosed,
+  "messaging.opted_out": optedOut,
   "pin.verified": async (deps, data, event) => {
     if (data.refType === "booking") {
       // A booking's late cancel, confirmed with the PIN on its page (D-166 item 17). A booking is
