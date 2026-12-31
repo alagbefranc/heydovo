@@ -20,11 +20,12 @@ trustPolicy: no-downgrade
 blockExoticSubdeps: true
 # Security pins for transitive dependencies (each one fixes a CVE the CI dependency scan reports).
 overrides:
-  # CVE-2026-140009 (HIGH): ws 8.21.0, memory exhaustion through unbounded automatic pong replies.
-  # Reaches us through miniflare (under @opennextjs/cloudflare, wrangler and @cloudflare/vitest-plugin),
-  # which pins ws 8.21.0 exactly. 8.23.0 is the first fixed 8.x release that passes the 7-day
-  # release-age rule (published 2026-11-12). Remove this pin once miniflare ships a fixed ws.
-  "ws@>=8.0.0 <8.23.0": 8.23.0
+  # CVE-2026-140009 (ws 8.21.0, D-069), then CVE-2026-162250 to CVE-2026-162253 (ws 8.23.0, D-261):
+  # a peer can exhaust memory, block or crash the process. ws reaches us only through miniflare
+  # (under @opennextjs/cloudflare, wrangler and @cloudflare/vitest-plugin), which pins ws 8.21.0
+  # exactly. 8.23.4 has none of them and passes the 7-day release-age rule (published 2026-12-18).
+  # Remove this pin once miniflare pins ws 8.23.4 or later.
+  "ws@>=8.0.0 <8.23.4": 8.23.4
   # CVE-2026-137199 (D-069), CVE-2026-137198 (D-122) and CVE-2026-137197 (D-154): cross-spawn,
   # command and argument injection when spawning on Windows. Reaches us only through ESLint
   # (@heydovo/config). 7.1.1 fixes all three and passed the 7-day release-age rule on 2026-12-05
