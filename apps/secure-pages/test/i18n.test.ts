@@ -44,6 +44,43 @@ describe("MESSAGES", () => {
   });
 });
 
+describe('"Are you a person?" (D-262)', () => {
+  it("names a blocker or a weak connection only when nothing answered", () => {
+    for (const { silent, others } of [
+      {
+        silent: [MESSAGES.en.checkSilentBody, MESSAGES.en.pinCheckSilent],
+        others: [MESSAGES.en.uncheckedBody, MESSAGES.en.pinUnchecked, MESSAGES.en.checkAsk],
+      },
+      {
+        silent: [MESSAGES.fr.checkSilentBody, MESSAGES.fr.pinCheckSilent],
+        others: [MESSAGES.fr.uncheckedBody, MESSAGES.fr.pinUnchecked, MESSAGES.fr.checkAsk],
+      },
+    ]) {
+      for (const words of silent) {
+        expect(words).toMatch(/blocker|bloqueur/);
+        expect(words).toMatch(/weak connection|connexion faible/);
+      }
+      for (const words of others) {
+        expect(words).not.toMatch(/block|bloqu/i);
+        expect(words).not.toMatch(/weak|faible|cause/i);
+      }
+    }
+  });
+
+  it("tells someone who may be offline to check, without calling it the cause", () => {
+    expect(MESSAGES.en.uncheckedBody).toMatch(/Check your connection/);
+    expect(MESSAGES.fr.uncheckedBody).toMatch(/Vérifiez votre connexion/);
+    // Still the words of a box that was not ticked.
+    expect(MESSAGES.en.uncheckedBody).toMatch(/[Tt]ick the box/);
+    expect(MESSAGES.fr.uncheckedBody).toMatch(/[Cc]ochez la case/);
+  });
+
+  it("asks for the tick in one plain line", () => {
+    expect(MESSAGES.en.checkAsk).toMatch(/tick the box to go on/);
+    expect(MESSAGES.fr.checkAsk).toMatch(/cochez la case pour continuer/);
+  });
+});
+
 describe("the tracking page's title", () => {
   it("calls a booking a booking, in both languages (an order stays an order)", () => {
     expect(fill(MESSAGES.en.trackTitleBooking, { ref: "B2210" })).toBe("Booking B2210");

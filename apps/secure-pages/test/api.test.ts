@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ENDPOINTS, type EndpointName, createApi } from "../src/lib/api";
 import { otpPurposeFor } from "../src/lib/flow";
+import { TurnstileSilent } from "../src/lib/turnstile";
 import { must } from "./helpers";
 
 const IDEMPOTENCY = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -83,6 +84,17 @@ describe("createApi", () => {
       vi.fn(() => Promise.reject(new Error("no widget"))),
     ).client.call("freeze", {});
     expect(res).toEqual({ ok: false, code: "TURNSTILE" });
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("tells a Cloudflare that never answered apart from a check that failed (D-262)", async () => {
+    const f = fakeFetch(Response.json({}));
+    const silent = vi.fn(() => Promise.reject(new TurnstileSilent("never answered")));
+    expect(await api(f, silent).client.call("verifyPin", { pin: "4821" })).toEqual({
+      ok: false,
+      code: "TURNSTILE_SILENT",
+    });
+    expect(silent).toHaveBeenCalledOnce();
     expect(f).not.toHaveBeenCalled();
   });
 

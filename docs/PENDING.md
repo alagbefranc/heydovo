@@ -733,10 +733,21 @@ For Claude (before slice 2, the orders queue):
 
 **The sign-in check that needs a tick (D-260, 2026-12-26), what is left:**
 - [ ] Owner, once it is on staging: sign in to the store portal on the iPhone where it kept loading. Expected: straight on, or a line asking to tick a box, or within 20 seconds (at most 40 on a slow line) a message that names a blocker or a weak connection. If it is the message, turn off Safari's content blocker for the page and say so.
-- [ ] Claude, apps/secure-pages, **before production**: the same fix. Its `src/lib/turnstile.ts` was byte for byte the portal's old one, and it is wider there: the check runs before every call, the first one on opening the link and the PIN included, under one box with no words. About five files; the one-minute limits on the PIN and pay screens have to be checked against a 90-second tick.
+- [x] Claude, apps/secure-pages, before production: the same fix (D-262, 2026-12-31).
+- [ ] Owner, once D-262 is on staging: open a payment link on the iPhone. Expected: straight on, or a line asking to tick a box, or a message within 20 seconds.
+- [ ] Owner to decide (D-262): someone Cloudflare doubts may be asked up to three times while an approve link opens, since every call has its own check. Asking once per visit would change when tokens are asked for. Recommended: leave it, and look again if customers meet it.
+- [ ] Claude, secure pages with order-booking-service and agent-orchestrator (D-262, older than it): "We'll text you. We couldn't confirm this payment from here" promises a text that nothing sends for an expired link, a payment sent back, or a booking's or an extra's link. Send one, or soften the words.
+- [ ] Claude, vendor portal (from D-262's review; its file is a copy of the portal's): a tick long after the press still signs in when the phone slept, because the 90 seconds are only a timer there, and one widget serves every check. Take `src/lib/turnstile.ts` from the secure pages, keeping the portal's 90 seconds from the box.
 - [ ] Claude, vendor portal (Low, from the review; older than D-260): a check on its way when the person leaves the form by a link is not dropped. Its token may still send the form, and a sign-in then opens the code page.
 - [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
 - [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
+
+**Ready for pickup, and no driver to be had (D-250, 2026-12-31), what is left:**
+- [ ] Claude, order-booking-service, in this order (item 30; the contract is D-241): consume `messaging.opted_out` and cancel the order that waits for an answer (D-112), deciding what to do when the opt-out is only Telnyx refusing our own text; take the answer to "no courier" in `chooseOverCapOption`; after "pickup" send a fresh `order.ready` (a new `readyAt`, `fulfilment: "pickup"`, the code), or that customer hears nothing; use a cancel reason the agent has words for; publish `delivery.no_courier` last. Before it: the consumers of `refund.issued` are live, and the wallet knows both refund reasons.
+- [ ] Owner to decide, before real customers: by SMS a lone "Cancel" is an opt-out word at the carriers, so someone who answers the offer that way unsubscribes. Recommended: a one-tap link in the text, as for the delivery price (D-111 item 2).
+- [ ] Owner to decide: may our automatic cancellation say why ("because we could not find a driver")? Recommended: yes; a small contract addition.
+- [ ] Owner to decide: do D-026's approval amounts apply when staff cancel for "no courier"? Recommended: no.
+- [ ] Owner to decide: should what our staff text reach the conversation, so that a plain "cancel it" during a handoff can be understood? Until then the customer has to name the order or tap.
 
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).

@@ -104,6 +104,10 @@ export interface Seed {
   failedOrderId: string;
   /** The shopper's pickup order P4826, its link texted and not paid (AWAITING_PAYMENT). */
   awaitingOrderId: string;
+  /** The shopper's pickup order P4831 at Corner Store (READY_FOR_PICKUP; order.ready, D-250). */
+  pickupOrderId: string;
+  /** The shopper's delivery order D4832 at Corner Store, ready with no driver (READY; D-250). */
+  noCourierOrderId: string;
   /**
    * A verified customer (+16135550192) living in Toronto, for the PIN notices only (D-158): no
    * other test asks auth-security for a link for them, so a `pin_reset` link is theirs alone.
@@ -311,6 +315,8 @@ export default function setup(project: TestProject): () => Promise<void> {
       quotedBookingId: uuidv7(),
       failedOrderId: uuidv7(),
       awaitingOrderId: uuidv7(),
+      pickupOrderId: uuidv7(),
+      noCourierOrderId: uuidv7(),
       noticeUserId: uuidv7(),
       vaultUserId: uuidv7(),
       lockedUserId: uuidv7(),
@@ -376,9 +382,9 @@ export default function setup(project: TestProject): () => Promise<void> {
         insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
           values ('${seed.closingStoreId}', 'product', 'Corner Store Inc.', 'Corner Store', 'approved', 4.20, 5);
         insert into vendors.vendor_categories (vendor_id, category) values ('${seed.closingStoreId}', 'groceries');
-        insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
-          timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
-          ('${seed.closingLocationId}', '${seed.closingStoreId}', '9 Main St', 'Winnipeg', 'MB', 'R3C 1A9',
+        insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
+          geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
+          ('${seed.closingLocationId}', '${seed.closingStoreId}', '9 Main St', 'Unit 4', 'Winnipeg', 'MB', 'R3C 1A9',
           'SRID=4326;POINT(-97.1400 49.9000)', 'America/Winnipeg', true, true, 8000, null);
         insert into vendors.vendor_hours (location_id, weekday, opens, closes)
           select '${seed.closingLocationId}', d, '00:00', '23:59:59' from generate_series(0, 6) d;
@@ -530,6 +536,36 @@ export default function setup(project: TestProject): () => Promise<void> {
           unit_price_cents, tax_category, tax_cents, position) values
           ('${uuidv7()}', '${seed.failedOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0),
           ('${uuidv7()}', '${seed.awaitingOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+        -- The shopper's pickup order waiting at Corner Store's counter (D-250).
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, hold_id, idempotency_key, correlation_id,
+          pickup_address, ready_at, pickup_code_hash) values
+          ('${seed.pickupOrderId}', 'P4831', '${seed.shopperId}', '${seed.closingStoreId}',
+          'Corner Store', '${seed.closingLocationId}', 'pickup', 'READY_FOR_PICKUP', 1299, 0, 0, 0, 0,
+          0, 250, 1549, 500, 'MB', '${"9".repeat(64)}', now() - interval '40 minutes',
+          '{"walletCents": 0, "linkCents": 1549}', '${uuidv7()}', 'it-seed-pickup', '${uuidv7()}',
+          '{"line1": "9 Main St", "line2": "Unit 4", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A9", "country": "CA"}',
+          now(), '${"8".repeat(64)}');
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values
+          ('${uuidv7()}', '${seed.pickupOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+        -- The shopper's delivery order, ready, that no driver takes (D-250).
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, hold_id, idempotency_key, correlation_id,
+          pickup_address, dropoff, ready_at) values
+          ('${seed.noCourierOrderId}', 'D4832', '${seed.shopperId}', '${seed.closingStoreId}',
+          'Corner Store', '${seed.closingLocationId}', 'delivery', 'READY', 1299, 0, 0, 0, 499,
+          0, 250, 2048, 500, 'MB', '${"7".repeat(64)}', now() - interval '40 minutes',
+          '{"walletCents": 0, "linkCents": 2048}', '${uuidv7()}', 'it-seed-no-courier', '${uuidv7()}',
+          '{"line1": "9 Main St", "line2": "Unit 4", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A9", "country": "CA"}',
+          '{"line1": "100 Test Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 2B2", "country": "CA"}', now());
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values
+          ('${uuidv7()}', '${seed.noCourierOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
       `,
       stdio: "pipe",
       timeout: LIMIT_MS,

@@ -62,6 +62,13 @@ const en = {
   slowDownBody: "There have been too many tries. Wait a few minutes, then try again.",
   retryTitle: "Something went wrong",
   retryBody: "Nothing was charged or changed. Check your connection and try again.",
+  // "Are you a person?" (D-262): right above Cloudflare's box, then what a check that failed says.
+  checkAsk: "One quick check: tick the box to go on.",
+  uncheckedTitle: "We couldn't confirm you're a person",
+  uncheckedBody:
+    "Nothing was charged or changed. Check your connection and try again. Tick the box if you see one.",
+  checkSilentBody:
+    "Nothing was charged or changed. A content or ad blocker, or a weak connection, can cause this.",
   retiredTitle: "This link is no longer used",
   retiredBody:
     "Hey Dovo doesn't keep a balance any more. Your saved card in the Vault is charged only when an order is fulfilled.",
@@ -92,6 +99,9 @@ const en = {
   pinReused: "Choose a PIN you haven't used before.",
   pinIncorrect: "That PIN isn't right. Try again.",
   pinResend: "That didn't go through. Enter your PIN again.",
+  pinUnchecked: "We couldn't confirm you're a person. Enter your PIN again.",
+  pinCheckSilent:
+    "We couldn't confirm you're a person. A content or ad blocker, or a weak connection, can cause this. Enter your PIN again.",
   pinFormat: "Enter 4 to 6 digits.",
 
   // Setup
@@ -537,6 +547,12 @@ const fr: Messages = {
   slowDownBody: "Il y a eu trop d’essais. Attendez quelques minutes, puis réessayez.",
   retryTitle: "Un problème est survenu",
   retryBody: "Rien n’a été facturé ni modifié. Vérifiez votre connexion et réessayez.",
+  checkAsk: "Petite vérification\u00a0: cochez la case pour continuer.",
+  uncheckedTitle: "Nous n’avons pas pu confirmer que vous êtes une personne",
+  uncheckedBody:
+    "Rien n’a été facturé ni modifié. Vérifiez votre connexion et réessayez. Cochez la case si vous en voyez une.",
+  checkSilentBody:
+    "Rien n’a été facturé ni modifié. Un bloqueur de contenu ou de publicités, ou une connexion faible, peut en être la cause.",
   retiredTitle: "Ce lien n’est plus utilisé",
   retiredBody:
     "Hey Dovo ne garde plus de solde. Votre carte enregistrée dans le coffre n’est débitée qu’une fois la commande livrée.",
@@ -565,6 +581,10 @@ const fr: Messages = {
   pinReused: "Choisissez un NIP que vous n’avez jamais utilisé.",
   pinIncorrect: "Ce NIP n’est pas le bon. Réessayez.",
   pinResend: "Ça n’a pas fonctionné. Entrez votre NIP de nouveau.",
+  pinUnchecked:
+    "Nous n’avons pas pu confirmer que vous êtes une personne. Entrez votre NIP de nouveau.",
+  pinCheckSilent:
+    "Nous n’avons pas pu confirmer que vous êtes une personne. Un bloqueur de contenu ou de publicités, ou une connexion faible, peut en être la cause. Entrez votre NIP de nouveau.",
   pinFormat: "Entrez de 4 à 6 chiffres.",
 
   setupTitle: "Configurer Hey Dovo",

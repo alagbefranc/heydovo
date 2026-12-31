@@ -3086,6 +3086,24 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
 
+### D-250 Ready for pickup, and no driver to be had (agent-orchestrator) (2026-12-31)
+
+- **Owner (items 29 to 34, "yes to all six open questions", 2026-12-24):** when no courier can be had, the customer chooses: pick the order up, or cancel with everything refunded. The contract is D-241. And a customer who picks up hears that the order is ready, with the code.
+- **This change:** agent-orchestrator only, behind `PICKUP_READY_ENABLED` (off; on for staging). `order.ready` for a pickup is texted with the store's address, the end of the hold and the pickup code. `delivery.no_courier` is texted as an offer with two buttons, and its answer goes to order-booking-service's `chooseOverCapOption`, which alone changes the order and its money.
+- **Readings (Claude):**
+  1. (C) The code is in that one text and nowhere else: never a log, the conversation's storage, the model's history or a dead-letter queue. One text per readiness (the order and its `readyAt`), so an order ready again later is told again.
+  2. (C) Our code reads the answer, never the model: a button, or the whole message in plain English or French, straight after the offer. Once anything else was said, by the customer or by us, words must name the order. An answer that is not clear is asked about once more, and only while order-booking-service says the order still waits.
+  3. (C) While a person on our team has the conversation, only the button or words that name the order answer: "yes cancel it" may be meant for that person.
+  4. (C) An opt-out closes the offer and withdraws a waiting summary, whatever the flag. The agent cancels nothing: order-booking-service does, on the same event (D-112, unchanged).
+  5. (C) An offer belongs to the person it was texted to. If the number changes hands it is neither answered nor named.
+  6. (C) The refund reason `no_courier` says nothing by itself (the cancellation's text covers it); `no_courier_pickup` is told, since that order goes on.
+- **Before real customers:** order-booking-service publishes `delivery.no_courier` last, after it takes this answer, sends a fresh `order.ready` after "pickup" (a new `readyAt`, `fulfilment: "pickup"`, the code) and cancels on an opt-out; and the text gets a one-tap link, since by SMS a lone "Cancel" is an opt-out word (as D-111 item 2). Until then nothing publishes the offer's event; the ready text works now.
+- **Unchanged:** the money, the PIN, order states, the contract, the limits on answers.
+- **Tests:** unit (`no-courier`, `pickup-ready`, `vault`; 482 in all) and integration on real bindings; fifteen of the rules above broken on purpose, each caught. Not run: the 14 integration tests that need Telnyx or Stripe test keys.
+- **Review:** one independent pass, general and security together (Fable). Fixed: two High ("cancel it" about something else could cancel the offer's order, after a change of subject and during a handoff), one Medium (an opt-out made the agent cancel, against D-112) and five Low. Two Medium are requirements on order-booking-service and the link above (docs/PENDING.md).
+- **Files:** services/agent-orchestrator, docs/ENV.md (D-052) and these docs. No contract, migration or dependency.
+- **Status:** built; not yet on staging.
+
 ### D-251 One emailed code per tap: the table first (2026-12-31)
 
 - **Owner (item 31 (d), "yes to all six open questions", 2026-12-24):** "Email me a code" tapped twice sends one code, by an optional key on `startEmailCode`. The contract is D-241.
@@ -3240,3 +3258,24 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
 - **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
 - **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).
+
+### D-262 The payment and PIN pages say when Cloudflare wants a tick, and stop waiting for silence (secure pages) (2026-12-31)
+
+- **Owner:** the fault met on their iPhone in the store portal (D-260). The same fix here was due before production (docs/PENDING.md).
+- **Found:** the check runs before every call, opening the link and the PIN included. Its box stood under a spinning button or a loading screen with no words, and silence lasted 90 seconds.
+- **Decision:** as D-260. One plain line says to tick the box, the box is in view under it, and the page stops looking busy. Ticked, the same call goes on by itself. Silence ends in a message.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer. The 90 seconds cover the whole check from its start, unlike the portal's, because the waiting call may hold a PIN. They are counted by the clock too: after a phone's sleep nothing old is sent and no dead box is left.
+  2. (C) A blocker or a weak connection is named as the cause only when nothing answered. A box not ticked, or a token refused, says to check the connection and try again.
+  3. (C) A press after a failure starts from nothing (`&try=2`). Each check has a widget of its own, so a late or repeated token answers no other call.
+  4. (C) The box opens under the step and its button and moves nothing in the page; the page scrolls to it. While only a loading screen shows, it takes that screen's place. It is Cloudflare's small one where 300 px do not fit, and in the page's language as the check starts.
+  5. (C) A PIN is not kept when the check fails (the portal keeps a password): the emptied field takes the focus, says why, and nothing is sent until the PIN is typed again.
+  6. (C) While asked, the focus is right before the box, or stays in it; once over, it goes back to the button, or to the form's button after Enter in a field.
+  7. (C) After paying, two looks at the order in a row that end in the check go to the screen the 20 looks end on, instead of up to 31 minutes on "This takes a few seconds".
+  8. (C) Each step's heading takes the focus as the step is drawn, not a moment later. Older than this change, found by a WebKit test that failed now and then: someone quick into the next field lost the focus to the heading, and the digits they typed went nowhere.
+- **Unchanged:** what is verified, when a token is asked for, every limit, idempotency keys, the CSP. No call is added; after paying, the page may stop asking sooner. Whoever Cloudflare does not doubt sees nothing.
+- **Tests:** unit (turnstile, run, pay, api, flow, i18n; 960 in all); `e2e/human-check.spec.ts` (320 px and 200 % zoom included) and `e2e/no-blue.spec.ts` with Cloudflare stood in for; the real box ticked through a PIN approval with Cloudflare's test key, in Chromium. CI runs the suites in WebKit and Firefox too. The two tests on the PIN reset screen give the browser passkeys where it has none (Playwright's WebKit), instead of skipping.
+- **Limits:** every call has its own check, so a doubted person may be asked more than once: opening an approve link makes three. A language switched while a box waits changes the words, not the box.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: two Medium (a PIN sent long after its press when the phone slept; up to 31 minutes of waiting after paying) and five Low (narrow pages, the box's language, words for someone offline, the focus, a token given twice). Left open: docs/PENDING.md.
+- **Files:** apps/secure-pages and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.

@@ -2,7 +2,13 @@ import { BookingStatus, OrderStatus, WEB_API } from "@heydovo/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createApi } from "../src/lib/api";
-import { PAID_RETURN_PATH, pollStep, startPayment } from "../src/lib/pay";
+import {
+  PAID_RETURN_PATH,
+  UNCHECKED_LOOKS,
+  pollStep,
+  startPayment,
+  uncheckedLooks,
+} from "../src/lib/pay";
 import { must } from "./helpers";
 
 /**
@@ -158,6 +164,27 @@ describe("pollStep", () => {
       expect(["wait", "done", "ended"]).toContain(pollStep(s));
       if (s !== "AWAITING_PAYMENT") expect(pollStep(s)).not.toBe("wait");
     }
+  });
+});
+
+describe('looks at the order that end in "are you a person?" (D-262)', () => {
+  /** The count after each of these looks; undefined is one that was answered. */
+  const counts = (...looks: (string | undefined)[]) => {
+    let count = 0;
+    return looks.map((code) => (count = uncheckedLooks(count, code)));
+  };
+
+  it("are counted in a row, whether the box was not ticked or nothing answered", () => {
+    expect(UNCHECKED_LOOKS).toBe(2);
+    expect(counts("TURNSTILE", "TURNSTILE_SILENT")).toEqual([1, 2]);
+    expect(counts("TURNSTILE_SILENT", "TURNSTILE")).toEqual([1, 2]);
+  });
+
+  it("start again after one that went through, answered or not", () => {
+    expect(counts("TURNSTILE", undefined, "TURNSTILE", "TURNSTILE")).toEqual([1, 0, 1, 2]);
+    // The person was let through here, and only the answer was lost: asked again, as before.
+    for (const code of ["NETWORK", "UNAVAILABLE", "RATE_LIMITED", "TURNSTILE_FAILED"])
+      expect(counts("TURNSTILE", code, "TURNSTILE")).toEqual([1, 0, 1]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApiResult } from "../src/lib/api";
-import { PIN_CALL, type RunDeps, runCall } from "../src/lib/run";
+import { PIN_CALL, type RunDeps, asksPinAgain, runCall } from "../src/lib/run";
 
 /**
  * What a step does with each answer (src/lib/run.ts, behind `useAction`): the rules every secure
@@ -49,6 +49,44 @@ describe("runCall", () => {
     expect(d.setError).toHaveBeenLastCalledWith("PIN_RESEND");
     expect(d.pause).not.toHaveBeenCalled();
     expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["TURNSTILE", "PIN_UNCHECKED"],
+    ["TURNSTILE_FAILED", "PIN_UNCHECKED"],
+    ["TURNSTILE_SILENT", "PIN_CHECK_SILENT"],
+  ])(
+    "a PIN call whose check ended in %s asks for the PIN again, says why, and holds no retry (D-262)",
+    async (code, error) => {
+      const d = deps();
+      const call = answers(refused(code));
+      await runCall(d, call, vi.fn(), [], undefined, PIN_CALL);
+      expect(d.setError).toHaveBeenLastCalledWith(error);
+      expect(asksPinAgain(error)).toBe(true);
+      expect(d.pause).not.toHaveBeenCalled();
+      expect(call).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    ["TURNSTILE", "unchecked"],
+    ["TURNSTILE_SILENT", "check_silent"],
+  ])("any other call whose check ended in %s offers 'Try again'", async (code, state) => {
+    const d = deps();
+    const call = answers(refused(code), OK);
+    const onOk = vi.fn();
+    await runCall(d, call, onOk);
+    expect(d.pause).toHaveBeenCalledExactlyOnceWith(state, expect.any(Function));
+    (d.pause.mock.calls[0]?.[1] as () => void)();
+    await settle();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(onOk).toHaveBeenCalledOnce();
+  });
+
+  it("only a call to be typed again asks for the PIN again", () => {
+    expect(asksPinAgain("PIN_RESEND")).toBe(true);
+    for (const code of [undefined, "PIN_INCORRECT", "PIN_WEAK", "FORMAT_PIN"])
+      expect(asksPinAgain(code)).toBe(false);
   });
 
   it("after the texted code, a lost answer to the PIN call still asks for the PIN (D-156 item 9)", async () => {

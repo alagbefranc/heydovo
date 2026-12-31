@@ -36,6 +36,12 @@ export interface PageContext {
 
 export const Ctx = createContext<PageContext | null>(null);
 
+/**
+ * Cloudflare waits for the person to tick its box (D-262): the page is waiting for them, not
+ * working, so a busy button shows no spinner meanwhile and still starts nothing.
+ */
+export const Asked = createContext(false);
+
 export function usePage(): PageContext {
   const ctx = useContext(Ctx);
   if (ctx === null) throw new Error("usePage outside a secure page");
