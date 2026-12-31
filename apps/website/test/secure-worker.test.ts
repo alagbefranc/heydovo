@@ -231,7 +231,7 @@ describe("/start is never shared by a cache", () => {
       ),
     };
     const worker = secureWorker(inner, { buildEnvironment: "local" });
-    for (const path of ["/start?src=nav", "/fr/start"]) {
+    for (const path of ["/start?src=nav", "/fr/start", "/stop", "/fr/stop"]) {
       const response = await worker.fetch(
         new Request(`https://www.heydovo.com${path}`),
         { ENVIRONMENT: "local" },

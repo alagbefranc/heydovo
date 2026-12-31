@@ -3071,6 +3071,33 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
 
+### D-251 One emailed code per tap: the table first (2026-12-31)
+
+- **Owner (item 31 (d), "yes to all six open questions", 2026-12-24):** "Email me a code" tapped twice sends one code, by an optional key on `startEmailCode`. The contract is D-241.
+- **This change:** migration 0056 only. `authsec.email_challenges` gains the tap's key, how many times the code was taken to be sent, and when it was handed to notification-service. auth-security-service uses them in its own change, which merges once 0056 is on staging.
+- **Readings (Claude):**
+  1. (C) At most one open code per link and key, held by the database besides the service's own lock.
+  2. (C) A code that could not be sent goes out with the next tap, the same one, so the tries are counted: the table allows 5, the service fewer.
+  3. (C) The key, the count and the time never go back, for any role. The key is text the page makes; clearing it one day (this table has no erasure of its own) needs a migration.
+- **Review:** one independent pass over the table and the service together, general and security (Fable): nothing Critical or High, and nothing to change in 0056. Missing was this entry.
+- **Tests:** pgTAP `56_authsec_email_code_key.sql`, and 14's list of the columns the service may change.
+- **Files:** infra/db; docs/RLS_POLICIES.md and infra/CLAUDE.md (D-052). It ships with 0057 (D-241), because the runner refuses a file that sorts before one already applied.
+- **Status:** built; not yet on staging.
+
+### D-253 The page the STOP reply links to (website) (2026-12-24)
+
+- **Owner:** D-111 item 3 (2026-12-03): `heydovo.com/stop`, a public page with how to come back and how to reach Dovo. The reply has linked to it since; the page did not exist.
+- **Built (apps/website alone):** `/stop` and `/fr/stop`: how to come back, what STOP and START do, a person's address, and a line for stores.
+- **Readings (Claude):**
+  1. (C) START is the only word shown, in French too (D-114 came after D-111 and leaves REPRENDRE to stores).
+  2. (C) The page says that a lone CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP (D-059). D-039's "only STOP / ARRÊT is ever shown" is about marketing messages; here it helps someone who stopped the texts without meaning to.
+  3. (C) On a phone, one button writes START to Dovo's number, which is printed on every device. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
+  4. (C) The page says what the owner decided STOP does (D-060, D-111), and the code does not do two parts of it yet: nothing cancels an order waiting for an answer, and off SMS and iMessage only low-priority messages are refused. Both are launch claims (`stop-is-everything`, `stop-cancels-waiting` in `src/config/launch.ts`), so a production build fails until they are true.
+- **Docs aligned (D-052):** docs/CONVERSATION.md §7 rule 10, with D-111 and D-114.
+- **Tests:** unit (the words of both languages, the number on every device, START alone behind the button, the two claims); the browser suite's legal and no-blue files with axe in Chromium at 390 and 1440 px. CI has no job for the website's browser suite yet (docs/PENDING.md, "Step 4"), so WebKit and Firefox did not run.
+- **Review:** one independent pass (Fable). Fixed: the two claims above, the number missing on a computer, three French wordings, the rule in CONVERSATION.md.
+- **Status:** built. The French waits for a native speaker, like the rest of the site.
+
 ### D-255 The bank page: to Stripe and back, in the vendor portal (2026-12-24)
 - **Who decided:** the owner asked for it ("We are using stripe connect", 2026-12-24); the page itself by Claude, by the owner's standing instruction of 2026-12-08 (best fit), on the look approved in D-207 and D-208.
 - **Decision:**
