@@ -355,10 +355,17 @@ function paymentOf(draft: {
   return undefined;
 }
 
+/** A store's address as the customer reads it: street, unit line when there is one, city. */
+export const pickupAddress = (a: { line1: string; line2?: string | undefined; city: string }) =>
+  [a.line1, a.line2, a.city]
+    .filter((part) => part !== undefined)
+    .join(", ")
+    .slice(0, 160);
+
 /** summary.product's variables from order-booking's draft (§4): its own lines, totals and plan. */
 export function productSummaryVars(
   draft: Draft,
-  pickup: { line1: string; city: string } | undefined,
+  pickup: Parameters<typeof pickupAddress>[0] | undefined,
   locale: "en" | "fr",
   now: number,
 ): Record<string, unknown> | undefined {
@@ -382,7 +389,7 @@ export function productSummaryVars(
         ? { kind: "delivery", feeCents: t.deliveryFeeCents, eta: about }
         : {
             kind: "pickup",
-            address: `${pickup.line1}, ${pickup.city}`.slice(0, 160),
+            address: pickupAddress(pickup),
             ready: min === undefined ? about : `${fr ? "dans" : "in"} ${about}`,
           },
     serviceFeeCents: t.serviceFeeCents,
@@ -934,6 +941,7 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       seq: ctx.message.seq,
       summaryText: summary.text,
       totalCents: t.totalCents,
+      locationId: first.locationId,
     };
     delete ctx.state.pendingCancel;
     // Never left behind for a summary that did not go out (a failed mark).
@@ -1243,14 +1251,20 @@ function pastSummaryCode(status: string): string {
   return "already_confirmed";
 }
 
-/** The order or booking whose link our code texted: `track`'s latest, and a booking's text facts. */
+/** The order or booking whose link our code texted: `track`'s latest, and its updates' facts. */
 export function rememberRef(
   state: ConversationState,
   refId: string,
-  pending: Pick<PendingSummary, "refType" | "ref" | "booking">,
+  pending: Pick<PendingSummary, "refType" | "ref" | "booking" | "locationId">,
 ): void {
   if (pending.ref === undefined) return;
-  const note = { refId, refType: pending.refType, ref: pending.ref, ...pending.booking };
+  const note = {
+    refId,
+    refType: pending.refType,
+    ref: pending.ref,
+    ...(pending.locationId === undefined ? {} : { locationId: pending.locationId }),
+    ...pending.booking,
+  };
   state.refs = [...(state.refs ?? []).filter((r) => r.refId !== refId), note].slice(-10);
 }
 

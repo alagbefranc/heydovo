@@ -741,6 +741,13 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
 - [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
 
+**Ready for pickup, and no driver to be had (D-250, 2026-12-31), what is left:**
+- [ ] Claude, order-booking-service, in this order (item 30; the contract is D-241): consume `messaging.opted_out` and cancel the order that waits for an answer (D-112), deciding what to do when the opt-out is only Telnyx refusing our own text; take the answer to "no courier" in `chooseOverCapOption`; after "pickup" send a fresh `order.ready` (a new `readyAt`, `fulfilment: "pickup"`, the code), or that customer hears nothing; use a cancel reason the agent has words for; publish `delivery.no_courier` last. Before it: the consumers of `refund.issued` are live, and the wallet knows both refund reasons.
+- [ ] Owner to decide, before real customers: by SMS a lone "Cancel" is an opt-out word at the carriers, so someone who answers the offer that way unsubscribes. Recommended: a one-tap link in the text, as for the delivery price (D-111 item 2).
+- [ ] Owner to decide: may our automatic cancellation say why ("because we could not find a driver")? Recommended: yes; a small contract addition.
+- [ ] Owner to decide: do D-026's approval amounts apply when staff cancel for "no courier"? Recommended: no.
+- [ ] Owner to decide: should what our staff text reach the conversation, so that a plain "cancel it" during a handoff can be understood? Until then the customer has to name the order or tap.
+
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).
 - [x] The bank page and Get started's step 4 ask `getPayoutSetup` when they open, with "Check again" and no timer (D-259).

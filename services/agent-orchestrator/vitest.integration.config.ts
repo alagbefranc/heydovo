@@ -155,6 +155,8 @@ export default defineConfig({
             VAULT_ENABLED: "true",
             // Trades offered, as on staging (D-177).
             BOOKINGS_ENABLED: "true",
+            // The "ready for pickup" text, as on staging (D-250).
+            PICKUP_READY_ENABLED: "true",
             STRIPE_SANDBOX: stripe === undefined ? "0" : "1",
           },
           // Test only: auth-security's links as its own role, to use a `pay_link` link up (D-152).
