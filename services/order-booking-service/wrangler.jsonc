@@ -107,6 +107,9 @@
     // D-173: new trades bookings, their cancel, hold deadline and erasure; off here and in
     // production, on for staging (the design doc's BOOKINGS_LIFECYCLE_ENABLED; docs/ENV.md).
     "BOOKINGS_LIFECYCLE_ENABLED": "false",
+    // D-241 (D-264): pickup or a refund offered when no courier can be had. Off everywhere until the
+    // wallet, the consumers of `refund.issued` and the agent that texts it are live (docs/ENV.md).
+    "NO_COURIER_OFFER_ENABLED": "false",
   },
   "env": {
     "staging": {
@@ -129,6 +132,8 @@
         "POINTS_ENABLED": "false",
         // D-173: trades bookings' lifecycle on for staging.
         "BOOKINGS_LIFECYCLE_ENABLED": "true",
+        // D-264: off on staging too, for the same reason as above.
+        "NO_COURIER_OFFER_ENABLED": "false",
       },
       "queues": {
         "producers": [

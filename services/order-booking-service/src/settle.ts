@@ -288,7 +288,7 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
               refId: order.id,
               vendorId: order.vendorId,
               amountCents: step.amountCents,
-              reasonKind: "over_cap_cancel",
+              reasonKind: step.reasonKind ?? "over_cap_cancel",
               idempotencyKey,
             },
             call,
