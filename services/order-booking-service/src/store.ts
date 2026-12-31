@@ -83,7 +83,8 @@ export type Settlement = {
       part?: "delivery_extra" | undefined;
       approvalIds?: string[] | undefined;
     }
-  | { kind: "compensate"; amountCents: number }
+  /** `reasonKind` is saved with the step; without one it was, and is, sent as `over_cap_cancel`. */
+  | { kind: "compensate"; amountCents: number; reasonKind?: "no_courier" }
   /**
    * The order's courier, cancelled with it: the one it knows (`deliveryId`), or the one a booking
    * whose answer never came may have booked, found by its quote (`quoteId`; D-239).
@@ -106,10 +107,17 @@ export type Settlement = {
   /**
    * An order's courier not had yet (src/courier.ts `courierTried`): how often Uber refused it, when
    * the sweep asks again, whether the last booking's answer was lost, and since when (`since`);
-   * `told`: staff know. Gone once the order leaves
+   * `told`: staff know. `offer`: the customer was offered pickup or a refund (src/no-courier.ts), to
+   * answer by then. Gone once the order leaves
    * READY (src/deps.ts `transition`). Never a wallet step: always `done`.
    */
-  | { kind: "courier_tries"; refusals: number; nextAt: string; lost?: boolean }
+  | {
+      kind: "courier_tries";
+      refusals: number;
+      nextAt: string;
+      lost?: boolean;
+      offer?: { replyBy: string };
+    }
 );
 
 /**
@@ -150,6 +158,8 @@ export interface OverCap {
   extraPaid?: boolean | undefined;
   /** Paid through the extra's payment link (so it is refunded, not released, if given back). */
   extraByLink?: boolean | undefined;
+  /** Paid, then given back while the order goes on (no courier: collected), `extraPaid` false. */
+  extraBack?: boolean | undefined;
   /** Closed without the extra being paid (absorbed, switched to pickup, cancelled). */
   closed?: boolean | undefined;
 }

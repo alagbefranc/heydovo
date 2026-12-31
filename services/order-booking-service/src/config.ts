@@ -34,6 +34,9 @@ export const Config = BaseEnv.extend({
   // (the slot checked before BOOKED, a paid booking never expired, every refund) and the slot's
   // release run whatever its value.
   BOOKINGS_LIFECYCLE_ENABLED: z.enum(["true", "false"]).default("false"),
+  // D-241 (D-264): pickup or a refund offered when the couriers keep refusing a ready order, what
+  // answers and ends that offer, and staff's `cause: "no_courier"`, only when "true". Off everywhere.
+  NO_COURIER_OFFER_ENABLED: z.enum(["true", "false"]).default("false"),
   // D-141: staging's sample shops that accept on their own (comma-separated vendor ids, src/auto.ts);
   // ignored anywhere but staging, refused in production.
   AUTO_ACCEPT_VENDOR_IDS: z

@@ -102,6 +102,11 @@ export interface Deps {
    * Payment safety and the slot's release are never behind it.
    */
   bookingsLifecycle: boolean;
+  /**
+   * NO_COURIER_OFFER_ENABLED (D-241, D-264; docs/ENV.md): the offer of pickup or a refund when no
+   * courier can be had, its answers, its end and staff's `cause: "no_courier"` (src/no-courier.ts).
+   */
+  noCourierOffer: boolean;
   /** admin-service's settings (the KV cache, step 19); the contract's defaults until then. */
   settings: () => Promise<z.output<typeof Settings>>;
   /** One province's tax rates [CONFIRM with the accountant]. Throws when it cannot answer. */

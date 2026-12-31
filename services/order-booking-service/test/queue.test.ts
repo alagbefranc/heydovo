@@ -23,6 +23,7 @@ describe("onItsQueue", () => {
   it("everything else only on the inbox, never on a lane", () => {
     for (const type of [
       "delivery.delivered",
+      "messaging.opted_out",
       "user.closed",
       "dispute.resolved",
       "settings.changed",
@@ -43,6 +44,7 @@ describe("notActedOn", () => {
     for (const body of [
       { type: "payment.succeeded" },
       { type: "pin.verified" },
+      { type: "messaging.opted_out" },
       { type: "order.confirmed" },
       { type: "constructor" },
       { type: 3 },

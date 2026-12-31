@@ -11,6 +11,7 @@ import { describe, expect, inject, it } from "vitest";
 
 import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
+import { phonesOf } from "./phones";
 
 /**
  * order-booking's entrypoint (D-131 item 1, D-133) over a real service binding to user-service's real
@@ -55,9 +56,7 @@ const orders = () =>
 const call = () => ({ correlationId: uuidv7() });
 const key = () => `it-${uuidv7()}`;
 
-/** A made-up Winnipeg number (555 exchange), distinct within a run. */
-let next = 9_000 + Math.floor(Math.random() * 900);
-const phone = () => `+1204555${String(next++).padStart(4, "0")}`;
+const phone = phonesOf("courier-contact");
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
   try {

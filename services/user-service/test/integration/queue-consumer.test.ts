@@ -11,6 +11,7 @@ import type { z } from "zod";
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
+import { phonesOf } from "./phones";
 
 /**
  * The Worker's queue consumer (src/index.ts `queue`, called in-process with the test Worker's env) against Postgres as `svc_user_app` (D-126):
@@ -43,8 +44,7 @@ async function sql<Row = Record<string, unknown>>(
 }
 
 const key = (label = "it") => `${label}-${uuidv7()}`;
-let next = 5_000 + Math.floor(Math.random() * 4) * 1_000;
-const phone = () => `+1204555${String(next++).padStart(4, "0")}`;
+const phone = phonesOf("queue-consumer");
 
 async function pendingUser(phoneE164: string): Promise<string> {
   const agent = createRpcClient(userServiceMethods, bindings.AGENT_API, {
