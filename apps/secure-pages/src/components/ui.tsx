@@ -17,6 +17,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -154,7 +155,9 @@ export function Screen({
   const heading = useRef<HTMLHeadingElement>(null);
   // Unique: a step hidden under the code step or the "try again" screen keeps its own heading.
   const titleId = useId();
-  useEffect(() => {
+  // As the step is drawn: a moment later it would take the focus from someone already in a field,
+  // and what they type would go nowhere.
+  useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: false });
   }, [title]);
   return (
