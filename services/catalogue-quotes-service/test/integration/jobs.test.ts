@@ -298,10 +298,11 @@ describe.skipIf(setup.skip !== undefined)("quotes past their validity (D-252)", 
     inspect<{ id: string }>(
       `insert into catalogue.quote_requests (id, user_id, vendor_id, description, status,
          amount_cents, valid_until, quoted_at)
-       select gen_random_uuid(), gen_random_uuid(), $1, 'Water under the kitchen sink', 'quoted',
+       select id, id, $1, 'Water under the kitchen sink', 'quoted',
          24000, now() - $3 * interval '1 minute', now() - interval '3 days'
-       from generate_series(1, $2) returning id`,
-      [vendorId, n, minutes],
+       from unnest($2::uuid[]) as id returning id`,
+      // Version 7, as the service writes them: the event's contract refuses any other.
+      [vendorId, Array.from({ length: n }, () => uuidv7()), minutes],
     );
 
   it("one the database never takes stops no other, is tried three times a day, and is said aloud", async () => {
