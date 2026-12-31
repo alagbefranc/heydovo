@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMAIL_CHALLENGE_END_SQL,
+  EMAIL_CHALLENGE_INSERT_KEY_SQL,
   EMAIL_CHALLENGE_INSERT_SQL,
   EMAIL_CHALLENGE_LIVE_SQL,
+  EMAIL_CHALLENGE_REPEAT_SQL,
   EMAIL_CHALLENGES_END_LINK_SQL,
   EMAIL_CODES_VOID_SQL,
   EMAIL_COUNTING_SQL,
   EMAIL_FAILURE_INSERT_SQL,
+  EMAIL_HANDED_OVER_SQL,
+  EMAIL_HANDOVER_CLAIM_SQL,
   EMAIL_LOCKED_SQL,
   EMAIL_PASS_SQL,
   EMAIL_PASS_USE_SQL,
@@ -22,6 +26,7 @@ import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import pgtap14 from "../../../infra/db/tests/14_authsec_email_codes.sql?raw";
 import migration14 from "../../../infra/db/migrations/0014_authsec_email_codes.sql?raw";
+import pgtap56 from "../../../infra/db/tests/56_authsec_email_code_key_queries.sql?raw";
 
 /** The emailed-code store on Postgres (migration 0014): its statements, arguments and mapping. */
 
@@ -256,6 +261,96 @@ describe("postgresEmailStore", () => {
     expect(voided).toBe(2);
     expect(statements(db)).toEqual([EMAIL_CODES_VOID_SQL]);
     expect(begins(db)).toHaveLength(1);
+  });
+});
+
+describe("postgresEmailStore: one code per tap (D-251, migration 0056)", () => {
+  const KEY = "tap-00000001";
+  const expiresAt = new Date("2026-12-02T12:10:00.000Z");
+  const since = new Date("2026-12-02T11:45:00.000Z");
+  const challenge = {
+    id: CHALLENGE,
+    userId: USER,
+    linkId: LINK,
+    codeHash: HASH,
+    expiresAt,
+    idempotencyKey: KEY,
+  };
+
+  it("a new key: looked up under the person's lock, before the count, and kept with its code", async () => {
+    const db = recorder({ [EMAIL_SENDS_SQL]: [{ n: 0 }] });
+    await expect(postgresEmailStore(db.connect).startChallenge(challenge, 3, since)).resolves.toBe(
+      "started",
+    );
+    expect(statements(db)).toEqual([
+      SUBJECT_LOCK_SQL,
+      EMAIL_CHALLENGE_REPEAT_SQL,
+      EMAIL_SENDS_SQL,
+      EMAIL_CHALLENGES_END_LINK_SQL,
+      EMAIL_CHALLENGE_INSERT_KEY_SQL,
+    ]);
+    expect(db.queries.find((q) => q.text === EMAIL_CHALLENGE_REPEAT_SQL)?.values).toEqual([
+      LINK,
+      USER,
+      KEY,
+    ]);
+    expect(db.queries.find((q) => q.text === EMAIL_CHALLENGE_INSERT_KEY_SQL)?.values).toEqual([
+      CHALLENGE,
+      USER,
+      LINK,
+      HASH,
+      expiresAt.toISOString(),
+      KEY,
+    ]);
+    expect(begins(db)).toEqual(["begin transaction read write"]);
+  });
+
+  it("a key seen before: the live code, and nothing counted, ended or added", async () => {
+    const live = uuidv7();
+    const db = recorder({
+      [EMAIL_CHALLENGE_REPEAT_SQL]: [{ id: live, expires_at: expiresAt }],
+      // Even with the three sends used.
+      [EMAIL_SENDS_SQL]: [{ n: 3 }],
+    });
+    await expect(
+      postgresEmailStore(db.connect).startChallenge(challenge, 3, since),
+    ).resolves.toEqual({ id: live, expiresAt });
+    expect(statements(db)).toEqual([SUBJECT_LOCK_SQL, EMAIL_CHALLENGE_REPEAT_SQL]);
+  });
+
+  it("claimHandover and markHandedOver are one statement each, in their own write", async () => {
+    const db = recorder({
+      [EMAIL_HANDOVER_CLAIM_SQL]: [{ code_hash: HASH, expires_at: expiresAt, handovers: 2 }],
+    });
+    const store = postgresEmailStore(db.connect);
+    await expect(store.claimHandover(CHALLENGE, 3, 15)).resolves.toEqual({
+      codeHash: HASH,
+      expiresAt,
+      handovers: 2,
+    });
+    await store.markHandedOver(CHALLENGE);
+    expect(statements(db)).toEqual([EMAIL_HANDOVER_CLAIM_SQL, EMAIL_HANDED_OVER_SQL]);
+    expect(db.queries.find((q) => q.text === EMAIL_HANDOVER_CLAIM_SQL)?.values).toEqual([
+      CHALLENGE,
+      3,
+      15,
+    ]);
+    expect(db.queries.find((q) => q.text === EMAIL_HANDED_OVER_SQL)?.values).toEqual([CHALLENGE]);
+    expect(begins(db)).toEqual(["begin transaction read write", "begin transaction read write"]);
+    await expect(
+      postgresEmailStore(recorder().connect).claimHandover(CHALLENGE, 3, 15),
+    ).resolves.toBeUndefined();
+  });
+
+  it("pgTAP 56 runs each of these statements verbatim as svc_auth_app", () => {
+    for (const sql of [
+      EMAIL_CHALLENGE_REPEAT_SQL,
+      EMAIL_CHALLENGE_INSERT_KEY_SQL,
+      EMAIL_HANDOVER_CLAIM_SQL,
+      EMAIL_HANDED_OVER_SQL,
+    ]) {
+      expect(pgtap56).toContain(`$sql$${sql}$sql$`);
+    }
   });
 });
 

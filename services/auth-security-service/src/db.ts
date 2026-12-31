@@ -2010,6 +2010,37 @@ export const EMAIL_CHALLENGE_INSERT_SQL = `insert into authsec.email_challenges
       (id, user_id, link_id, code_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
 
+/**
+ * A tap made before (D-251; migration 0056): the link's live code, whatever tap started it, if this
+ * person's link has seen the key. No row: a new key, or no code is live on the link any more.
+ */
+export const EMAIL_CHALLENGE_REPEAT_SQL = `select c.id, c.expires_at from authsec.email_challenges c
+    where c.link_id = $1::uuid and c.ended_at is null and c.expires_at > now()
+      and exists (select 1 from authsec.email_challenges k
+        where k.link_id = c.link_id and k.user_id = $2::uuid and k.idempotency_key = $3::text)
+    order by c.created_at desc, c.id desc
+    limit 1`;
+
+/** A code started by a tap with a key (0056); one without a key keeps the statement above. */
+export const EMAIL_CHALLENGE_INSERT_KEY_SQL = `insert into authsec.email_challenges
+      (id, user_id, link_id, code_hash, expires_at, idempotency_key)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz, $6::text)`;
+
+/**
+ * Takes a live code with a key to be handed over, counted, `$2` times at most (0056): the first at
+ * once, each later one `$3` seconds further from the code's start, so taps at once take one.
+ */
+export const EMAIL_HANDOVER_CLAIM_SQL = `update authsec.email_challenges
+    set handovers = handovers + 1
+    where id = $1::uuid and idempotency_key is not null and handed_over_at is null
+      and ended_at is null and expires_at > now() and handovers < $2::int
+      and now() >= created_at + make_interval(secs => handovers * $3::int)
+    returning code_hash, expires_at, handovers`;
+
+/** Handed over, once; also when the code ended while it was being sent (never a voided one). */
+export const EMAIL_HANDED_OVER_SQL = `update authsec.email_challenges set handed_over_at = now()
+    where id = $1::uuid and handed_over_at is null and voided_at is null`;
+
 /** A code that was not sent ends, so it can never pass. */
 export const EMAIL_CHALLENGE_END_SQL = `update authsec.email_challenges set ended_at = now()
     where id = $1::uuid and ended_at is null`;
@@ -2076,6 +2107,12 @@ const EmailChallengeRecord = z.object({
   expires_at: z.date(),
   attempts: z.int().min(0),
 });
+const RepeatRecord = z.object({ id: Id, expires_at: z.date() });
+const HandoverRecord = z.object({
+  code_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  expires_at: z.date(),
+  handovers: z.int().min(1),
+});
 const WrongRecord = z.object({ attempts: z.int().min(0), ended: z.boolean() });
 
 /** One person's emailed-code writes take turns under this advisory lock (SUBJECT_LOCK_SQL). */
@@ -2114,17 +2151,50 @@ export function postgresEmailStore(connect: Connect): EmailStore {
         async (db) => {
           // One person's starts take turns, so two cannot both fit under the limit.
           await db.query(SUBJECT_LOCK_SQL, [emailLockKey(challenge.userId)]);
+          const key = challenge.idempotencyKey;
+          if (key !== undefined) {
+            const repeat = await db.query(EMAIL_CHALLENGE_REPEAT_SQL, [
+              challenge.linkId,
+              challenge.userId,
+              key,
+            ]);
+            if (repeat.rows[0] !== undefined) {
+              const live = RepeatRecord.parse(repeat.rows[0]);
+              return { id: live.id, expiresAt: live.expires_at };
+            }
+          }
           const { rows } = await db.query(EMAIL_SENDS_SQL, [challenge.userId, since.toISOString()]);
           if (CountRecord.parse(rows[0]).n >= maxSends) return "limit" as const;
           await db.query(EMAIL_CHALLENGES_END_LINK_SQL, [challenge.linkId]);
-          await db.query(EMAIL_CHALLENGE_INSERT_SQL, [
+          const row = [
             challenge.id,
             challenge.userId,
             challenge.linkId,
             challenge.codeHash,
             challenge.expiresAt.toISOString(),
-          ]);
+          ];
+          if (key === undefined) await db.query(EMAIL_CHALLENGE_INSERT_SQL, row);
+          else await db.query(EMAIL_CHALLENGE_INSERT_KEY_SQL, [...row, key]);
           return "started" as const;
+        },
+        "write",
+      ),
+    claimHandover: (id, max, gapSeconds) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          const { rows } = await db.query(EMAIL_HANDOVER_CLAIM_SQL, [id, max, gapSeconds]);
+          if (rows[0] === undefined) return undefined;
+          const r = HandoverRecord.parse(rows[0]);
+          return { codeHash: r.code_hash, expiresAt: r.expires_at, handovers: r.handovers };
+        },
+        "write",
+      ),
+    markHandedOver: (id) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          await db.query(EMAIL_HANDED_OVER_SQL, [id]);
         },
         "write",
       ),

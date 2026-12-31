@@ -3125,17 +3125,22 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** services/agent-orchestrator, docs/ENV.md (D-052) and these docs. No contract, migration or dependency.
 - **Status:** built; not yet on staging.
 
-### D-251 One emailed code per tap: the table first (2026-12-31)
+### D-251 One emailed code per tap (2026-12-31)
 
 - **Owner (item 31 (d), "yes to all six open questions", 2026-12-24):** "Email me a code" tapped twice sends one code, by an optional key on `startEmailCode`. The contract is D-241.
-- **This change:** migration 0056 only. `authsec.email_challenges` gains the tap's key, how many times the code was taken to be sent, and when it was handed to notification-service. auth-security-service uses them in its own change, which merges once 0056 is on staging.
+- **First, the table:** migration 0056, in its own change. `authsec.email_challenges` gains the tap's key, how many times the code was taken to be sent, and when it was handed to notification-service. auth-security-service uses them in a second change, which merges once 0056 is on staging.
+- **Then the service:** the page gives each tap a key. The same key on the same link, while a code is live there, answers that code's end time and makes and counts nothing. Once no code is live, the key starts a new one within every existing limit, so nobody is refused for having tapped before. Without a key nothing changes.
 - **Readings (Claude):**
   1. (C) At most one open code per link and key, held by the database besides the service's own lock.
   2. (C) A code that could not be sent goes out with the next tap, the same one, so the tries are counted: the table allows 5, the service fewer.
   3. (C) The key, the count and the time never go back, for any role. The key is text the page makes; clearing it one day (this table has no erasure of its own) needs a migration.
-- **Review:** one independent pass over the table and the service together, general and security (Fable): nothing Critical or High, and nothing to change in 0056. Missing was this entry.
-- **Tests:** pgTAP `56_authsec_email_code_key.sql`, and 14's list of the columns the service may change.
-- **Files:** infra/db; docs/RLS_POLICIES.md and infra/CLAUDE.md (D-052). It ships with 0057 (D-241), because the runner refuses a file that sorts before one already applied.
+  4. (C) Three tries at most to hand the email over, spaced from the code's start: at once, from 15 seconds, from 30. At most one email goes out. A tap in between looks the same and sends nothing; the page is never told that a send failed.
+  5. (C) A code asked for with a key is not random: it is worked out from its record's id and `OTP_PEPPER`, so that it can be sent again without being kept. Someone with both that secret and this table could work out a live code; for any other code the same two already allow trying all million. They would still need the person's link and, for a PIN reset or an unfreeze, the texted code.
+  6. (C) A code that stops being valid just before its email goes out is not sent.
+- **Review:** one independent pass over the table and the service together, general and security (Fable): nothing Critical or High, and nothing to change in 0056. Fixed: this entry was missing; five taps at once used all three tries while the first email was on its way (4); a code no longer valid could be emailed (6); notification-service's log held the record's id, and now holds a hash of it.
+- **Tests:** pgTAP `56_authsec_email_code_key.sql` and its queries, 14's list of the columns the service may change; the service's unit suite; five taps at once with a refused send on a real Postgres.
+- **Files:** infra/db; services/auth-security-service; docs/RLS_POLICIES.md, docs/ENV.md, docs/THREAT_MODEL.md and infra/CLAUDE.md (D-052). 0056 ships with 0057 (D-241), because the runner refuses a file that sorts before one already applied.
+- **Status:** built; not yet on staging. The page does not send a key yet (docs/PENDING.md, "Step 6").
 
 ### D-252 Catalogue: the brand in the products list, and nothing paid for twice or tried without end (2026-12-31)
 
