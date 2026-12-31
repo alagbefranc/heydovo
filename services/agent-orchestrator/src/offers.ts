@@ -122,9 +122,8 @@ const RAMASSAGE = "(?:ramassage|cueillette|pick ?up)";
 const JE_VEUX =
   "(?:je veux|je voudrais|j'aimerais|jaimerais|je prefere|je prefererais|je choisis|je prends|je souhaite)";
 
-const whole = (patterns: readonly string[]) => new RegExp(`^(?:${patterns.join("|")})$`);
-
-const PICKUP = whole([
+// The whole message is one of these. Fixed text only: nothing from a message goes into a pattern.
+const PICKUP_WORDS = [
   `(?:${I_CAN} ${GO})?(?:pick ${IT} up|${PICKUP_EN}(?: ${IT})?)`,
   `${I_CAN} (?:${GO}(?:collect|fetch)|${GOING}(?:just )?(?:get|grab)) ${IT}`,
   `(?:i'm|im|i am|we're|we are) (?:picking ${IT} up|picking up(?: ${IT})?|(?:coming|on my way|on our way) to (?:pick ${IT} up|${PICKUP_EN}(?: ${IT})?|get ${IT}))`,
@@ -138,9 +137,10 @@ const PICKUP = whole([
   `je (?:la|le) (?:ramasse|recupere|ramasserai|recupererai)`,
   `(?:le |la )?${RAMASSAGE}(?: (?:me va|ca me va|c'est bon|c'est ok|c'est parfait|c'est correct|est parfaite?|est correcte?|me convient|ca marche|fonctionne))?`,
   `(?:${JE_VEUX}|va pour|allons y pour|changez pour|passez a) (?:le |la |un |une )?${RAMASSAGE}`,
-]);
+];
+const PICKUP = new RegExp(`^(?:${PICKUP_WORDS.join("|")})$`);
 
-const CANCEL = whole([
+const CANCEL_WORDS = [
   `(?:(?:${I_WILL}|let's|lets|you can|you may|go ahead and|can you please|could you please|i need to|(?:i want|i'd like|i would like) you to) )?(?:just )?cancel(?: ${IT})?${REFUND}`,
   `(?:i want|i'd like|i would like) ${IT} cancell?ed`,
   `(?:the )?cancel(?:lation|ling|ing)?(?: option)? (?:is|would be|sounds) ${FINE}(?: (?:with|by|for) (?:me|us))?`,
@@ -152,13 +152,12 @@ const CANCEL = whole([
   `(?:j'annule|jannule|on annule)(?: ${LA_COMMANDE}| ca)?`,
   `(?:${JE_VEUX} )?(?:l'|une )annulation`,
   "je (?:choisis|prends|prefere|prefererais) (?:le |un )?remboursement (?:complet|au complet|total)",
-]);
+];
+const CANCEL = new RegExp(`^(?:${CANCEL_WORDS.join("|")})$`);
 
 /** Perhaps an answer, perhaps "I'll take it" or the door: asked about. */
-const PERHAPS = whole([
-  `${I_CAN} (?:just )?(?:get|grab) ${IT}`,
-  `(?:${JE} )?(?:la|le|les) prendre`,
-]);
+const PERHAPS_WORDS = [`${I_CAN} (?:just )?(?:get|grab) ${IT}`, `(?:${JE} )?(?:la|le|les) prendre`];
+const PERHAPS = new RegExp(`^(?:${PERHAPS_WORDS.join("|")})$`);
 
 /** An order a message names: "D4821", "#D4821", "order 4821", "la commande D4821". */
 const NAMED =
