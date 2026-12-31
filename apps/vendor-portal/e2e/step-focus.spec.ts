@@ -138,3 +138,36 @@ test("many at once: what is typed at once on a new step is kept", async ({ page,
     [i.matchTitle, true],
   ]);
 });
+
+test("many at once: an item settled leaves the one taken at once after it", async ({
+  page,
+  context,
+}) => {
+  await fakeStore(context);
+  await page.goto("/en/catalogue/import");
+  await expect(page.getByRole("heading", { name: i.fileTitle })).toBeVisible(LONG);
+  const said = ["Yam", "Egusi", "Rice"].map((name) => `${name},market price`).join("\n");
+  await chooseFile(page, "items.csv", `Name,Price\n${said}\nPalm oil,4.99\n`);
+  await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_grocery }).check(LONG);
+  await page.getByRole("button", { name: i.toCheck, exact: true }).click();
+  const prices = page.locator(".vp-imp-need input");
+  await expect(prices).toHaveCount(3, LONG);
+
+  // Someone who goes to the last one as the first is settled, not to the next as the page would.
+  await page.evaluate(() => {
+    const all = document.querySelectorAll<HTMLElement>(".vp-imp-need input");
+    const watch = new MutationObserver(() => {
+      if (all[0]?.isConnected === true) return;
+      watch.disconnect();
+      all[2]?.focus();
+    });
+    watch.observe(document, { childList: true, subtree: true });
+  });
+  await prices.first().focus();
+  await page.keyboard.type("7.50");
+  await page.keyboard.press("Enter");
+  await expect(prices).toHaveCount(2, LONG);
+  await settled(page);
+  await page.keyboard.type("9.00");
+  await expect(prices.last()).toHaveValue("9.00");
+});
