@@ -16,7 +16,7 @@ import {
 } from "../lib/flow";
 import { MESSAGES, type Messages } from "../lib/i18n";
 import { createTurnstile } from "../lib/turnstile";
-import { Ctx, type LinkView, type PageContext } from "./context";
+import { Asked, Ctx, type LinkView, type PageContext } from "./context";
 import { FactorFlow, MuseFlow, ResetFlow, SetupFlow, UnfreezeFlow } from "./flows-account";
 import { ApproveFlow, PayFlow, ResetLinkScreen, TrackFlow } from "./flows-order";
 import {
@@ -29,6 +29,7 @@ import {
 } from "./flows-simple";
 import { FinalPriceFlow, LateCancelFlow } from "./flows-booking";
 import { VaultFlow } from "./flows-vault";
+import { HumanCheck } from "./HumanCheck";
 import { OtpStep } from "./steps";
 import {
   AstryxLocale,
@@ -197,6 +198,9 @@ export function SecurePage({
   const [otpRetry, setOtpRetry] = useState<(() => void) | null>(null);
   const [paused, setPaused] = useState<{ state: FailureState; retry: () => void } | null>(null);
   const widget = useRef<HTMLDivElement>(null);
+  // Whether Cloudflare waits for the person to tick its box; how many calls have come for a check.
+  const [asked, setAsked] = useState(false);
+  const [calls, setCalls] = useState(0);
   const t = MESSAGES[locale];
 
   const token = useMemo(() => (typeof window === "undefined" ? null : linkToken()), []);
@@ -210,7 +214,9 @@ export function SecurePage({
         siteKey: SITE_KEY,
         container: widget.current,
         locale: widgetLocale.current,
+        onAsk: setAsked,
       });
+      setCalls((n) => n + 1);
       return solve();
     };
   }, []);
@@ -354,10 +360,12 @@ export function SecurePage({
               />
             </span>
           </header>
-          <main id="main" className="sp-body" aria-busy={view === null && failure === null}>
-            {body}
+          <main id="main" className="sp-main">
+            <div className="sp-body" aria-busy={view === null && failure === null}>
+              <Asked.Provider value={asked}>{body}</Asked.Provider>
+            </div>
+            <HumanCheck asked={asked} calls={calls} box={widget} line={t.checkAsk} />
           </main>
-          <div ref={widget} className="sp-turnstile" />
           <footer className="sp-footer">
             <LegalLinks locale={locale} />
           </footer>

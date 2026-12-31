@@ -193,12 +193,19 @@ for (const lang of ["en", "fr"] as const) {
     const size = page.viewportSize();
     await small(page);
     const button = page.getByRole("button", { name: confirm });
+    // The step's own place and height: its bar sticks to the screen's bottom, so where the button
+    // is drawn also changes when the page scrolls to the box, though nothing in the page moved.
     const placeOf = () =>
-      button.evaluate((el) => Math.round(el.getBoundingClientRect().y + window.scrollY));
+      page.locator(".sp-body").evaluate((el) => {
+        const { y, height } = el.getBoundingClientRect();
+        return [Math.round(y + window.scrollY), Math.round(height)];
+      });
+    const place = await placeOf();
     await button.click();
 
     const line = page.getByText(t.checkAsk, { exact: true });
     await expectAsked(page, line, cloudflare.box);
+    expect(await placeOf()).toEqual(place);
     expect(await said(t.checkAsk)).toBe(1);
     // The page waits for the person now, and looks it: no spinner, and no second check.
     await expect(button).not.toHaveAttribute("aria-busy", "true");
@@ -217,10 +224,8 @@ for (const lang of ["en", "fr"] as const) {
     await expectAccessible(page);
 
     // Ticked: the same call goes on by itself, with the token the tick gave.
-    const place = await placeOf();
     await cloudflare.box.click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.approveDoneTitle);
-    expect(place).toBeGreaterThan(0);
     const sent = gw.calls.filter((c) => c.path === VERIFY_PIN);
     expect(sent.map((c) => (c.body as { pin: string }).pin)).toEqual([PIN]);
     expect(sent.map(token)).toEqual([`token-${String(before + 1)}`]);
@@ -364,6 +369,38 @@ test("by keyboard, Enter in the PIN field leads to the box, and then back to the
   expect(gw.calls.filter((c) => c.path === VERIFY_PIN)).toEqual([]);
 });
 
+test("a PIN whose box nobody ticks is let go after 90 seconds and asked for again", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    "order-booking-service/getStatus": { body: ORDER },
+    ...ONE_CARD,
+    [VERIFY_PIN]: { body: { ok: true } },
+  });
+  const cloudflare = await fakeTurnstile(page, "pass");
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Approve $40.69" }).click();
+  const field = page.getByLabel(t.pinLabel, { exact: true });
+  await field.fill(PIN);
+  await cloudflare.does("ask");
+  await page.getByRole("button", { name: "Confirm $40.69" }).click();
+  await expect(page.getByText(t.checkAsk)).toBeVisible();
+  await page.clock.fastForward(80_000);
+  await expect(cloudflare.box).toBeVisible();
+  await page.clock.fastForward(11_000);
+  await expect(page.locator("#pin-error")).toContainText(t.pinUnchecked);
+  await expect(page.locator("#pin-error")).not.toContainText(t.pinCheckSilent);
+  await expect(cloudflare.box).toHaveCount(0);
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await expect(page.getByRole("button", { name: t.tryAgain })).toHaveCount(0);
+  await cloudflare.does("pass");
+  await page.clock.fastForward(60_000);
+  expect(gw.calls.filter((c) => c.path === VERIFY_PIN)).toEqual([]);
+});
+
 test("a quiet action asks the same way: declining a final price", async ({ page }) => {
   const gw = await fakeServices(page, {
     [`${AUTH}/resolveLink`]: view("final_price", { summaryHash: FINAL_HASH }),
@@ -383,6 +420,38 @@ test("a quiet action asks the same way: declining a final price", async ({ page 
   await cloudflare.box.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.finalDeclinedTitle);
   expect(gw.calls.filter((c) => c.path.endsWith("answerFinalQuote"))).toHaveLength(1);
+});
+
+test("someone who goes on without ticking is led back to the box by the next press", async ({
+  page,
+}) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_reset"),
+    [`${AUTH}/startEmailCode`]: { body: { ok: true } },
+  });
+  const cloudflare = await fakeTurnstile(page, "ask");
+  await page.goto(PAGE);
+  await cloudflare.box.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.resetTitle);
+  // The passkey's options are read as the screen opens, and that call has its own check.
+  const passkeys = await page.evaluate(() => "PublicKeyCredential" in window);
+  test.skip(!passkeys, "This browser has no WebAuthn, so no call is made on this screen");
+  await expectAsked(page, page.getByText(t.checkAsk, { exact: true }), cloudflare.box);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+  });
+  await page.getByRole("button", { name: t.resetUseEmail }).click();
+  await expectAsked(page, page.getByText(t.checkAsk, { exact: true }), cloudflare.box);
+  // One check at a time: the second call's comes once the first one's box is ticked.
+  expect(await cloudflare.checks()).toBe(2);
+  await cloudflare.does("pass");
+  await cloudflare.box.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.emailCodeTitle);
+  expect(gw.calls.map((c) => c.path)).toEqual([
+    `${AUTH}/resolveLink`,
+    `${AUTH}/startPasskeyCheck`,
+    `${AUTH}/startEmailCode`,
+  ]);
 });
 
 test("a script that never comes is given up on in 20 seconds and fetched again", async ({

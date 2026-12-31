@@ -14,6 +14,7 @@ import {
   type ReactNode,
   type Ref,
   type SyntheticEvent,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -24,6 +25,7 @@ import type { Locale } from "@heydovo/contracts";
 
 import { digitsOnly } from "../lib/flow";
 import { MESSAGES, legalHref } from "../lib/i18n";
+import { Asked } from "./context";
 
 /**
  * The secure pages' building blocks, Astryx throughout (themed by packages/ui; D-192): buttons,
@@ -288,6 +290,7 @@ export function MainButton({
   onClick?: () => void;
   type?: "submit" | "button";
 }): ReactNode {
+  const asked = useContext(Asked);
   return (
     <Button
       className="sp-main-action"
@@ -295,8 +298,8 @@ export function MainButton({
       variant="primary"
       size="lg"
       type={type}
-      isLoading={busy}
-      isDisabled={disabled}
+      isLoading={busy && !asked}
+      isDisabled={disabled || (busy && asked)}
       {...(onClick === undefined ? {} : { onClick })}
     />
   );

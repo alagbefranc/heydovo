@@ -80,6 +80,51 @@
     padding-top: 20px;
   }
 
+  .sp-main {
+    min-width: 0;
+  }
+
+  /*
+   * "Are you a person?" (HumanCheck, D-262): Cloudflare's box, 65 px tall, and the line above it
+   * that says to tick it. Below the step and its bar, so it moves nothing there, and no room at all
+   * until it is asked for.
+   */
+  .sp-check:not([data-asked]) {
+    height: 0;
+    overflow: hidden;
+  }
+
+  .sp-check[data-asked] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-block: 20px 24px;
+  }
+
+  /* It takes the focus only to lead to the box, which shows its own. */
+  .sp-check:focus {
+    outline: none;
+  }
+
+  .sp-check__line {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.5;
+    color: var(--color-ink);
+    text-wrap: pretty;
+  }
+
+  .sp-check[data-asked] .sp-turnstile {
+    min-height: 65px;
+  }
+
+  /* Nothing to show yet: the box takes the loading screen's place, since nothing loads meanwhile. */
+  .sp-body:has(> .sp-loading, > .sp-layer:not([hidden]) > .sp-loading):has(
+      + .sp-check[data-asked]
+    ) {
+    display: none;
+  }
+
   .sp-layer {
     display: flex;
     flex-direction: column;
@@ -786,10 +831,6 @@
     font-size: 14px;
     color: var(--color-text-muted);
     transition: color 150ms var(--ease-out);
-  }
-
-  .sp-turnstile:empty {
-    display: none;
   }
 
   @media (hover: hover) and (pointer: fine) {
