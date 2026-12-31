@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { expectAccessible, expectNoBlue, shot } from "../e2e/helpers";
+import { expectAccessible, expectNoBlue, inPage, shot } from "../e2e/helpers";
 import { checkRefusal } from "../src/lib/refusals";
 import { WORDS, noticeText } from "../src/lib/words";
 import { COOKIES } from "../src/worker/session";
@@ -38,7 +38,7 @@ test("Google says someone else: shut, until both sign-ins are the same person's"
   await expect(page.getByRole("heading", { level: 1, name: MISMATCH.title })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText(MISMATCH.body)).toBeVisible();
+  await expect(inPage(page, MISMATCH.body)).toBeVisible();
   await expect(home(page)).toHaveCount(0);
   await expectAccessible(page);
   await expectNoBlue(page);
@@ -133,7 +133,7 @@ test("a session ended elsewhere is over here, and the page says so", async ({
   sql(`delete from auth.sessions where user_id = '${person.userId}'`);
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/, { timeout: 30_000 });
-  await expect(page.getByText(noticeText("ended") ?? "")).toBeVisible();
+  await expect(inPage(page, noticeText("ended") ?? "")).toBeVisible();
   const names = (await context.cookies()).map((c) => c.name);
   expect(names).not.toContain(COOKIES.access);
   expect(names).not.toContain(COOKIES.refresh);

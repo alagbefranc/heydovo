@@ -69,7 +69,7 @@ test("the same old cookie sent again each time is stopped by the server all the 
   for (let i = 0; i < 5; i++) {
     const wrong = { code: wrongCode(person.secret ?? "") };
     const answer = await call("/auth/verify", wrong, { jar, ip: `${info.testId}-${String(i)}` });
-    expect([answer.status, answer.code]).toEqual([401, "CODE_INVALID"]);
+    expect([answer.status, answer.code]).toEqual([400, "CODE_INVALID"]);
   }
   expect(liveSessions(person)).toBe(1);
   const right = (ip: string) =>

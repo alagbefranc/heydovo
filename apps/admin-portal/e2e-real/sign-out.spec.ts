@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { expectAccessible, shot } from "../e2e/helpers";
+import { expectAccessible, inPage, shot } from "../e2e/helpers";
 import { WORDS, noticeText } from "../src/lib/words";
 import { COOKIES } from "../src/worker/session";
 import { liveSessions, seedPerson } from "./db";
@@ -31,7 +31,7 @@ test("a sign-out that never arrived is not shown as one, and works when pressed 
   await page.unroute("**/auth/sign-out");
   await page.getByRole("button", { name: WORDS.tryAgain }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
-  await expect(page.getByText(noticeText("out") ?? "")).toBeVisible();
+  await expect(inPage(page, noticeText("out") ?? "")).toBeVisible();
   expect(liveSessions(person)).toBe(0);
   const names = (await context.cookies()).map((c) => c.name);
   expect(names).not.toContain(COOKIES.access);
@@ -68,7 +68,7 @@ test("a check answered after the other tab signed out does not sign this browser
 
   await pressSignOut(page);
   await expect(page).toHaveURL(/\/sign-in$/);
-  await expect(page.getByText(noticeText("out") ?? "")).toBeVisible();
+  await expect(inPage(page, noticeText("out") ?? "")).toBeVisible();
   let_go();
   // The browser takes the late answer's cookies; whether Playwright's own copy of the answer sets
   // them or not, they are put here as the answer said them.

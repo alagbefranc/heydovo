@@ -197,7 +197,7 @@ test("no staff record: the code is right, and the portal still stays shut", asyn
   await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText(body)).toBeVisible();
+  await expect(inPage(page, body)).toBeVisible();
   await expect(home(page)).toHaveCount(0);
   await expectAccessible(page);
   await shot(page, "22-real-no-record");

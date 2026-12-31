@@ -49,6 +49,8 @@ beforeEach(() => {
   vi.stubGlobal("navigator", {});
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
     sent.push({ path, body: JSON.parse(init.body as string) as unknown });
+    // Never on to another site: Cloudflare's login answers a lapsed visit with a redirect to it.
+    expect(init).toMatchObject({ redirect: "manual", credentials: "same-origin" });
     return new Promise((resolve, reject) => {
       init.signal?.addEventListener("abort", () => {
         reject(new DOMException("stopped", "AbortError"));

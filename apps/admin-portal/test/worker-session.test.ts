@@ -15,6 +15,7 @@ import {
   kit,
   maxAgeOf,
   now,
+  pendingCookie,
   post,
   sessionCookie,
   setTo,
@@ -163,6 +164,14 @@ describe("the 30 minutes", () => {
     expect(setTo(never, COOKIES.said)).toBeUndefined();
   });
 
+  it("takes no one-step token from a renewal either", async () => {
+    kit.answers["/token"] = tokensAnswer(token("aal1", "s-1"), "rt-9");
+    const res = await post("/auth/session", {}, `${COOKIES.refresh}=${String(now() + 1_800)}.rt-1`);
+    expect(await codeOf(res)).toBe("SESSION_INVALID");
+    expect(setTo(res, COOKIES.access)).toBeUndefined();
+    expect(kit.gateway).toEqual([]);
+  });
+
   it("takes no one-step token, whatever cookie it is in", async () => {
     const res = await post("/auth/session", {}, sessionCookie(token("aal1", "s-1")));
     expect(await codeOf(res)).toBe("SESSION_INVALID");
@@ -266,6 +275,17 @@ describe("an answer that comes after a sign-out in another tab (finding 3)", () 
     expect(await codeOf(res)).toBe("SESSION_INVALID");
     expect(setTo(res, COOKIES.refresh)).toBeUndefined();
     expect(kit.gateway).toEqual([]);
+  });
+
+  it("does not bring a cancelled sign-in's step back either", async () => {
+    const step = pendingCookie(token("aal1", "s-1"));
+    const out = await post("/auth/sign-out", { reason: "cancel" }, step);
+    kit.calls.length = 0;
+    // The password step's answer came after it, with the step's cookie.
+    const res = await post("/auth/verify", { code: "123456" }, `${after("", out)}; ${step}`);
+    expect(await codeOf(res)).toBe("SESSION_INVALID");
+    expect(cleared(res, COOKIES.pending)).toBe(true);
+    expect(kit.calls).toEqual([]);
   });
 
   it("leaves the next sign-in on that browser alone", async () => {
