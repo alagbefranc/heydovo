@@ -21,7 +21,7 @@ import { DAILY_CRON } from "./privacy";
 const FREEZE_LANE = "-wallet-payments-service-from-auth-security";
 import { publish } from "./publisher";
 import { stripeOverFetch } from "./stripe-fetch";
-import { vendorTimezoneFrom } from "./vendor-service";
+import { payoutEmailFrom, vendorTimezoneFrom } from "./vendor-service";
 import { handleStripeWebhook } from "./webhook";
 import type { WebhookSecrets } from "./webhook";
 
@@ -43,7 +43,7 @@ import type { WebhookSecrets } from "./webhook";
  *   Vault page's getVault, startCardSetup, setDefaultCard, removeCard, and the approve page's
  *   listCards (D-156; src/vault.ts; none writes an event, so none runs the publisher)
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
- *   createConnectOnboardingLink
+ *   createConnectOnboardingLink, getPayoutSetup
  * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
  * the outbox publisher every minute (also after each call or webhook that may write an event).
  */
@@ -78,10 +78,12 @@ function build(env: Env): Built {
       env.VENDOR_SERVICE as unknown as RpcStub | undefined,
       logger,
     ),
+    payoutEmail: payoutEmailFrom(env.VENDOR_SERVICE as unknown as RpcStub | undefined, logger),
     now: () => Date.now(),
     logger,
     urls: { securePages: config.SECURE_PAGES_URL, vendorPortal: config.VENDOR_PORTAL_URL },
     payLinkMode: config.PAY_LINK_MODE,
+    payoutSetup: config.PAYOUT_SETUP_ENABLED === "true",
     livemode: config.ENVIRONMENT === "prod",
   };
   const built: Built = {
@@ -335,6 +337,10 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
       .finally(() => {
         publishLater(this.env, this.ctx);
       });
+  }
+
+  async getPayoutSetup(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).getPayoutSetup(input, meta);
   }
 }
 

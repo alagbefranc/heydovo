@@ -1,6 +1,7 @@
 import { Client } from "pg";
 
 import { hex } from "../../src/lib/bytes";
+import { uuidv7 } from "../../src/lib/ids";
 
 /**
  * What the integration tests do beside the wallet's own code:
@@ -11,6 +12,7 @@ import { hex } from "../../src/lib/bytes";
  * - `seedDb`: the test-only superuser connection, for what no wallet method creates (a redeemable
  *   PIN approval, staff approvals and their roles in auth-security's tables, a Connect account the
  *   test made) and for reading what the tests assert.
+ * - `storeWithOwner`: a store whose owner signs in through Supabase Auth.
  * - `signed`: a Stripe event signed as Stripe signs it, with the endpoint secret the test gives
  *   the wallet (the webhook's verification is the wallet's own, unchanged).
  */
@@ -102,6 +104,41 @@ export async function seedDb(connectionString: string) {
   client.on("error", () => undefined);
   await client.connect();
   return client;
+}
+
+/**
+ * An approved store with its owner, whose sign-in email Supabase Auth has as confirmed or not: what
+ * vendor-service reads for `getPayoutContact` (D-248). Made-up addresses on the reserved domain.
+ */
+export async function storeWithOwner(
+  db: Client,
+  supabase: { supabaseOrigin: string; supabaseToken: string },
+  options: { confirmed?: boolean; status?: "approved" | "closed" } = {},
+): Promise<{ vendorId: string; email: string }> {
+  const { confirmed = true, status = "approved" } = options;
+  const vendorId = uuidv7();
+  const email = `owner-${vendorId}@example.com`;
+  const made = await fetch(`${supabase.supabaseOrigin}/admin/users`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${supabase.supabaseToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ email, email_confirm: confirmed }),
+  });
+  if (!made.ok) throw new Error(`creating a test sign-in answered ${String(made.status)}`);
+  const { id } = await made.json<{ id: string }>();
+  await db.query(
+    `insert into vendors.vendors (id, kind, legal_name, display_name, status, status_reason, closed_at)
+     values ($1, 'product', 'Bank Inc.', 'Bank', $2::text, 'test', case when $2::text = 'closed' then now() end)`,
+    [vendorId, status],
+  );
+  await db.query(
+    `insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
+     values ($1, $2, $3, 'owner', '{}')`,
+    [uuidv7(), vendorId, id],
+  );
+  return { vendorId, email };
 }
 
 export async function sha256Hex(value: string): Promise<string> {

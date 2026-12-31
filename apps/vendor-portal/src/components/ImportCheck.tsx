@@ -12,22 +12,31 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
-import { type FormError, TAXES } from "../lib/catalogue";
+import { type FormError, type Location, TAXES, centsText } from "../lib/catalogue";
 import { CATALOGUE_TEXT } from "../lib/catalogue-i18n";
 import { type Lang, fill } from "../lib/i18n";
-import { IMPORT_TEXT, countText, problemText } from "../lib/import-i18n";
-import { type Item, type Problem, type Sorted, cellCents, short, typed } from "../lib/import-items";
-import type { Field } from "../lib/import-sheet";
+import { type DraftItem, type Input, corrected } from "../lib/import-draft";
+import {
+  IMPORT_TEXT,
+  blankText,
+  countText,
+  dayText,
+  partText,
+  problemText,
+} from "../lib/import-i18n";
+import { short } from "../lib/import-items";
+import { type Problem, type Sorted, isJustHigh } from "../lib/import-sort";
 import { money } from "../lib/orders";
 import { PriceField } from "./CatalogueSheet";
-import { MOST, More, Names, type StepProps, StepTitle, itemName } from "./ImportSteps";
+import { ThrowAway } from "./ImportOpen";
+import { MOST, More, Names, Notice, type StepProps, StepTitle, itemName } from "./ImportSteps";
+import type { Check, Import, View } from "./useImport";
 
-type Input = Field | "tax";
 const ALL: readonly Input[] = ["name", "price", "size", "tax", "description", "brand"];
 
-/** The fields that settle each thing; none for one that is only changed on the list itself. */
+/** The fields that settle each thing; none for one that is answered with a button. */
 const FIXES: Readonly<Record<Problem["kind"], readonly Input[]>> = {
   name: ["name"],
   nameLong: ["name"],
@@ -36,11 +45,12 @@ const FIXES: Readonly<Record<Problem["kind"], readonly Input[]>> = {
   brand: ["brand"],
   description: ["description"],
   tax: ["tax"],
-  many: [],
+  unusual: ["price"],
   twice: ["size", "brand"],
   sale: ["price"],
   alike: ["size"],
   which: [],
+  word: [],
   refused: ALL,
 };
 const ERRORS: Readonly<Partial<Record<Problem["kind"], FormError>>> = {
@@ -53,45 +63,85 @@ const ERRORS: Readonly<Partial<Record<Problem["kind"], FormError>>> = {
   tax: "errTax",
 };
 
-/** It is hidden on the store's list, and stays so. */
-const isHidden = ({ item, state, held }: Sorted): boolean =>
-  held?.active === false && !item.isShown && (state === "same" || state === "ready");
+/** The texts a word stands in, to change it there; all of them when it is written another way. */
+function holding({ name, size, brand, description }: DraftItem, word: string): Input[] {
+  const plain = (text: string): string =>
+    text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const texts = { name, size, brand, description };
+  const fields = Object.keys(texts) as (keyof typeof texts)[];
+  const found = fields.filter((field) => plain(texts[field]).includes(plain(word)));
+  return found.length > 0 ? found : fields;
+}
 
-/** Focus where the store goes on, once the row it was in has changed: the first of these there is. */
-const focusOn = (...selectors: string[]): void => {
-  requestAnimationFrame(() => {
-    for (const selector of selectors) {
-      const found = document.querySelector<HTMLElement>(selector);
-      if (found === null) continue;
-      found.focus();
-      return;
-    }
-  });
-};
+/** It is hidden on the store's list, and stays so. */
+const isHidden = ({ state, held, change }: Sorted): boolean =>
+  held?.active === false &&
+  !(change?.kind === "price" && change.isShown === true) &&
+  (state === "same" || state === "ready");
+
+/** Focus where the store goes on: the first of these there is. */
+function focusFirst(selectors: readonly string[]): void {
+  for (const selector of selectors) {
+    const found = document.querySelector<HTMLElement>(selector);
+    if (found === null) continue;
+    found.focus();
+    return;
+  }
+}
 /** The next one that needs the store; after the last, the heading that says all is settled. */
-const NEXT = [".vp-imp-need :is(input, textarea, button)", "#vp-imp-needs"];
+const nextIn = (group: string): string[] => [
+  `[aria-labelledby="vp-imp-${group}"] .vp-imp-need :is(input, textarea, button)`,
+  `#vp-imp-${group}`,
+];
 /** The next hidden one; after the last, what is ready. */
 const NEXT_HIDDEN = [
   '[aria-labelledby="vp-imp-hidden"] .vp-imp-row__edit',
-  "#vp-imp-ready",
-  "#vp-imp-needs",
+  ...["#vp-imp-ready", "#vp-imp-needs"],
 ];
-const EDIT = (id: number): string => `#vp-imp-${String(id)} .vp-imp-row__edit`;
+const rowId = ({ id }: DraftItem): string => `vp-imp-${id}`;
+/** Whether the store is still where it answered from: an answer comes back a moment later. */
+const isStillAt = (item: DraftItem): boolean => {
+  const at = document.activeElement;
+  const row = document.getElementById(rowId(item));
+  return at === null || at === document.body || row === null || row.contains(at);
+};
 
 /** What needs the store first, then what is ready, then what will not change. */
-export function CheckStep({ lang, title, list }: StepProps): ReactNode {
+export function CheckStep({
+  lang,
+  title,
+  list,
+  view,
+  locations,
+}: StepProps & {
+  view: Extract<View, { kind: "check" }>;
+  locations: readonly Location[];
+}): ReactNode {
   const t = IMPORT_TEXT[lang];
   /** The one ready item being typed over. */
-  const [open, setOpen] = useState<number | undefined>(undefined);
+  const [open, setOpen] = useState<string | undefined>(undefined);
   const [said, setSaid] = useState("");
+  /** Where the focus goes once the row it was in is drawn anew: before that, it would be lost. */
+  const [toFocus, setToFocus] = useState<readonly string[]>([]);
+  useEffect(() => {
+    focusFirst(toFocus);
+  }, [toFocus]);
+  const focusOn = (...selectors: string[]): void => {
+    setToFocus(selectors);
+  };
   const { check } = list;
   if (check === undefined) return null;
-  const { sorted, asked } = check;
+  const { sorted, asked, busy, failed, prices } = check;
 
   const of = (...states: Sorted["state"][]): Sorted[] =>
     sorted.filter((one) => !asked.has(one.item.id) && states.includes(one.state) && !isHidden(one));
-  const mine = sorted.filter(({ item }) => asked.has(item.id));
+  // What is on the store's list by now is not here to be checked.
+  const inGroup = (group: "needs" | "words"): Sorted[] =>
+    sorted.filter(({ item, state }) => asked.get(item.id) === group && state !== "saved");
+  const mine = inGroup("needs");
+  const worded = inGroup("words");
   const needs = mine.filter(({ state }) => state === "needs");
+  const words = worded.filter(({ state }) => state === "needs");
   const ready = of("ready").sort(
     (a, b) => Number(b.change?.kind === "price") - Number(a.change?.kind === "price"),
   );
@@ -99,52 +149,53 @@ export function CheckStep({ lang, title, list }: StepProps): ReactNode {
   const out = of("out");
   const count = sorted.filter(({ state }) => state === "ready").length;
   const hidden = sorted.filter((one) => !asked.has(one.item.id) && isHidden(one));
-  const cleaned = sorted
-    .filter(({ item, state }) => item.was !== "" && (state === "ready" || state === "needs"))
-    .map(({ item }) => item);
+  /** Prices that only look high, which the store can say are right in one go: never a word. */
+  const dear = needs.filter(isJustHigh);
+  const isBusy = busy.size > 0 || prices !== undefined;
+  /** Nothing to publish and nothing to settle, but the list is still open: publishing closes it. */
+  const isLeftover =
+    count + needs.length + words.length === 0 &&
+    sorted.some(({ state, item }) => state === "same" && item.state === "ready");
 
-  const leave = (item: Item): void => {
-    list.change([item.id], { isOut: true });
-    setSaid(`${itemName(lang, item)}: ${t.outBadge}`);
-  };
-  const putBack = (item: Item): void => {
-    list.change([item.id], { isOut: false });
+  /** Says it, and goes on to `next` once it is kept. */
+  const settle = async (one: Sorted, answer: Promise<boolean>, ...next: string[]) => {
     setSaid("");
+    const isKept = await answer;
+    if (isKept && next.length > 0 && isStillAt(one.item)) focusOn(...next);
+    return isKept;
+  };
+  const leave = (one: Sorted, ...next: string[]): void => {
+    void settle(one, list.say(one, { kind: "leave" }), ...next).then((isKept) => {
+      if (isKept) setSaid(`${itemName(lang, one.item)}: ${t.outBadge}`);
+    });
   };
   const showAgain = (ones: readonly Sorted[]): void => {
-    list.change(
-      ones.map(({ item }) => item.id),
-      { isShown: true },
-    );
+    list.show(ones);
     setSaid(t.shownBadge);
     focusOn(...NEXT_HIDDEN);
-  };
-  /** What was typed is kept; if that settles it, on to the next one. */
-  const settle = (item: Item, change: Partial<Item>): void => {
-    list.change([item.id], change);
-    setSaid("");
-    focusOn(...NEXT);
   };
 
   const line = (one: Sorted, badge?: string): ReactNode => (
     <Row
       key={one.item.id}
       {...{ lang, one, badge }}
+      isBusy={busy.has(one.item.id)}
+      isFailed={failed.has(one.item.id)}
       isOpen={open === one.item.id}
       onOpen={() => {
         setOpen(one.item.id);
-        focusOn(`#vp-imp-${String(one.item.id)} input`);
+        focusOn(`#${rowId(one.item)} input`);
       }}
-      onClose={(change) => {
+      onClose={() => {
         setOpen(undefined);
-        if (change !== undefined) list.change([one.item.id], change);
-        focusOn(EDIT(one.item.id));
+        focusOn(`#${rowId(one.item)} .vp-imp-row__edit`);
       }}
+      onSave={(fields) => settle(one, list.say(one, { kind: "fields", fields }))}
       onLeave={() => {
-        leave(one.item);
+        leave(one);
       }}
       onBack={() => {
-        putBack(one.item);
+        void settle(one, list.say(one, { kind: "back" }));
       }}
       {...(isHidden(one)
         ? {
@@ -155,84 +206,77 @@ export function CheckStep({ lang, title, list }: StepProps): ReactNode {
         : {})}
     />
   );
+  const settled = (one: Sorted): ReactNode =>
+    line(
+      one,
+      isHidden(one)
+        ? CATALOGUE_TEXT[lang].hidden
+        : one.state === "out"
+          ? t.outBadge
+          : one.state === "same"
+            ? t.sameTitle
+            : t.readyBadge,
+    );
+  const need = (one: Sorted, group: "needs" | "words"): ReactNode =>
+    one.state === "needs" ? (
+      <Need
+        key={one.item.id}
+        {...{ lang, one, list }}
+        isBusy={busy.has(one.item.id)}
+        isFailed={failed.has(one.item.id)}
+        onSettle={(answer) => settle(one, answer, ...nextIn(group))}
+        onLeave={() => {
+          leave(one, ...nextIn(group));
+        }}
+      />
+    ) : (
+      settled(one)
+    );
 
   return (
     <>
-      <Card className="vp-card">
-        <StepTitle title={title}>{t.checkTitle}</StepTitle>
-        <Text as="p" color="secondary" className="vp-card__body">
-          {count + needs.length === 0 && same.length + hidden.length > 0 ? t.allSame : t.checkBody}
-        </Text>
-        {cleaned.length === 0 ? null : (
-          <>
-            <Text as="p" color="secondary" className="vp-card__body">
-              {countText(lang, "cleaned", cleaned.length)}
-            </Text>
-            <Names
-              lang={lang}
-              title={t.cleanedTitle}
-              items={cleaned}
-              describe={({ was }) => fill(t.cleanedWas, { was })}
-            />
-          </>
-        )}
-        <div className="vp-imp__do vp-imp__do--card">
-          <Button
-            className="vp-btn vp-btn--secondary"
-            label={list.match === undefined ? t.otherFile : t.toColumns}
-            variant="secondary"
-            onClick={list.match === undefined ? list.startOver : list.toMatch}
-          />
-        </div>
-      </Card>
+      {view.isChanged === true ? <Notice role="alert" status="info" title={t.changed} /> : null}
+      <Summary {...{ lang, title, list, locations, check }}>
+        {count + needs.length + words.length === 0 &&
+        same.length + hidden.length + (check.aside?.same.length ?? 0) > 0
+          ? t.allSame
+          : t.checkBody}
+      </Summary>
 
       {mine.length === 0 ? null : (
         <Part id="needs" title={t.needsTitle} count={needs.length}>
           <Text as="p" role="status" color="secondary" className="vp-card__body">
-            {needs.length === 0 ? t.needsDone : t.needsBody}
+            {prices !== undefined
+              ? partText(lang, "pricesKept", prices.n, prices.total)
+              : needs.length === 0
+                ? t.needsDone
+                : t.needsBody}
           </Text>
           <Rows lang={lang} label={t.needsTitle} rows={mine}>
-            {(one) =>
-              one.state === "needs" ? (
-                <Need
-                  key={one.item.id}
-                  {...{ lang, one }}
-                  onSettle={(change) => {
-                    settle(one.item, change);
-                  }}
-                  onLeave={() => {
-                    leave(one.item);
-                    focusOn(...NEXT);
-                  }}
-                />
-              ) : (
-                line(
-                  one,
-                  isHidden(one)
-                    ? CATALOGUE_TEXT[lang].hidden
-                    : one.state === "out"
-                      ? t.outBadge
-                      : one.state === "same"
-                        ? t.sameTitle
-                        : t.readyBadge,
-                )
-              )
-            }
+            {(one) => need(one, "needs")}
           </Rows>
-          {needs.length < 2 ? null : (
+          {dear.length < 2 && prices === undefined ? null : (
             <Button
               className="vp-btn vp-btn--secondary vp-imp__more"
-              label={t.leaveAll}
+              label={fill(t.pricesRight, { n: String(prices?.total ?? dear.length) })}
               variant="secondary"
+              isLoading={prices !== undefined}
               onClick={() => {
-                list.change(
-                  needs.map(({ item }) => item.id),
-                  { isOut: true },
-                );
-                focusOn(...NEXT);
+                list.arePricesRight(dear);
               }}
             />
           )}
+        </Part>
+      )}
+
+      {worded.length === 0 ? null : (
+        <Part id="words" title={t.wordsTitle} count={words.length}>
+          <Text as="p" role="status" color="secondary" className="vp-card__body">
+            {words.length === 0 ? t.needsDone : `${t.wordsBody} ${t.wordsKept}`}
+          </Text>
+          <Rows lang={lang} label={t.wordsTitle} rows={worded}>
+            {(one) => need(one, "words")}
+          </Rows>
         </Part>
       )}
 
@@ -257,7 +301,7 @@ export function CheckStep({ lang, title, list }: StepProps): ReactNode {
         </Part>
       )}
 
-      {ready.length === 0 && mine.length + same.length + hidden.length > 0 ? null : (
+      {ready.length === 0 && (count > 0 || needs.length + words.length === 0) ? null : (
         <Part id="ready" title={t.readyTitle} count={ready.length}>
           {ready.length === 0 ? (
             <Text as="p" color="secondary" className="vp-card__body">
@@ -271,26 +315,7 @@ export function CheckStep({ lang, title, list }: StepProps): ReactNode {
         </Part>
       )}
 
-      {same.length === 0 ? null : (
-        <Fold title={t.sameTitle} count={same.length} body={t.sameBody}>
-          <Rows lang={lang} label={t.sameTitle} rows={same}>
-            {(one) => (
-              <ListItem
-                key={one.item.id}
-                className="vp-draft"
-                label={itemName(lang, one.item)}
-                description={
-                  <Meta
-                    lang={lang}
-                    item={one.item}
-                    more={one.isTwice === true ? t.twiceNote : undefined}
-                  />
-                }
-              />
-            )}
-          </Rows>
-        </Fold>
-      )}
+      <Same lang={lang} rows={same} aside={check.aside} />
       {out.length === 0 ? null : (
         <Fold title={t.outTitle} count={out.length}>
           <Rows lang={lang} label={t.outTitle} rows={out}>
@@ -300,18 +325,130 @@ export function CheckStep({ lang, title, list }: StepProps): ReactNode {
       )}
 
       <VisuallyHidden role="status">{said}</VisuallyHidden>
-      {count === 0 ? null : (
+      {count === 0 && !isLeftover ? null : (
         <div className="vp-imp__do vp-imp__do--bar">
           <Button
             className="vp-btn"
-            label={countText(lang, "publish", count)}
+            label={count === 0 ? t.finish : countText(lang, "publish", count)}
             variant="primary"
             size="lg"
+            isDisabled={isBusy}
             onClick={list.publish}
           />
         </div>
       )}
     </>
+  );
+}
+
+/** What this list is, how long it is kept, what of the file is not here, and the ways out of it. */
+function Summary({
+  lang,
+  title,
+  list,
+  locations,
+  check: { drafts, aside, locationId },
+  children,
+}: StepProps & {
+  locations: readonly Location[];
+  check: Check;
+  children: string;
+}): ReactNode {
+  const t = IMPORT_TEXT[lang];
+  const place = locations.find(({ id }) => id === locationId)?.label;
+  const until = drafts.map(({ expiresAt }) => expiresAt).sort()[0];
+  const about = [
+    children,
+    ...(locations.length > 1 && place !== undefined ? [fill(t.checkFor, { place })] : []),
+    ...(until === undefined ? [] : [fill(t.checkKept, { date: dayText(until, lang) })]),
+  ];
+  const cleaned = aside?.cleaned ?? [];
+  const blank = aside?.blank ?? [];
+  return (
+    <Card className="vp-card">
+      <StepTitle title={title}>{t.checkTitle}</StepTitle>
+      <Text as="p" color="secondary" className="vp-card__body">
+        {about.join(" ")}
+      </Text>
+      {blank.length === 0 ? null : (
+        <Text as="p" color="secondary" className="vp-card__body">
+          {blankText(lang, blank)}
+        </Text>
+      )}
+      {cleaned.length === 0 ? null : (
+        <>
+          <Text as="p" color="secondary" className="vp-card__body">
+            {countText(lang, "cleaned", cleaned.length)}
+          </Text>
+          <Names
+            lang={lang}
+            title={t.cleanedTitle}
+            items={cleaned.map(({ row, name, was }) => ({
+              ...{ key: row, name },
+              under: fill(t.cleanedWas, { was }),
+            }))}
+          />
+        </>
+      )}
+      <div className="vp-imp__do vp-imp__do--card">
+        <Button
+          className="vp-btn vp-btn--secondary"
+          label={list.match === undefined ? t.otherFile : t.toColumns}
+          variant="secondary"
+          onClick={list.match === undefined ? list.startOver : list.toMatch}
+        />
+        {drafts.length === 0 ? null : (
+          <ThrowAway
+            {...{ lang, list }}
+            ids={drafts.map(({ importId }) => importId)}
+            label={t.throwThis}
+          />
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** What changes nothing: found so in the file, or among the drafts since. */
+function Same({
+  lang,
+  rows,
+  aside,
+}: {
+  lang: Lang;
+  rows: readonly Sorted[];
+  aside: Check["aside"];
+}): ReactNode {
+  const t = IMPORT_TEXT[lang];
+  const under = (size: string, cents: number | undefined, more = ""): string =>
+    [short(size), cents === undefined ? "" : money(cents, lang), more]
+      .filter((text) => text !== "")
+      .join(" · ");
+  const items = [
+    ...rows.map(({ item: { id, name, size, cents } }) => ({
+      ...{ key: id, name, under: under(size, cents) },
+    })),
+    ...(aside?.same ?? []).map(({ row, name, size, cents }) => ({
+      ...{ key: row, name, under: under(size, cents) },
+    })),
+    ...(aside?.twice ?? []).map(({ row, name, size, cents }) => ({
+      ...{ key: row, name, under: under(size, cents, t.twiceNote) },
+    })),
+  ];
+  if (items.length === 0) return null;
+  return (
+    <Fold title={t.sameTitle} count={items.length} body={t.sameBody}>
+      <Rows lang={lang} label={t.sameTitle} rows={items}>
+        {({ key, name, under }) => (
+          <ListItem
+            key={key}
+            className="vp-draft"
+            label={itemName(lang, { name })}
+            description={under}
+          />
+        )}
+      </Rows>
+    </Fold>
   );
 }
 
@@ -373,7 +510,7 @@ function Fold({
   );
 }
 
-function Rows({
+function Rows<T>({
   lang,
   label,
   rows,
@@ -381,8 +518,8 @@ function Rows({
 }: {
   lang: Lang;
   label: string;
-  rows: readonly Sorted[];
-  children: (one: Sorted) => ReactNode;
+  rows: readonly T[];
+  children: (one: T) => ReactNode;
 }): ReactNode {
   const [most, setMost] = useState(MOST);
   return (
@@ -401,29 +538,17 @@ function Rows({
   );
 }
 
-/** Under the name of one that will not change: its size, its price, and why it is here. */
-function Meta({
-  lang,
-  item,
-  more,
-}: {
-  lang: Lang;
-  item: Item;
-  more?: string | undefined;
-}): ReactNode {
-  const cents = cellCents(item.price);
-  const parts = [short(item.size), cents === undefined ? "" : money(cents, lang), more ?? ""];
-  return parts.filter((text) => text !== "").join(" · ");
-}
-
 /** An item that is settled: what will be saved, or that it is left out. */
 function Row({
   lang,
   one,
   badge,
+  isBusy,
+  isFailed,
   isOpen,
   onOpen,
   onClose,
+  onSave,
   onLeave,
   onBack,
   onShow,
@@ -431,10 +556,12 @@ function Row({
   lang: Lang;
   one: Sorted;
   badge: string | undefined;
+  isBusy: boolean;
+  isFailed: boolean;
   isOpen: boolean;
   onOpen: () => void;
-  /** With what was typed, or nothing. */
-  onClose: (change?: Partial<Item>) => void;
+  onClose: () => void;
+  onSave: (fields: Record<string, unknown>) => Promise<boolean>;
   onLeave: () => void;
   onBack: () => void;
   /** For one that is hidden on the store's list: customers see it again. */
@@ -444,13 +571,12 @@ function Row({
   const c = CATALOGUE_TEXT[lang];
   const { item, state, change } = one;
   const name = itemName(lang, item);
-  const id = `vp-imp-${String(item.id)}`;
+  const id = rowId(item);
   if (isOpen)
     return (
       <li id={id} className="vp-imp-need vp-imp-need--ready">
         <ItemForm
-          lang={lang}
-          item={item}
+          {...{ lang, item, isBusy, isFailed, onSave }}
           // One the store has already: only its price is taken from the file.
           fields={change?.kind === "price" ? ["price"] : ALL}
           problems={[]}
@@ -461,18 +587,17 @@ function Row({
             type="button"
             label={c.cancel}
             variant="ghost"
-            onClick={() => {
-              onClose();
-            }}
+            isDisabled={isBusy}
+            onClick={onClose}
           />
         </ItemForm>
       </li>
     );
-  const cents = cellCents(item.price);
+  const { cents } = item;
   const isNewPrice = change?.kind === "price" && change.was !== change.cents;
   const isShown = change?.kind === "price" && change.isShown === true;
   /** Nothing but its price is under its name; on a computer that has its own place. */
-  const isBare = item.size === "" && badge === undefined && !isNewPrice && !isShown;
+  const isBare = item.size === "" && badge === undefined && !isNewPrice && !isShown && !isFailed;
   const price =
     cents === undefined ? null : isNewPrice ? (
       <span className="vp-item__sale">
@@ -496,6 +621,7 @@ function Row({
           {badge === undefined ? null : <Badge className="vp-badge" label={badge} />}
           {isNewPrice ? <Badge className="vp-badge" label={t.newPrice} /> : null}
           {isShown ? <Badge className="vp-badge" label={t.shownBadge} /> : null}
+          {isFailed ? <span role="alert">{t.itemFailed}</span> : null}
         </span>
       }
       endContent={
@@ -506,6 +632,7 @@ function Row({
               className="vp-btn vp-btn--secondary vp-imp-row__edit"
               label={fill(t.showAgainName, { name })}
               variant="secondary"
+              isDisabled={isBusy}
               onClick={onShow}
             >
               {t.showAgain}
@@ -515,6 +642,7 @@ function Row({
               className="vp-btn vp-btn--secondary vp-imp-row__edit"
               label={fill(t.putBackName, { name })}
               variant="secondary"
+              isDisabled={isBusy}
               onClick={onBack}
             >
               {t.putBack}
@@ -525,6 +653,7 @@ function Row({
                 className="vp-btn vp-btn--secondary vp-imp-row__edit"
                 label={fill(t.editName, { name })}
                 variant="secondary"
+                isDisabled={isBusy}
                 onClick={onOpen}
               >
                 {c.edit}
@@ -533,6 +662,7 @@ function Row({
                 label={fill(t.leaveOutName, { name })}
                 variant="ghost"
                 icon={<Icon icon="close" aria-hidden />}
+                isDisabled={isBusy}
                 onClick={onLeave}
               />
             </>
@@ -546,59 +676,71 @@ function Row({
 /** An item that needs the store: why, and only the fields that settle it. */
 function Need({
   lang,
-  one: { item, problems },
+  one,
+  list,
+  isBusy,
+  isFailed,
   onSettle,
   onLeave,
 }: {
   lang: Lang;
   one: Sorted;
-  onSettle: (change: Partial<Item>) => void;
+  list: Import;
+  isBusy: boolean;
+  isFailed: boolean;
+  /** Given an answer on its way; says whether it was kept. */
+  onSettle: (answer: Promise<boolean>) => Promise<boolean>;
   onLeave: () => void;
 }): ReactNode {
   const t = IMPORT_TEXT[lang];
-  const id = `vp-imp-${String(item.id)}`;
+  const { item, problems } = one;
+  const id = rowId(item);
+  const name = itemName(lang, item);
   const kinds = problems.map(({ kind }) => kind);
-  const fields = ALL.filter((field) => kinds.some((kind) => FIXES[kind].includes(field)));
-  const which = problems.find((problem) => problem.kind === "which");
-  /** Ones on the store's list that this one may be. */
-  const maybe = problems.flatMap((problem) =>
-    problem.kind === "alike" ? problem.ids : problem.kind === "which" ? [problem.id] : [],
-  );
-  const cents = cellCents(item.price);
+  const words = problems.flatMap((problem) => (problem.kind === "word" ? problem.words : []));
+  const wanted = new Set([
+    ...kinds.flatMap((kind) => FIXES[kind]),
+    ...words.flatMap((word) => holding(item, word)),
+  ]);
+  const fields = ALL.filter((field) => wanted.has(field));
+  const isWhich = kinds.includes("which");
   /** Told apart by its brand and its price, where that is the question. */
   const about = [
     short(item.size),
-    ...(which === undefined ? [] : [short(item.brand), money(cents ?? 0, lang)]),
+    ...(isWhich ? [short(item.brand), money(item.cents ?? 0, lang)] : []),
   ].filter((text) => text !== "");
+  const answer = (label: string, say: () => Promise<boolean>, full = label): ReactNode => (
+    <Button
+      className="vp-btn vp-btn--secondary"
+      type="button"
+      label={full}
+      variant="secondary"
+      isDisabled={isBusy}
+      onClick={() => {
+        void onSettle(say());
+      }}
+    >
+      {label}
+    </Button>
+  );
   const buttons = (
     <>
-      {which === undefined ? null : (
-        <Button
-          className="vp-btn vp-btn--secondary"
-          type="button"
-          label={t.itsSame}
-          variant="secondary"
-          onClick={() => {
-            onSettle({ is: which.id });
-          }}
-        />
-      )}
-      {maybe.length > 0 ? (
-        <Button
-          className="vp-btn vp-btn--secondary"
-          type="button"
-          label={t.itsNew}
-          variant="secondary"
-          onClick={() => {
-            onSettle({ isNot: [...item.isNot, ...maybe] });
-          }}
-        />
-      ) : null}
+      {/* A word is answered on its own line, never with anything else. */}
+      {kinds.includes("unusual")
+        ? answer(
+            t.priceRight,
+            () => list.say(one, { kind: "right" }),
+            fill(t.priceRightName, { name }),
+          )
+        : null}
+      {isWhich ? answer(t.itsSame, () => list.isSame(one)) : null}
+      {isWhich || kinds.includes("alike") ? answer(t.itsNew, () => list.isAnother(one)) : null}
       <Button
         className="vp-btn vp-imp__quiet"
         type="button"
-        label={fill(t.leaveOutName, { name: itemName(lang, item) })}
+        label={fill(t.leaveOutName, { name })}
         variant="ghost"
+        isDisabled={isBusy}
         onClick={onLeave}
       >
         {t.leaveOut}
@@ -606,22 +748,43 @@ function Need({
     </>
   );
   return (
-    <li id={id} className="vp-imp-need" aria-labelledby={`${id}-title`}>
+    <li id={id} className="vp-imp-need" aria-labelledby={`${id}-title`} aria-busy={isBusy}>
       <Text as="p" weight="semibold" id={`${id}-title`} className="vp-imp-need__name">
-        {itemName(lang, item)}
+        {name}
         {about.length === 0 ? null : (
           <span className="vp-item__meta vp-imp-need__size">{about.join(" · ")}</span>
         )}
       </Text>
-      {problems.map((problem) => (
-        <Text as="p" key={problem.kind} className="vp-imp-need__why">
-          {problemText(lang, problem, { name: itemName(lang, item), said: item.said })}
-        </Text>
+      {problems.map((problem) =>
+        problem.kind === "word" ? null : (
+          <Text as="p" key={problem.kind} className="vp-imp-need__why">
+            {problemText(lang, problem, { ...item, name })}
+          </Text>
+        ),
+      )}
+      {words.map((word) => (
+        <div key={word} className="vp-imp-word">
+          <Text as="p" className="vp-imp-need__why">
+            {fill(t.p_word, { word: short(word) })}
+          </Text>
+          {answer(
+            t.mistake,
+            () => list.say(one, { kind: "mistake", word }),
+            fill(t.mistakeName, { word: short(word), name }),
+          )}
+        </div>
       ))}
       {fields.length === 0 ? (
-        <div className="vp-imp__do vp-imp__do--card">{buttons}</div>
+        <>
+          {isFailed ? <NotSaved lang={lang} /> : null}
+          <div className="vp-imp__do vp-imp__do--card">{buttons}</div>
+        </>
       ) : (
-        <ItemForm lang={lang} item={item} fields={fields} problems={kinds} onDone={onSettle}>
+        <ItemForm
+          {...{ lang, item, fields, isBusy, isFailed }}
+          problems={kinds}
+          onSave={(all) => onSettle(list.say(one, { kind: "fields", fields: all }))}
+        >
           {buttons}
         </ItemForm>
       )}
@@ -629,20 +792,34 @@ function Need({
   );
 }
 
+const NotSaved = ({ lang }: { lang: Lang }): ReactNode => (
+  <Text as="p" role="alert" className="vp-imp-need__why">
+    {IMPORT_TEXT[lang].itemFailed}
+  </Text>
+);
+
 /** An item's fields where it stands in the list. What is typed counts once Done is pressed. */
 function ItemForm({
   lang,
   item,
   fields,
   problems,
+  isBusy,
+  isFailed,
+  onSave,
   onDone,
   children,
 }: {
   lang: Lang;
-  item: Item;
+  item: DraftItem;
   fields: readonly Input[];
   problems: readonly Problem["kind"][];
-  onDone: (change: Partial<Item>) => void;
+  isBusy: boolean;
+  isFailed: boolean;
+  /** The whole item, as it is now; answers whether it was kept. */
+  onSave: (fields: Record<string, unknown>) => Promise<boolean>;
+  /** Once it was kept, or when nothing was changed. */
+  onDone?: () => void;
   /** The other ways out, beside Done. */
   children: ReactNode;
 }): ReactNode {
@@ -651,16 +828,18 @@ function ItemForm({
   const [values, setValues] = useState<Partial<Record<Input, string>>>({});
   /** Why is already said above the fields; a field says it once Done was pressed on it. */
   const [isTried, setTried] = useState(false);
-  const id = (field: Input): string => `vp-imp-${String(item.id)}-${field}`;
-  const valueOf = (field: Input): string => values[field] ?? item[field];
+  const [errors, setErrors] = useState<Partial<Record<Input, FormError>>>({});
+  const id = (field: Input): string => `${rowId(item)}-${field}`;
+  const valueOf = (field: Input): string =>
+    values[field] ?? (field === "price" ? centsText(item.cents, lang) : item[field]);
   const set = (field: Input) => (value: string) => {
     setValues((had) => ({ ...had, [field]: value }));
+    setErrors((had) => ({ ...had, [field]: undefined }));
   };
   const errorOf = (field: Input): FormError | undefined => {
+    if (errors[field] !== undefined) return errors[field];
     const kind = problems.find((one) => ERRORS[one] !== undefined && FIXES[one].includes(field));
-    return isTried && kind !== undefined && valueOf(field) === item[field]
-      ? ERRORS[kind]
-      : undefined;
+    return isTried && kind !== undefined && values[field] === undefined ? ERRORS[kind] : undefined;
   };
   const status = (field: Input) => {
     const error = errorOf(field);
@@ -724,26 +903,41 @@ function ItemForm({
       />
     ),
   };
+  const submit = (): void => {
+    setTried(true);
+    const made = corrected(item, values);
+    if ("errors" in made) {
+      setErrors(made.errors);
+      if (Object.keys(made.errors).length === 0) onDone?.();
+      return;
+    }
+    void onSave(made.fields).then((isKept) => {
+      if (!isKept) return;
+      setValues({});
+      setTried(false);
+      onDone?.();
+    });
+  };
   return (
     <form
       className="vp-sheet__body vp-imp-form"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        setTried(true);
-        setValues({});
-        onDone(typed(values, lang));
+        if (!isBusy) submit();
       }}
     >
       <div className={fields.length > 1 ? "vp-imp-form__grid" : "vp-imp-form__one"}>
         {fields.map((field) => inputs[field]())}
       </div>
+      {isFailed ? <NotSaved lang={lang} /> : null}
       <div className="vp-imp__do vp-imp__do--card">
         <Button
           className="vp-btn vp-btn--secondary"
           type="submit"
           label={t.done}
           variant="secondary"
+          isLoading={isBusy}
         />
         {children}
       </div>

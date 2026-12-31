@@ -1,4 +1,5 @@
-import { localeFromAcceptLanguage } from "../lib/locale";
+import { MAX_ROWS_BYTES } from "../lib/import-limits";
+import { LANG_COOKIE, localeFromAcceptLanguage } from "../lib/locale";
 import {
   FALLBACK_HTML_CSP,
   NON_HTML_CSP,
@@ -6,6 +7,7 @@ import {
   STATIC_SECURITY_HEADERS,
 } from "../lib/security-headers";
 import { checkBuildStamp, stampMismatchResponse } from "./build-stamp";
+import type { CodeCaps } from "./code-cap";
 import {
   ACCESS_MAX_AGE_S,
   COOKIES,
@@ -23,7 +25,13 @@ import {
   setCookie,
   tokenClaims,
 } from "./session";
-import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./supabase-auth";
+import {
+  type AuthCode,
+  type Result,
+  type SupabaseAuth,
+  type Tokens,
+  createAuth,
+} from "./supabase-auth";
 
 /**
  * The vendor portal's Worker (D-167), wrapping OpenNext's:
@@ -38,12 +46,17 @@ import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./sup
  *   an account. Between the code and the authenticator the AAL1 tokens live in the enrol cookie,
  *   which `/api/*` never reads. A sign-in with no authenticator goes on to set one up only when
  *   the account belongs to no store.
+ * - `/auth/step-up` (D-249): another authenticator code on the session the browser already has, for
+ *   what needs one from the last 10 minutes (docs/AUTH.md §3); `/auth/refresh`: new tokens for that
+ *   session. Neither ever clears a cookie: only the page's calls to `/api/*` and signing out do.
+ *   After 10 wrong codes in an hour from a session that is signed in, it takes no more codes for an
+ *   hour and stays signed in (D-257; VP_CODE_CAP, code-cap.ts). A missing counter fails closed.
  * - `/api/<service>/<method>`, only the routes in API_ROUTES: the access token from the cookie (or a
  *   fresh one from the refresh token) as `Authorization: Bearer`, through the API_GATEWAY service
  *   binding. The browser's cookies never reach the gateway.
  * - Every POST must come from this exact origin (CSRF), before anything else runs.
  * - `/auth/*` is rate limited (Workers rate limiting): every request per client IP, sign-in per
- *   account (a hash of the email), each code attempt per pending session; and 5 wrong codes end
+ *   account (a hash of the email), each code attempt per session; and 5 wrong codes at sign-in end
  *   the pending session at Supabase (the vendor signs in again). A missing limiter fails closed.
  * - Pages: GET and HEAD only; `/` to the browser's language; a signed-out visit to sign-in; the
  *   code step only after the password step. A link from another site arrives without the
@@ -78,10 +91,12 @@ export interface PortalEnv {
   /** Sign-in and sign-up, per account (SHA-256 of the email). */
   VP_AUTH_ACCOUNT_LIMIT?: RateLimit;
   /**
-   * Code attempts, per pending session (sign-in, the authenticator set-up) or per account (the
-   * emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
+   * Code attempts, per session (sign-in, the authenticator set-up, a fresh code) or per account
+   * (the emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
    */
   VP_AUTH_CODE_LIMIT?: RateLimit;
+  /** Wrong codes from someone already signed in, one counter per session (code-cap-object.ts). */
+  VP_CODE_CAP?: CodeCaps;
 }
 
 /** A Workers rate limiting binding. */
@@ -96,7 +111,9 @@ export const BACKGROUND_HEADER = "x-vp-background";
 /** On an answer: "1" when the person signed in is the store's owner (what their menu shows). */
 const OWNER_HEADER = "x-vp-owner";
 
-const BULK_ROUTE = "/api/catalogue-quotes-service/bulkUpload";
+const ROWS_ROUTE = "/api/catalogue-quotes-service/addImportRows";
+/** A page of Stripe's where the owner gives the store's bank account (D-255): the bank page's own. */
+const BANK_ROUTE = "/api/wallet-payments-service/createConnectOnboardingLink";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -116,6 +133,7 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   // Earnings: the month's statement and the payouts (EARNINGS_ROUTES below).
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
+  BANK_ROUTE,
   // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
   // (the owner's, or an applicant's), and read back to be offered as a download only.
   "/api/vendor-service/uploadDocument",
@@ -139,20 +157,33 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/setProductStock",
   "/api/catalogue-quotes-service/uploadProductImage",
   "/api/catalogue-quotes-service/getProductImages",
-  // "Add many at once": the checked list, a batch at a time (src/lib/import-publish.ts).
-  BULK_ROUTE,
+  // "Add many at once" (D-221, D-242): a file's rows as drafts, their check, and publishing them.
+  // Not addImportPage: reading photos waits for the owner's decision.
+  "/api/catalogue-quotes-service/startImport",
+  ROWS_ROUTE,
+  "/api/catalogue-quotes-service/getImport",
+  "/api/catalogue-quotes-service/listImports",
+  "/api/catalogue-quotes-service/saveImportItem",
+  "/api/catalogue-quotes-service/publishImport",
+  "/api/catalogue-quotes-service/discardImport",
 ]);
-/**
- * The Earnings page's own routes, refused while its flag is off. Statements and payouts are the
- * owner's alone (D-220; the gateway and the wallet refuse too), so this Worker refuses everyone else
- * before the gateway is asked, with a code nothing else answers: the page can tell it from any other
- * 403. A changed token gets nowhere: the gateway checks its signature, and auth-security that its
- * role is the one the store's team has.
- */
+/** The Earnings page's own routes, refused while its flag is off (as BANK_ROUTE is by its own). */
 const EARNINGS_ROUTES: ReadonlySet<string> = new Set([
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
 ]);
+/**
+ * Statements, payouts and the bank account are the owner's alone (D-220, D-255; the gateway and the
+ * wallet refuse too), so this Worker refuses everyone else before the gateway is asked, with a code
+ * nothing else answers: the page can tell it from any other 403. A changed token gets nowhere: the
+ * gateway checks its signature, and auth-security that its role is the one the store's team has.
+ */
+const OWNER_ROUTES: ReadonlySet<string> = new Set([...EARNINGS_ROUTES, BANK_ROUTE]);
+/** The pages with a flag, as the build has them (scripts/build-stamp.mjs). */
+interface PagesOn {
+  earnings: boolean;
+  payouts: boolean;
+}
 /**
  * The uploads (a document, a product's photo): counted per client IP and read only after the session is checked, with the
  * gateway's own cap (a 10 MB file as base64, 13,333,336 characters, plus 64 KiB; D-194).
@@ -163,12 +194,6 @@ const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/uploadProductImage",
 ]);
 const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
-/**
- * A batch of items: its CSV is at most 150,000 bytes (src/lib/import-publish.ts), 200,000 as base64,
- * and its JSON. Not counted per client IP: a long list is many batches a minute, and the count is
- * the sign-in's too; the gateway limits it per subject.
- */
-const BULK_MAX_BODY_BYTES = 256 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";
 
@@ -183,6 +208,8 @@ const AUTH_PATHS = new Set([
   "/auth/sign-up/resend",
   "/auth/enrol/start",
   "/auth/enrol/verify",
+  "/auth/step-up",
+  "/auth/refresh",
 ]);
 /** docs/AUTH.md §3: at least 12 characters, no symbol rules; Supabase checks it too. */
 const MIN_PASSWORD_CHARS = 12;
@@ -298,13 +325,41 @@ export function clientIpKey(request: Request): string | undefined {
     .join(":")}::/64`;
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function accountKey(email: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(email.trim().toLowerCase()),
-  );
-  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `account|${hex}`;
+  return `account|${await sha256Hex(email.trim().toLowerCase())}`;
+}
+
+/** The counter of wrong codes answers in milliseconds; one that does not is not waited for. */
+const CAP_TIMEOUT_MS = 3_000;
+
+/** One call to a session's counter; undefined (and logged) when it failed or did not answer. */
+async function askCap<T>(call: () => Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("no answer"));
+      }, CAP_TIMEOUT_MS);
+    });
+    return await Promise.race([call(), late]);
+  } catch {
+    log({ event: "code_cap_failed" });
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Too many wrong codes from someone signed in: no cookie is touched, and when to come back. */
+function pausedResponse(waitS: number): Response {
+  const res = errorResponse("TOO_MANY_CODES");
+  res.headers.set("Retry-After", String(waitS));
+  return res;
 }
 
 /**
@@ -657,9 +712,12 @@ async function verify(
   const name = COOKIES[step];
   const maxAge = step === "enrol" ? ENROL_MAX_AGE_S : PENDING_MAX_AGE_S;
   const pending = unpackPending(cookies.get(name));
+  // Only a token from before the code step belongs in this cookie. A signed-in session's codes are
+  // counted at `/auth/step-up` (D-257), and not taken here.
+  if (pending === undefined || isAal2(pending.a))
+    return errorResponse("SESSION_INVALID", [clearCookie(name)]);
   // An enrolment not started yet has no factor to check a code against.
-  if (pending === undefined || pending.f === "" || pending.w !== undefined)
-    return errorResponse("SESSION_INVALID", pending === undefined ? [clearCookie(name)] : []);
+  if (pending.f === "" || pending.w !== undefined) return errorResponse("SESSION_INVALID");
   const body = await readJson(request);
   const code = body?.["code"];
   if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
@@ -698,6 +756,88 @@ async function verify(
   ]);
 }
 
+/**
+ * New tokens for the session behind a refresh token: a two-step one, or the reason there is none
+ * (SESSION_INVALID: it is over; anything else: not now).
+ */
+async function renewed(auth: SupabaseAuth, refreshToken: string): Promise<Result<Tokens>> {
+  const answer = await auth.refresh(refreshToken);
+  if (answer.ok)
+    return isAal2(answer.accessToken) ? answer : { ok: false, code: "SESSION_INVALID" };
+  const notNow = answer.code === "UNAVAILABLE" || answer.code === "RATE_LIMITED";
+  return notNow ? answer : { ok: false, code: "SESSION_INVALID" };
+}
+
+/**
+ * New tokens for the session this browser has, and when its newest authenticator code was accepted
+ * (epoch seconds by Supabase's clock, as auth-security-service reads it): the page asks around a
+ * fresh code (src/lib/step-up.ts), and once a store has applied, so the token names it. Asked again
+ * after a lost answer, Supabase gives the tokens it gave then.
+ */
+async function refreshSession(env: PortalEnv, cookies: Map<string, string>): Promise<Response> {
+  const refresh = readRefresh(cookies.get(COOKIES.refresh));
+  if (refresh === undefined) return errorResponse("SESSION_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const tokens = await renewed(auth, refresh.token);
+  if (!tokens.ok) return errorResponse(tokens.code);
+  const twoFactorAt = tokenClaims(tokens.accessToken)?.twoFactorAt ?? 0;
+  return okResponse({ ok: true, twoFactorAt }, sessionCookies(tokens));
+}
+
+/**
+ * A fresh code on a session that is already two-step (D-249). Supabase checks it with the person's
+ * own verified authenticator and answers new tokens for the same session, the newest code's time in
+ * them. Its tries count with the sign-in's. It spends the refresh token once at most, so a lost
+ * answer leaves this browser one token behind, which Supabase still takes; two behind would end
+ * the session. An access token about to run out is therefore refused, not renewed here (the page
+ * asks `/auth/refresh` first). No refusal touches a cookie: a wrong code signs nobody out.
+ *
+ * The session's wrong codes are counted too (D-257): a try is taken from its counter before the code
+ * is checked, and only once Supabase has answered for the token (`factorId`), so a made-up one
+ * cannot spend another session's tries. It is given back when the code was right, never sent, or
+ * turned away by Supabase's own rate limit unread. Without Supabase's answer about a code it stays
+ * taken: the code may have been right, and `/auth/refresh` would say so, which would make every such
+ * guess a free one.
+ */
+async function stepUp(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+): Promise<Response> {
+  const access = cookies.get(COOKIES.access) ?? "";
+  const sessionId = tokenClaims(access)?.sessionId;
+  const live = readRefresh(cookies.get(COOKIES.refresh)) !== undefined;
+  if (!live || sessionId === undefined || !isAal2(access) || !fresh(access)) {
+    return errorResponse("SESSION_INVALID");
+  }
+  const code = (await readJson(request))?.["code"];
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const refused = await limited(env.VP_AUTH_CODE_LIMIT, `code|${sessionId}`);
+  if (refused !== undefined) return errorResponse(refused);
+  const factor = await auth.factorId(access);
+  if (!factor.ok) return errorResponse(factor.code);
+  if (factor.factorId === undefined) return errorResponse("TWO_FACTOR_REQUIRED");
+  const name = await sha256Hex(sessionId);
+  const cap = () => {
+    if (env.VP_CODE_CAP === undefined) throw new Error("no counter");
+    return env.VP_CODE_CAP.getByName(name);
+  };
+  const taken = await askCap(async () => cap().take());
+  if (taken === undefined) return errorResponse("UNAVAILABLE");
+  if (!taken.isAllowed) return pausedResponse(taken.waitS);
+  const verified = await auth.verifyCode(access, factor.factorId, code);
+  const isFree = verified.ok || "neverSent" in verified || verified.code === "RATE_LIMITED";
+  if (isFree) await askCap(async () => cap().giveBack(taken.at));
+  else if (verified.code === "CODE_INVALID" && taken.waitS !== undefined)
+    return pausedResponse(taken.waitS);
+  if (!verified.ok) return errorResponse(verified.code);
+  if (!isAal2(verified.accessToken)) return errorResponse("TWO_FACTOR_REQUIRED");
+  return okResponse({ ok: true }, sessionCookies(verified));
+}
+
 const SIGNED_OUT = [...ALL_CLEARED, clearCookie(COOKIES.seen)];
 
 /**
@@ -717,9 +857,9 @@ async function signOut(env: PortalEnv, cookies: Map<string, string>): Promise<Re
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
   let token = access !== undefined && fresh(access) ? access : undefined;
   if (token === undefined && refresh !== undefined) {
-    const renewed = await auth.refresh(refresh.token);
-    if (renewed.ok) token = renewed.accessToken;
-    else if (renewed.code !== "SESSION_INVALID") reached = false;
+    const answer = await auth.refresh(refresh.token);
+    if (answer.ok) token = answer.accessToken;
+    else if (answer.code !== "SESSION_INVALID") reached = false;
   }
   if (token !== undefined) reached = (await auth.logout(token)) && reached;
   return reached ? okResponse({ ok: true }, SIGNED_OUT) : errorResponse("UNAVAILABLE", SIGNED_OUT);
@@ -735,11 +875,12 @@ async function api(
   env: PortalEnv,
   cookies: Map<string, string>,
   path: string,
-  earningsOn: boolean,
+  on: PagesOn,
 ): Promise<Response> {
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
-  if (!earningsOn && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
+  if (!on.earnings && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
+  if (!on.payouts && path === BANK_ROUTE) return errorResponse("NOT_FOUND");
   if (path === "/api/vendor-service/apply" || UPLOAD_ROUTES.has(path)) {
     // The gateway sees no client IP through the binding, so apply's and the uploads' per-IP limit
     // is here (the same budget as /auth/*); the gateway still limits them per subject. Fails closed.
@@ -762,23 +903,22 @@ async function api(
   if (access === undefined || !fresh(access)) {
     const auth = authFor(env);
     if (auth === undefined) return errorResponse("UNAVAILABLE");
-    const renewed = await auth.refresh(refresh.token);
-    if (!renewed.ok) {
-      return renewed.code === "UNAVAILABLE" || renewed.code === "RATE_LIMITED"
-        ? errorResponse("UNAVAILABLE")
-        : errorResponse("SESSION_INVALID", ALL_CLEARED);
+    const tokens = await renewed(auth, refresh.token);
+    if (!tokens.ok) {
+      return tokens.code === "SESSION_INVALID"
+        ? errorResponse("SESSION_INVALID", ALL_CLEARED)
+        : errorResponse("UNAVAILABLE");
     }
-    if (!isAal2(renewed.accessToken)) return errorResponse("SESSION_INVALID", ALL_CLEARED);
-    access = renewed.accessToken;
+    access = tokens.accessToken;
     set.push(setCookie(COOKIES.access, access, ACCESS_MAX_AGE_S));
-    set.push(refreshCookie(renewed.refreshToken, deadline));
+    set.push(refreshCookie(tokens.refreshToken, deadline));
   } else if (!background) {
     // The idle clock restarts (12 h, docs/AUTH.md §3).
     set.push(refreshCookie(refresh.token, deadline));
   }
 
   const isOwner = tokenClaims(access)?.role === "owner";
-  if (EARNINGS_ROUTES.has(path) && !isOwner) return errorResponse("OWNER_ONLY", set);
+  if (OWNER_ROUTES.has(path) && !isOwner) return errorResponse("OWNER_ONLY", set);
 
   // Read only now, once session cookies are present and well formed (not verified here: the
   // gateway verifies them). An upload's body is up to 13.4 MB (D-194 review M1); a declared
@@ -787,8 +927,11 @@ async function api(
     request,
     UPLOAD_ROUTES.has(path)
       ? UPLOAD_MAX_BODY_BYTES
-      : path === BULK_ROUTE
-        ? BULK_MAX_BODY_BYTES
+      : path === ROWS_ROUTE
+        ? // What the page fits a call into, the gateway's own cap. Not counted per client IP: a long
+          // list is many calls a minute, and that count is the sign-in's too; the gateway limits it
+          // per subject.
+          MAX_ROWS_BYTES
         : MAX_BODY_BYTES,
   );
   if (body === undefined) return errorResponse("VALIDATION_FAILED", set);
@@ -816,7 +959,10 @@ function redirect(location: string): Response {
   return new Response(null, { status: 303, headers: { Location: location } });
 }
 
-/** Set by the bounce page, so a second cross-site arrival is never bounced again (no loop). */
+/**
+ * Set by the bounce page, so an arrival is never bounced twice (no loop). It goes once the reload
+ * came with its session: the next arrival, a second trip to Stripe say, is bounced again.
+ */
 const BOUNCED = "__Host-vp-b";
 
 /**
@@ -850,17 +996,35 @@ function crossSiteArrival(request: Request, cookies: Map<string, string>): boole
   );
 }
 
+/** The bank page, after the language. */
+const BANK_PAGE = "settings/payouts";
+/**
+ * Where Stripe sends the owner back (the wallet's return and refresh addresses, D-248), which no
+ * wallet knows the language of: the one the page was left in (src/lib/payouts.ts `keepLang`), else
+ * the browser's. Of the query only Stripe's own answer goes on.
+ */
+function backFromStripe(request: Request, cookies: Map<string, string>): Response {
+  const lang =
+    langOf(cookies.get(LANG_COOKIE)) ??
+    localeFromAcceptLanguage(request.headers.get("accept-language"));
+  const asked = new URL(request.url).searchParams;
+  const answer = ["done", "refresh"].find((name) => asked.get(name) === "1");
+  return redirect(`/${lang}/${BANK_PAGE}${answer === undefined ? "" : `?${answer}=1`}`);
+}
+
 /** A page request: the redirects; undefined lets Next.js answer. */
 function pageRedirect(
   request: Request,
   cookies: Map<string, string>,
-  earningsOn: boolean,
+  on: PagesOn,
 ): Response | undefined {
   const { pathname } = new URL(request.url);
   if (pathname === "/") {
     return redirect(`/${localeFromAcceptLanguage(request.headers.get("accept-language"))}`);
   }
-  const [, first, ...rest] = pathname.replace(/\/+$/, "").split("/");
+  const path = pathname.replace(/\/+$/, "");
+  if (on.payouts && path === `/${BANK_PAGE}`) return backFromStripe(request, cookies);
+  const [, first, ...rest] = path.split("/");
   const lang = langOf(first);
   if (lang === undefined) return undefined;
   if (crossSiteArrival(request, cookies)) return bouncePage();
@@ -874,7 +1038,8 @@ function pageRedirect(
   if (!signedIn) {
     return redirect(cookies.has(COOKIES.seen) ? `/${lang}/sign-in?r=idle` : `/${lang}/sign-in`);
   }
-  if (page === "earnings" && !earningsOn) return redirect(`/${lang}`);
+  if (page === "earnings" && !on.earnings) return redirect(`/${lang}`);
+  if (page === BANK_PAGE && !on.payouts) return redirect(`/${lang}`);
   return undefined;
 }
 
@@ -896,6 +1061,8 @@ async function authRoute(
   if (pathname === "/auth/sign-up/confirm") return confirmSignUp(request, env, cookies);
   if (pathname === "/auth/enrol/start") return enrolStart(env, cookies);
   if (pathname === "/auth/enrol/verify") return verify(request, env, cookies, "enrol");
+  if (pathname === "/auth/step-up") return stepUp(request, env, cookies);
+  if (pathname === "/auth/refresh") return refreshSession(env, cookies);
   return signOut(env, cookies);
 }
 
@@ -924,15 +1091,15 @@ function log(entry: Record<string, string>): void {
 }
 
 /**
- * `stamp`: what the build was made with (scripts/build-stamp.mjs). `earningsEnabled`: the Earnings
- * page's flag; anything but true refuses the page and its routes, as the build leaves out its menu
- * item.
+ * `stamp`: what the build was made with (scripts/build-stamp.mjs). `earningsEnabled` and
+ * `payoutsEnabled`: the Earnings and bank pages' flags; anything but true refuses the page and its
+ * routes, as the build leaves out the way to it.
  */
 export function portalWorker<Env extends PortalEnv, Ctx>(
   inner: FetchWorker<Env, Ctx>,
-  stamp: { buildEnvironment: unknown; earningsEnabled: unknown },
+  stamp: { buildEnvironment: unknown; earningsEnabled: unknown; payoutsEnabled: unknown },
 ): FetchWorker<Env, Ctx> {
-  const earningsOn = stamp.earningsEnabled === true;
+  const on = { earnings: stamp.earningsEnabled === true, payouts: stamp.payoutsEnabled === true };
   return {
     async fetch(request, env, ctx) {
       const check = checkBuildStamp(stamp.buildEnvironment, env.ENVIRONMENT);
@@ -951,7 +1118,7 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         }
         if (!sameOrigin(request)) return secureResponse(errorResponse("FORBIDDEN"));
         let res: Response;
-        if (isApi) res = await api(request, env, cookies, pathname, earningsOn);
+        if (isApi) res = await api(request, env, cookies, pathname, on);
         else res = await authRoute(request, env, cookies, pathname);
         if (!res.ok) await logRefusal(res, pathname, isApi);
         // Only this Worker's own cookies (set above, never the gateway's) go to the browser.
@@ -962,9 +1129,13 @@ export function portalWorker<Env extends PortalEnv, Ctx>(
         res.headers.set("Allow", "GET, HEAD");
         return secureResponse(new Response(res.body, { status: 405, headers: res.headers }));
       }
-      const moved = pageRedirect(request, cookies, earningsOn);
+      const moved = pageRedirect(request, cookies, on);
       if (moved !== undefined) return secureResponse(moved, moved.headers.getSetCookie());
-      return secureResponse(await inner.fetch(request, env, ctx));
+      const isThrough = cookies.has(BOUNCED) && cookies.has(COOKIES.refresh);
+      return secureResponse(
+        await inner.fetch(request, env, ctx),
+        isThrough ? [clearCookie(BOUNCED)] : [],
+      );
     },
   };
 }

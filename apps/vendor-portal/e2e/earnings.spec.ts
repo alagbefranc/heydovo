@@ -41,7 +41,6 @@ for (const method of ["getVendorStatement", "listVendorPayouts", "getVendorEarni
 
 test("the wallet's other methods are not routed from the portal", async ({ request, baseURL }) => {
   for (const method of [
-    "createConnectOnboardingLink",
     "runPayouts",
     "refund",
     "compensateVendor",

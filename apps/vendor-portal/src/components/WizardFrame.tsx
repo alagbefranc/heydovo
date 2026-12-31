@@ -83,6 +83,7 @@ export function WizardFrame({
   refusalRef,
   back,
   primary,
+  below,
   onSubmit,
   children,
 }: {
@@ -102,6 +103,8 @@ export function WizardFrame({
   back: { href: string } | { onClick: () => void; isDisabled?: boolean };
   /** The foot's primary action (Next in lime, a submit button). */
   primary: ReactNode;
+  /** What may open under the foot, so that nothing above it moves (step 1's box to tick). */
+  below?: ReactNode;
   onSubmit: () => void;
   children: ReactNode;
 }): ReactNode {
@@ -128,6 +131,7 @@ export function WizardFrame({
             {refusal === undefined ? null : (
               <Banner
                 className="vp-notice"
+                role="alert"
                 status="error"
                 title={refusal}
                 {...(refusalDetail === undefined
@@ -183,12 +187,21 @@ export function WizardFrame({
           </div>
         </footer>
       </form>
+      {below}
     </div>
   );
 }
 
 /** Next in lime: the one next step. */
-export function NextButton({ lang, busy = false }: { lang: Lang; busy?: boolean }): ReactNode {
+export function NextButton({
+  lang,
+  busy = false,
+  isDisabled = false,
+}: {
+  lang: Lang;
+  busy?: boolean;
+  isDisabled?: boolean;
+}): ReactNode {
   return (
     <Button
       className="vp-btn"
@@ -197,6 +210,7 @@ export function NextButton({ lang, busy = false }: { lang: Lang; busy?: boolean 
       size="lg"
       type="submit"
       isLoading={busy}
+      isDisabled={isDisabled}
     />
   );
 }

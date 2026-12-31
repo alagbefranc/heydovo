@@ -112,7 +112,8 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
 });
 
 describe("readStanding: who may open a step that needs a store", () => {
-  type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+  type Reply =
+    { ok: true; status: number; body: unknown; isOwner?: boolean } | { ok: false; status: number };
   const answers =
     (by: Record<string, Reply>) =>
     (path: string): Promise<Reply> => {
@@ -125,10 +126,11 @@ describe("readStanding: who may open a step that needs a store", () => {
 
   it("is the store when the token carries it (the application is never asked for)", async () => {
     const body = { displayName: "Corner Market" };
-    expect(await readStanding(answers({ getVendor: { ok: true, status: 200, body } }))).toEqual({
-      kind: "store",
-      body,
-    });
+    const read = (over: { isOwner?: boolean }) =>
+      readStanding(answers({ getVendor: { ok: true, status: 200, body, ...over } }));
+    expect(await read({})).toEqual({ kind: "store", body, isOwner: false });
+    // The Worker's word, passed on: what only the owner is offered.
+    expect(await read({ isOwner: true })).toEqual({ kind: "store", body, isOwner: true });
   });
 
   it.each([403, 404, 503])(
@@ -164,6 +166,38 @@ describe("readStanding: who may open a step that needs a store", () => {
         await readStanding(answers({ getVendor: refused(503), getApplication: refused(status) })),
       ).toEqual({ kind: "failed" });
     }
+  });
+});
+
+describe("readStanding: a store that has just applied, before every service knows it", () => {
+  const refused = (status: number) => ({ ok: false, status }) as const;
+  const store = { ok: true, status: 200, body: { displayName: "Corner Market" } } as const;
+  /** What the two reads answer, one after the other, and how often the page may ask again. */
+  const read = async (replies: Parameters<typeof refused>[0][], more: number, last = store) => {
+    const asked: string[] = [];
+    let left = more;
+    const standing = await readStanding(
+      (path) => {
+        asked.push(path.split("/").pop() ?? "");
+        const status = replies.shift();
+        return Promise.resolve(status === undefined ? last : refused(status));
+      },
+      () => Promise.resolve(left-- > 0),
+    );
+    return { kind: standing.kind, asked: asked.length };
+  };
+
+  it("is asked for again while both reads refuse it, then it is the store", async () => {
+    // 503 is what local wrangler dev makes of a refusal.
+    expect(await read([403, 403, 503, 503], 5)).toEqual({ kind: "store", asked: 5 });
+  });
+
+  it("ends when there is no more asking, and only a refusal of both is asked again", async () => {
+    expect(await read([403, 403, 403, 403], 1)).toEqual({ kind: "failed", asked: 4 });
+    expect(await read([403, 404], 5)).toEqual({ kind: "none", asked: 2 });
+    expect(await read([403, 401], 5)).toEqual({ kind: "ended", asked: 2 });
+    expect(await read([500], 5)).toEqual({ kind: "failed", asked: 1 });
+    expect(await read([403, 500], 5)).toEqual({ kind: "failed", asked: 2 });
   });
 });
 

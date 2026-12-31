@@ -22,6 +22,8 @@ interface Config {
   services?: { binding: string; service: string; entrypoint?: string }[];
   routes?: { pattern: string; custom_domain?: boolean }[];
   ratelimits?: RateLimit[];
+  durable_objects?: { bindings: { name: string; class_name: string; script_name?: string }[] };
+  migrations?: { tag: string; new_sqlite_classes?: string[] }[];
   observability?: { logs?: { invocation_logs?: boolean } };
   workers_dev?: boolean;
   preview_urls?: boolean;
@@ -77,6 +79,20 @@ describe("wrangler.jsonc", () => {
       expect(local.has(r.namespace_id), r.name).toBe(false);
   });
 
+  it("every environment counts wrong codes in the Worker's own object (D-257)", () => {
+    const own = { bindings: [{ name: "VP_CODE_CAP", class_name: "CodeCapObject" }] };
+    // Bindings are not inherited: each block names it, a later production block too, or that
+    // environment refuses every code. The migration is inherited, and `wrangler deploy` applies it.
+    for (const [name, block] of [
+      ["top level", config] as const,
+      ...Object.entries(config.env ?? {}),
+    ])
+      expect(block.durable_objects, name).toEqual(own);
+    expect(config.migrations).toEqual([{ tag: "v1", new_sqlite_classes: ["CodeCapObject"] }]);
+    const entry = readFileSync(new URL("../worker.ts", import.meta.url), "utf8");
+    expect(entry).toMatch(/^export \{ CodeCapObject \} from "\.\/src\/worker\/code-cap-object";$/m);
+  });
+
   it("no invocation log, in any environment", () => {
     expect(config.observability?.logs?.invocation_logs).toBe(false);
     const own = staging?.observability;
@@ -98,6 +114,18 @@ describe("deploy-staging.yml", () => {
     expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_IMPORT_ENABLED: "true"$/m);
     expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_EARNINGS_ENABLED: "true"$/m);
     expect(build).toMatch(/run: pnpm --filter @heydovo\/vendor-portal build:worker$/m);
+  });
+
+  it("offers the bank page there only when the wallet can open Stripe's page", () => {
+    const wallet = readFileSync(
+      new URL("../../../services/wallet-payments-service/wrangler.jsonc", import.meta.url),
+      "utf8",
+    );
+    const staging = wallet.slice(wallet.indexOf('"staging": {'));
+    const opens = /"PAYOUT_SETUP_ENABLED": "(\w+)"/.exec(staging)?.[1];
+    const shows = /^\s+NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "(\w+)"$/m.exec(build ?? "")?.[1];
+    expect(opens).toBeDefined();
+    expect(shows).toBe(opens);
   });
 
   it("checks the stamp, deploys only after the gateway, and checks the live host", () => {

@@ -2,20 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { ProductRow } from "../src/lib/catalogue";
 import {
-  type Item,
-  type Sorted,
+  type FileItem,
   cellCents,
   cellText,
+  compare,
   itemsOf,
   maybeCents,
   short,
-  sortItems,
-  typed,
 } from "../src/lib/import-items";
 import type { Choice, Sheet } from "../src/lib/import-sheet";
-import { itemWith } from "./fake-catalogue";
 
-/** A cell as text and as a price, and each item against the file and the store's own list. */
+/** A cell as text and as a price, and which of a file's items the store has to look at. */
 
 describe("a price", () => {
   it.each<[string, number]>([
@@ -122,7 +119,11 @@ describe("a cell's text", () => {
   });
 });
 
-const item = itemWith;
+const item = (change: Partial<FileItem> = {}): FileItem => ({
+  ...{ row: 2, name: "Rice", size: "", brand: "", description: "" },
+  ...{ cents: 1299, said: "12.99", was: "" },
+  ...change,
+});
 const held = (change: Partial<ProductRow> = {}): ProductRow => ({
   id: "p1",
   locationId: "l1",
@@ -135,8 +136,6 @@ const held = (change: Partial<ProductRow> = {}): ProductRow => ({
   active: true,
   ...change,
 });
-const sorted = (items: Item[], list: ProductRow[] = []): Sorted[] => sortItems(items, list);
-const only = (one: Item, list: ProductRow[] = []): Sorted | undefined => sorted([one], list)[0];
 
 describe("the file's rows as items", () => {
   const sheet = {
@@ -147,38 +146,50 @@ describe("the file's rows as items", () => {
     ],
   };
 
-  it("takes only the chosen columns, the price as its field shows it, and the batch's tax", () => {
-    expect(
-      itemsOf(sheet, ["name", "price", "size", "none"], { tax: "grocery", lang: "fr" }),
-    ).toEqual([
-      item({ id: 2, name: "Riz basmati", price: "12,99", size: "10 lb" }),
+  it("takes only the chosen columns, the price in cents and as the file says it", () => {
+    expect(itemsOf(sheet, ["name", "price", "size", "none"])).toEqual([
+      item({ name: "Riz basmati", said: "12,99 $", size: "10 lb" }),
       // What it said before the sign was taken off, for the store to see.
-      item({ id: 3, name: "Igname", price: "", said: "selon arrivage", was: "=Igname" }),
+      item({ row: 3, name: "Igname", cents: undefined, said: "selon arrivage", was: "=Igname" }),
     ]);
   });
 
   it("leaves a column nobody chose empty, never guessed", () => {
-    const [first] = itemsOf(sheet, ["name", "none", "none", "none"], { tax: "", lang: "en" });
-    expect(first).toMatchObject({ price: "", said: "", size: "", tax: "" });
+    const [first] = itemsOf(sheet, ["name", "none", "none", "none"]);
+    expect(first).toMatchObject({ cents: undefined, said: "", size: "" });
   });
 
   it("keeps what the sign was taken off, whichever text it was in", () => {
     const rows = [{ line: 2, cells: ["Peas", "5.00", "", "-18°C, keep frozen"] }];
-    const [peas] = itemsOf({ ...sheet, rows }, ["name", "price", "size", "description"], {
-      ...{ tax: "", lang: "en" },
-    });
+    const [peas] = itemsOf({ ...sheet, rows }, ["name", "price", "size", "description"]);
     expect(peas).toMatchObject({ description: "18°C, keep frozen", was: "-18°C, keep frozen" });
   });
 
   it("reads a price in cents once the store says they are", () => {
-    const prices = (...cells: string[]): string[] =>
+    const prices = (...cells: string[]): (number | string | undefined)[] =>
       itemsOf(
         { columns: ["Price"], rows: cells.map((cell, i) => ({ line: i + 2, cells: [cell] })) },
         ["price"],
-        { tax: "", lang: "en", isCents: true },
-      ).map(({ price, said }) => price || said);
-    expect(prices("499", "1 299", "5", "1299000")).toEqual(["4.99", "12.99", "0.05", "12990.00"]);
-    expect(prices("0", "4.99", "free")).toEqual(["0", "4.99", "free"]);
+        { isCents: true },
+      ).map(({ cents, said }) => cents ?? said);
+    expect(prices("499", "1 299", "5", "1299000")).toEqual([499, 1299, 5, 1_299_000]);
+    expect(prices("0", "free")).toEqual(["0", "free"]);
+  });
+
+  it("takes a cell of nothing anybody can see for an empty one", () => {
+    // A filler letter, a joiner, a mark that only changes how a sign is drawn: the service drops
+    // them, and would refuse the row, and the whole call with it, when nothing else is in it.
+    const rows = ["\u3164", "\u200d", "\ufe0f"].map((cell, i) => ({
+      ...{ line: i + 2, cells: [cell, cell] },
+    }));
+    const all = itemsOf({ columns: ["Name", "Price"], rows }, ["name", "price"]);
+    expect(all.map(({ name, said }) => name + said)).toEqual(["", "", ""]);
+    expect(compare(all, []).blank).toEqual([2, 3, 4]);
+  });
+
+  it("reads a number Excel worked out to the cent", () => {
+    const rows = [{ line: 2, cells: ["Soup", "14.289"], numbers: new Set(["14.289"]) }];
+    expect(itemsOf({ columns: ["a", "b"], rows }, ["name", "price"])[0]?.cents).toBe(1429);
   });
 });
 
@@ -224,247 +235,97 @@ describe("a long text", () => {
   });
 });
 
-describe("what needs the store", () => {
-  it("is nothing for a named item with a price and a tax type", () => {
-    expect(only(item())).toMatchObject({ state: "ready", change: { kind: "add" }, problems: [] });
+describe("what of a file the store has to look at", () => {
+  /** Each row's place: to look at, already on the list, twice in the file, or nothing in it. */
+  const places = (items: FileItem[], list: ProductRow[] = []): string => {
+    const came = compare(items, list);
+    return items
+      .map(({ row }) =>
+        came.send.some((one) => one.row === row)
+          ? "send"
+          : came.same.some((one) => one.row === row)
+            ? "same"
+            : came.twice.some((one) => one.row === row)
+              ? "twice"
+              : came.blank.includes(row)
+                ? "blank"
+                : "lost",
+      )
+      .join(" ");
+  };
+
+  it("is every new item, and every one with something to settle", () => {
+    expect(places([item()])).toBe("send");
+    expect(places([item({ name: "" })])).toBe("send");
+    expect(places([item({ cents: undefined, said: "market price" })])).toBe("send");
+    expect(places([item({ cents: undefined, said: "" })])).toBe("send");
   });
 
-  it.each<[string, Partial<Item>, string]>([
-    ["no name", { name: " " }, "name"],
-    ["a name that is only a sign", { name: "=" }, "name"],
-    ["a long name", { name: "a".repeat(121) }, "nameLong"],
-    ["no price", { price: "" }, "price"],
-    ["an unclear price", { price: "1,299" }, "price"],
-    ["no tax type", { tax: "" }, "tax"],
-    ["a long size", { size: "a".repeat(41) }, "size"],
-    ["a long brand", { brand: "a".repeat(81) }, "brand"],
-    ["a long description", { description: "a".repeat(1001) }, "description"],
-  ])("%s", (_, change, kind) => {
-    expect(only(item(change))).toMatchObject({ state: "needs", problems: [{ kind }] });
+  it("is not a row with neither a name nor a price: there is nothing to save", () => {
+    const row = item({ name: "", cents: undefined, said: "", size: "10 lb" });
+    expect(places([row])).toBe("blank");
+    expect(compare([row], []).blank).toEqual([2]);
   });
 
-  it("counts a long text as the service does, after it is cleaned", () => {
-    expect(only(item({ name: `=${"a".repeat(120)} ` }))?.state).toBe("ready");
-  });
-
-  it("is nothing for an item left out", () => {
-    expect(only(item({ price: "", isOut: true }))).toMatchObject({ state: "out", problems: [] });
-  });
-});
-
-describe("the same item twice in the file", () => {
-  it("at one price is added once", () => {
-    const rows = sorted([item(), item({ id: 3, name: "RICE " })]);
-    expect(rows.map(({ state }) => state)).toEqual(["ready", "same"]);
-    expect(rows[1]?.isTwice).toBe(true);
-  });
-
-  it("at two prices needs the store, until one is left out", () => {
-    const items = [item(), item({ id: 3, price: "14" })];
-    expect(sorted(items).map(({ state, problems }) => [state, problems])).toEqual([
-      ["needs", [{ kind: "twice", cents: 1400 }]],
-      ["needs", [{ kind: "twice", cents: 1299 }]],
-    ]);
-    expect(
-      sorted([item({ isOut: true }), item({ id: 3, price: "14" })]).map((s) => s.state),
-    ).toEqual(["out", "ready"]);
-  });
-
-  it("in two sizes is two items", () => {
-    expect(
-      sorted([item({ size: "1 lb" }), item({ id: 3, size: "10 lb", price: "14" })]).map(
-        ({ state }) => state,
-      ),
-    ).toEqual(["ready", "ready"]);
-  });
-});
-
-describe("one name and size in two brands", () => {
-  const a = item({ size: "10 lb", brand: "Tilda", price: "15.99" });
-  const b = item({ id: 3, size: "10 lb", brand: "Zebra", price: "14.99" });
-  const row = (change: Partial<ProductRow> = {}): ProductRow =>
-    held({ sizeLabel: "10 lb", priceCents: 1499, ...change });
-  const states = (items: Item[], list: ProductRow[] = []): string[] =>
-    sorted(items, list).map(({ state, change }) => change?.kind ?? state);
-
-  it("is two items, at one price or at two", () => {
-    expect(states([a, b])).toEqual(["add", "add"]);
-    expect(states([a, { ...b, price: a.price }])).toEqual(["add", "add"]);
-    // Written another way it is one brand, and a row without a brand can be either.
-    expect(states([a, { ...b, brand: " TILDA" }])).toEqual(["needs", "needs"]);
-    expect(states([a, { ...b, brand: "" }])).toEqual(["needs", "needs"]);
-  });
-
-  it("asks which of them the store's list has, for the list does not say its brand", () => {
-    // 14.99 is on the list: it can be Zebra as it is, or Tilda before its price went up.
-    expect(sorted([a, b], [row()]).map(({ problems }) => problems)).toEqual([
-      [{ kind: "which", id: "p1", cents: 1499, brand: undefined }],
-      [{ kind: "which", id: "p1", cents: 1499, brand: undefined }],
-    ]);
-  });
-
-  it("knows the other one once the store has said it of one", () => {
-    expect(states([{ ...a, is: "p1" }, b], [row()])).toEqual(["price", "add"]);
-    expect(states([a, { ...b, is: "p1" }], [row()])).toEqual(["add", "same"]);
-    expect(states([{ ...a, isNot: ["p1"] }, b], [row()])).toEqual(["add", "needs"]);
-  });
-
-  it("does not let both be the one on the list", () => {
-    const both = sorted(
-      [
-        { ...a, is: "p1" },
-        { ...b, is: "p1" },
-      ],
-      [row()],
-    );
-    expect(both.map(({ problems }) => problems[0]?.kind)).toEqual(["twice", "twice"]);
-  });
-
-  it("asks nothing the next time, when the list has them both", () => {
-    const list = [row({ priceCents: 1599 }), row({ id: "p2" })];
-    expect(states([a, b], list)).toEqual(["same", "same"]);
-    expect(states([a, { ...b, price: "13.99" }], list)).toEqual(["needs", "needs"]);
-  });
-
-  it("does not take one that was just saved for the other", () => {
-    const found = { saved: { 2: "added" }, refused: [], brands: {} };
-    const list = [row({ priceCents: 1599 })];
-    expect(sortItems([a, b], list, found).map(({ state }) => state)).toEqual(["same", "ready"]);
-  });
-
-  it("asks about a brand the save found to be another, and takes the store's word", () => {
-    const found = { saved: {}, refused: [], brands: { p1: "Tilda" } };
-    const one = (change: Partial<Item>): Sorted | undefined =>
-      sortItems([{ ...a, ...change }], [row()], found)[0];
-    expect(one({ brand: "Zebra" })?.problems).toEqual([
-      { kind: "which", id: "p1", cents: 1499, brand: "Tilda" },
-    ]);
-    expect(one({ brand: "tilda" })?.change?.kind).toBe("price");
-    expect(one({ brand: "" })?.change?.kind).toBe("price");
-    expect(one({ brand: "Zebra", is: "p1" })?.change?.kind).toBe("price");
-    expect(one({ brand: "Zebra", isNot: ["p1"] })?.change?.kind).toBe("add");
-  });
-});
-
-describe("one the store has hidden", () => {
-  const hidden = held({ active: false });
-
-  it("stays hidden, at the same price or another, unless the store says to show it", () => {
-    expect(only(item(), [hidden])).toMatchObject({ state: "same", held: { active: false } });
-    const dearer = only(item({ price: "13.49" }), [hidden]);
-    expect(dearer).toMatchObject({ state: "ready", held: { active: false } });
-    expect(dearer?.change).toEqual({ kind: "price", productId: "p1", was: 1299, cents: 1349 });
-  });
-
-  it("is shown again on the store's word, with its price as the file has it", () => {
-    const change = { kind: "price", productId: "p1", was: 1299, isShown: true };
-    expect(only(item({ isShown: true }), [hidden])?.change).toEqual({ ...change, cents: 1299 });
-    expect(only(item({ isShown: true, price: "13.49" }), [hidden])?.change).toEqual({
-      ...{ ...change, cents: 1349 },
-    });
-    // Somebody showed it meanwhile.
-    expect(only(item({ isShown: true }), [held()])?.state).toBe("same");
-  });
-
-  it("is not taken for one the store still sells under that name", () => {
-    const list = [held({ id: "p0", active: false, priceCents: 999 }), held()];
-    expect(only(item(), list)).toMatchObject({ state: "same", held: { id: "p1" } });
-    expect(only(item({ size: "10 lb" }), [hidden])?.change?.kind).toBe("add");
-  });
-});
-
-describe("the same list again", () => {
-  it("skips what is in the store's list at the same price", () => {
-    expect(only(item(), [held()])).toMatchObject({ state: "same", held: { id: "p1" } });
+  it("is not one on the list already, at that price", () => {
+    expect(places([item()], [held()])).toBe("same");
+    expect(places([item({ cents: 1349 })], [held()])).toBe("send");
   });
 
   it("knows an item by its name and size, however they are spaced or written", () => {
     const list = [held({ name: "Huile  d'Olive", sizeLabel: "1.5 L" })];
-    expect(only(item({ name: "huile d'olive", size: "1,5l" }), list)?.state).toBe("same");
-    const accent = [held({ name: "Cr\u00e8me" })];
-    expect(only(item({ name: "Cre\u0300me" }), accent)?.state).toBe("same");
+    expect(places([item({ name: "huile d'olive", size: "1,5l" })], list)).toBe("same");
+    expect(places([item({ name: "Cre\u0300me" })], [held({ name: "Cr\u00e8me" })])).toBe("same");
+    // The service keeps no joiners.
+    expect(places([item({ name: "می\u200cخواهم" })], [held({ name: "میخواهم" })])).toBe("same");
+    // Pasta and a spread are two words, and another size is another item.
+    expect(places([item({ name: "Pâte" })], [held({ name: "Pâté" })])).toBe("send");
+    expect(places([item({ size: "2 lb" })], [held({ sizeLabel: "10 lb" })])).toBe("send");
   });
 
-  it("offers a changed price, and nothing else of the row", () => {
-    const row = item({ price: "13.49", description: "New words", tax: "general" });
-    expect(only(row, [held()])).toMatchObject({
-      state: "ready",
-      change: { kind: "price", productId: "p1", was: 1299, cents: 1349 },
-    });
+  it("is one the store has hidden, at any price: it can be shown again", () => {
+    expect(places([item()], [held({ active: false })])).toBe("send");
+    // Not when the store still sells it under that name.
+    const list = [held({ id: "p0", active: false, priceCents: 999 }), held()];
+    expect(places([item()], list)).toBe("same");
   });
 
-  it("asks for nothing it would not change on an item the store has", () => {
-    const row = item({ price: "13.49", description: "a".repeat(1001), tax: "" });
-    expect(only(row, [held()])?.state).toBe("ready");
+  it("is one of two that say the same, and both when their prices differ", () => {
+    const rows = [item(), item({ row: 3, name: "RICE " })];
+    expect(places(rows)).toBe("send twice");
+    expect(places([item(), item({ row: 3, cents: 1400 })])).toBe("send send");
+    expect(places([item(), item({ row: 3 }), item({ row: 4, cents: 1400 })])).toBe(
+      "send twice send",
+    );
+    // One of the two is the price the list has: which one is right is the store's to say.
+    expect(places([item(), item({ row: 3, cents: 1400 })], [held()])).toBe("send send");
   });
 
-  it("does not put a price under the item's sale price", () => {
-    const list = [held({ salePriceCents: 1099 })];
-    expect(only(item({ price: "10.99" }), list)).toMatchObject({
-      state: "needs",
-      problems: [{ kind: "sale", cents: 1099 }],
-    });
-    expect(only(item({ price: "11" }), list)?.state).toBe("ready");
+  it("is each brand of one name and size, and nothing when the list has them both", () => {
+    const a = item({ brand: "Tilda", cents: 1599 });
+    const b = item({ row: 3, brand: "Zebra" });
+    expect(places([a, b])).toBe("send send");
+    expect(places([a, { ...b, cents: 1599 }])).toBe("send send");
+    // Written another way it is one brand, and a row without a brand can be either.
+    expect(places([a, { ...b, brand: " TILDA", cents: 1599 }])).toBe("send twice");
+    expect(places([a, { ...b, brand: "", cents: 1599 }])).toBe("send twice");
+    // One is on the list, and the list does not say which.
+    expect(places([a, b], [held()])).toBe("send send");
+    const list = [held({ priceCents: 1599 }), held({ id: "p2" })];
+    expect(places([a, b], list)).toBe("same same");
+    expect(places([a, { ...b, cents: 1399 }], list)).toBe("send send");
   });
 
-  it("does not choose between two of the store's own", () => {
+  it("does not choose between two of the store's own, unless both have the price", () => {
     const list = [held(), held({ id: "p2" })];
-    expect(only(item(), list)?.state).toBe("same");
-    expect(only(item({ price: "14" }), list)).toMatchObject({
-      state: "needs",
-      problems: [{ kind: "many" }],
-    });
+    expect(places([item()], list)).toBe("same");
+    expect(places([item({ cents: 1400 })], list)).toBe("send");
+    expect(places([item()], [held(), held({ id: "p2", priceCents: 1400 })])).toBe("send");
   });
 
-  it("asks about one the store has with a size where the file has none, or the other way", () => {
-    const list = [held({ sizeLabel: "10 lb" })];
-    expect(only(item(), list)).toMatchObject({
-      state: "needs",
-      problems: [{ kind: "alike", size: "10 lb", ids: ["p1"] }],
-    });
-    expect(only(item({ size: "10 lb" }), [held()])).toMatchObject({
-      state: "needs",
-      problems: [{ kind: "alike", size: undefined, ids: ["p1"] }],
-    });
-    // Another size of it is another item.
-    expect(only(item({ size: "2 lb" }), list)?.state).toBe("ready");
-    // The store said it is another one.
-    expect(only(item({ isNot: ["p1"] }), list)).toMatchObject({
-      state: "ready",
-      change: { kind: "add" },
-    });
-  });
-
-  it("asks about one the service would not take, until something in it changes", () => {
-    const found = { saved: {}, refused: [2], brands: {} };
-    const [sorted] = sortItems([item()], [], found);
-    expect(sorted).toMatchObject({ state: "needs", problems: [{ kind: "refused" }] });
-    expect(sorted?.change).toBeUndefined();
-    // On the list after all, there is nothing left to ask.
-    expect(sortItems([item()], [held()], found)[0]?.state).toBe("same");
-  });
-
-  it("does not add one twice because the store called it another: once saved, it is there", () => {
-    const list = [held({ sizeLabel: "10 lb" }), held({ id: "p2" })];
-    expect(only(item({ isNot: ["p1"] }), list)?.state).toBe("same");
-  });
-
-  it("does not take one accent for another: they are other words", () => {
-    // Pasta and a spread, corn and a cut of meat: a price must not go from one to the other.
-    expect(only(item({ name: "Pâte" }), [held({ name: "Pâté" })])?.change?.kind).toBe("add");
-  });
-});
-
-describe("what the store types over an item", () => {
-  it("is kept as it will be saved, and a price as it reads", () => {
-    expect(typed({ name: " =Rice ", price: "1 299,00 $", tax: "general" }, "en")).toEqual({
-      ...{ name: "Rice", price: "1299.00", said: "", tax: "general" },
-    });
-  });
-
-  it("keeps a price it cannot read where it was typed, and asks again", () => {
-    const change = typed({ price: "12.999" }, "fr");
-    expect(change).toEqual({ price: "12.999", said: "12.999" });
-    expect(sortItems([item(change)], [])[0]?.problems).toEqual([{ kind: "price" }]);
+  it("keeps the store's own words on an item it has: only the price is taken from the file", () => {
+    const rows = [item({ cents: 1349, description: "New words" })];
+    expect(compare(rows, [held()]).send).toEqual([item({ cents: 1349 })]);
+    expect(compare(rows, []).send).toEqual(rows);
   });
 });

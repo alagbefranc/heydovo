@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +17,11 @@ import type { TestProject } from "vitest/node";
  * - auth-security-service's real Worker (WalletApi: redeemApproval, redeemStaffApprovals), bundled
  *   by a Wrangler dry run into an output folder (D-126 item 2: nothing uploaded, no Cloudflare
  *   credentials), behind the wallet's real AUTH_SECURITY binding; vendor-service's (WalletApi:
- *   getVendorTimezone) behind its VENDOR_SERVICE binding; and the wallet's own bundle;
+ *   getVendorTimezone and getPayoutContact) behind its VENDOR_SERVICE binding; and the wallet's own
+ *   bundle;
+ * - Supabase Auth itself (GoTrue, pinned by digest as in vendor-service's own real tests) on that
+ *   database, where vendor-service reads a store owner's confirmed email (D-248). Supabase's
+ *   gateway in front of it is vitest.integration.config.ts's outbound fetch, as there;
  * - Stripe's TEST mode, with the key from this process's environment only: TEST_STRIPE_SECRET_KEY
  *   (CI, from the GitHub secret), or TEST_STRIPE_KEY_FILE naming a file of `NAME=value` lines with
  *   STRIPE_SECRET_KEY (a local run). Before anything starts the key must be a test key (`sk_test_`),
@@ -41,6 +45,11 @@ export type Integration =
       authDb: string;
       vendorDb: string;
       seedDb: string;
+      /** Supabase Auth's local address, and the service-role token Supabase's gateway would add. */
+      supabaseOrigin: string;
+      supabaseToken: string;
+      /** The `sb_secret_` key vendor-service is configured with (a made-up one). */
+      supabaseKey: string;
       authScript: string;
       /** The WebAssembly modules Wrangler wrote beside auth-security's bundle. */
       authWasm: string[];
@@ -56,6 +65,9 @@ export const TEST_ACCOUNT = "acct_1UiDqELPeZc9Td8x";
 
 const IMAGE =
   "supabase/postgres:17.12.0.002@sha256:0b64586fb84124b9070525a6528616594a1aa84a75d84cd4c3d43acc8de3ba92";
+// As vendor-service's test/integration/global-setup.ts (Supabase Auth v2.198.0).
+const SUPABASE_AUTH_IMAGE =
+  "supabase/gotrue:v2.198.0@sha256:ba8c0c82c574756c835c696df2a2c698020cc408a42034013d3712e34de7964d";
 const here = dirname(fileURLToPath(import.meta.url));
 const service = resolve(here, "../..");
 const root = resolve(service, "../..");
@@ -76,6 +88,31 @@ const LIMIT_MS = 600_000;
 
 function docker(args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("docker", args, { encoding: "utf8", stdio: "pipe", env, timeout: LIMIT_MS });
+}
+
+/** A service-role JWT for Supabase Auth's admin API (what its gateway sends for `sb_secret_`). */
+function serviceToken(secret: string): string {
+  const part = (o: object) =>
+    btoa(JSON.stringify(o)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const signed = `${part({ alg: "HS256", typ: "JWT" })}.${part({
+    role: "service_role",
+    iss: "supabase",
+    exp: Math.floor(Date.now() / 1000) + 7200,
+  })}`;
+  return `${signed}.${createHmac("sha256", secret).update(signed).digest("base64url")}`;
+}
+
+/** Waits up to a minute for a server to answer 200. */
+async function waitFor(url: string): Promise<void> {
+  for (let i = 0; i < 60; i++) {
+    try {
+      if ((await fetch(url, { signal: AbortSignal.timeout(2_000) })).ok) return;
+    } catch {
+      // Not up yet.
+    }
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  throw new Error("Supabase Auth did not start");
 }
 
 /** The Stripe test key from the environment, or why there is none. Never printed. */
@@ -141,9 +178,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
   if (stripeKey !== undefined) await stripeGate(stripeKey);
 
   const container = `heydovo-wallet-it-${hex(4)}`;
+  const supabaseAuth = `${container}-auth`;
   const work = mkdtempSync(join(tmpdir(), "wallet-it-"));
   const cleanup = () => {
-    spawnSync("docker", ["rm", "-f", container], { stdio: "ignore", env: childEnvironment() });
+    spawnSync("docker", ["rm", "-f", supabaseAuth, container], {
+      stdio: "ignore",
+      env: childEnvironment(),
+    });
     rmSync(work, { recursive: true, force: true });
   };
   try {
@@ -160,16 +201,24 @@ export default async function setup(project: TestProject): Promise<() => void> {
         "POSTGRES_PASSWORD",
         "-p",
         "127.0.0.1::5432",
+        // Supabase Auth's: it shares this container's network.
+        "-p",
+        "127.0.0.1::9999",
         IMAGE,
       ],
       { ...childEnvironment(), POSTGRES_PASSWORD: password },
     );
-    const port = docker(["port", container, "5432/tcp"], childEnvironment())
-      .trim()
-      .split("\n")[0]
-      ?.split(":")
-      .pop();
-    if (port === undefined || port === "") throw new Error("no port for the test database");
+    const portOf = (inside: string) => {
+      const published = docker(["port", container, `${inside}/tcp`], childEnvironment())
+        .trim()
+        .split("\n")[0]
+        ?.split(":")
+        .pop();
+      if (published === undefined || published === "") throw new Error(`no port for ${inside}`);
+      return published;
+    };
+    const port = portOf("5432");
+    const supabaseOrigin = `http://127.0.0.1:${portOf("9999")}`;
 
     // psql runs inside the container (this machine may have none); scripts/db-migrate.sh calls it.
     const bin = join(work, "bin");
@@ -209,15 +258,47 @@ export default async function setup(project: TestProject): Promise<() => void> {
     const authPassword = hex(16);
     const vendorPassword = hex(16);
     const seedPassword = hex(16);
+    const supabasePassword = hex(16);
     execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
       input: `alter role svc_wallet_app password '${walletPassword}';
         alter role svc_auth_app password '${authPassword}';
         alter role svc_vendor_app password '${vendorPassword}';
+        alter role supabase_auth_admin password '${supabasePassword}';
         create role it_seed login superuser password '${seedPassword}';`,
       stdio: "pipe",
       timeout: LIMIT_MS,
     });
+
+    // Supabase Auth on the same database: its own `auth` schema, its own role. The two secrets go
+    // by name, from the environment (never on the command line).
+    const jwtSecret = hex(32);
+    const authSettings = [
+      "GOTRUE_DB_DRIVER=postgres",
+      "GOTRUE_DB_DATABASE_URL",
+      "GOTRUE_JWT_SECRET",
+      "GOTRUE_JWT_EXP=3600",
+      "GOTRUE_JWT_AUD=authenticated",
+      "GOTRUE_JWT_ADMIN_ROLES=service_role",
+      "GOTRUE_API_HOST=0.0.0.0",
+      "PORT=9999",
+      "API_EXTERNAL_URL=http://localhost:9999",
+      "GOTRUE_SITE_URL=http://localhost",
+      "GOTRUE_DISABLE_SIGNUP=true",
+    ];
+    docker(
+      [
+        ...["run", "-d", "--rm", "--name", supabaseAuth, "--network", `container:${container}`],
+        ...authSettings.flatMap((setting) => ["-e", setting]),
+        SUPABASE_AUTH_IMAGE,
+      ],
+      {
+        ...childEnvironment(),
+        GOTRUE_DB_DATABASE_URL: `postgres://supabase_auth_admin:${supabasePassword}@127.0.0.1:5432/postgres?sslmode=disable`,
+        GOTRUE_JWT_SECRET: jwtSecret,
+      },
+    );
+    await waitFor(`${supabaseOrigin}/health`);
 
     // The real Workers, bundled as Wrangler deploys them. `--dry-run` uploads nothing, and the
     // child gets no Cloudflare or Stripe credentials (D-126 item 2).
@@ -244,6 +325,9 @@ export default async function setup(project: TestProject): Promise<() => void> {
       authDb: `postgres://svc_auth_app:${authPassword}${at}`,
       vendorDb: `postgres://svc_vendor_app:${vendorPassword}${at}`,
       seedDb: `postgres://it_seed:${seedPassword}${at}`,
+      supabaseOrigin,
+      supabaseToken: serviceToken(jwtSecret),
+      supabaseKey: `sb_secret_${hex(16)}`,
       authScript,
       authWasm: readdirSync(dirname(authScript))
         .filter((f) => f.endsWith(".wasm"))

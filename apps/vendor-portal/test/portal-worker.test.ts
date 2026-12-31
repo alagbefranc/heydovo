@@ -38,7 +38,11 @@ const env: PortalEnv = {
   VP_AUTH_ACCOUNT_LIMIT: open,
   VP_AUTH_CODE_LIMIT: open,
 };
-const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
+const worker = portalWorker(inner, {
+  buildEnvironment: "local",
+  earningsEnabled: true,
+  payoutsEnabled: true,
+});
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -69,6 +73,8 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
     "/auth/sign-in",
     "/auth/verify",
     "/auth/sign-out",
+    "/auth/step-up",
+    "/auth/refresh",
     "/api/vendor-service/getVendor",
   ]) {
     it(`refuses ${path} with no Origin or another one, before anything else`, async () => {
@@ -105,6 +111,8 @@ describe("/api: the allow-list and the session", () => {
       // The Earnings page: the month's statement and the payouts, the store's owner only.
       "/api/wallet-payments-service/getVendorStatement",
       "/api/wallet-payments-service/listVendorPayouts",
+      // The bank account (D-255): a page of Stripe's to set it up on, the store's owner only.
+      "/api/wallet-payments-service/createConnectOnboardingLink",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",
@@ -126,9 +134,18 @@ describe("/api: the allow-list and the session", () => {
       "/api/catalogue-quotes-service/setProductStock",
       "/api/catalogue-quotes-service/uploadProductImage",
       "/api/catalogue-quotes-service/getProductImages",
-      // "Add many at once": the checked list, a batch at a time.
-      "/api/catalogue-quotes-service/bulkUpload",
+      // "Add many at once" (D-242): the file's rows as drafts, their check, and publishing them.
+      "/api/catalogue-quotes-service/startImport",
+      "/api/catalogue-quotes-service/addImportRows",
+      "/api/catalogue-quotes-service/getImport",
+      "/api/catalogue-quotes-service/listImports",
+      "/api/catalogue-quotes-service/saveImportItem",
+      "/api/catalogue-quotes-service/publishImport",
+      "/api/catalogue-quotes-service/discardImport",
     ]);
+    // Reading photos waits for the owner's decision, and no page uploads a file of items whole.
+    expect(API_ROUTES.has("/api/catalogue-quotes-service/addImportPage")).toBe(false);
+    expect(API_ROUTES.has("/api/catalogue-quotes-service/bulkUpload")).toBe(false);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);
     expect(API_ROUTES.has("/api/vendor-service/getApplicationUploadUrl")).toBe(false);
@@ -212,6 +229,32 @@ describe("pages", () => {
   it("sends / to the browser's language", async () => {
     expect((await run(req("/", { lang: "fr-CA,fr;q=0.9" }))).headers.get("location")).toBe("/fr");
     expect((await run(req("/"))).headers.get("location")).toBe("/en");
+  });
+
+  it("sends the way back from Stripe to the bank page, in the language it was left in", async () => {
+    const to = async (path: string, init: { cookie?: string; lang?: string } = {}) => {
+      const res = await run(req(path, init));
+      expect(res.status, path).toBe(303);
+      expect(res.headers.getSetCookie()).toEqual([]);
+      return res.headers.get("location");
+    };
+    const fr = { cookie: "__Host-vp-lang=fr", lang: "en-CA" };
+    expect(await to("/settings/payouts?done=1", fr)).toBe("/fr/settings/payouts?done=1");
+    expect(await to("/settings/payouts/?refresh=1", fr)).toBe("/fr/settings/payouts?refresh=1");
+    expect(await to("/settings/payouts", fr)).toBe("/fr/settings/payouts");
+    // No language kept, or none of ours: the browser's.
+    expect(await to("/settings/payouts?done=1", { lang: "fr-CA" })).toBe(
+      "/fr/settings/payouts?done=1",
+    );
+    const other = { cookie: "__Host-vp-lang=//evil.example" };
+    expect(await to("/settings/payouts?done=1", other)).toBe("/en/settings/payouts?done=1");
+    // Only the two answers the wallet asks Stripe for go on.
+    for (const query of ["?done=2", "?done=1%26x", "?next=//evil.example", "?done="]) {
+      expect(await to(`/settings/payouts${query}`, fr), query).toBe("/fr/settings/payouts");
+    }
+    expect(await to("/settings/payouts?x=1&done=1&refresh=1", fr)).toBe(
+      "/fr/settings/payouts?done=1",
+    );
   });
 
   it("sends a signed-out visit to sign-in, saying why when a session lapsed here", async () => {

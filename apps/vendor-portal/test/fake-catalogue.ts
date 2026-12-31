@@ -1,18 +1,14 @@
-import { catalogueQuotesMethods } from "@heydovo/contracts";
+import { ERROR_CODES, catalogueQuotesMethods } from "@heydovo/contracts";
 
-import type { ProductRow } from "../src/lib/catalogue";
 import type { Answer } from "../src/lib/client";
-import { readCsv } from "../src/lib/import-csv";
-import type { Item } from "../src/lib/import-items";
-import type { Progress } from "../src/lib/import-publish";
 
 /**
- * A small stand-in for catalogue-quotes-service that keeps the rules "Add many at once" stands on
- * (its src/bulk.ts and src/catalogue.ts; test/fake-catalogue.test.ts holds it to them): a file
- * lands whole or not at all, its rows are checked before its key is looked at, a key's first answer
- * is replayed and refused to other rows, an update changes what the file names and clears what it
- * leaves empty, and the list is the newest change first. For the unit tests and the browser suite
- * without a backend (e2e/import.spec.ts); the real one is in e2e-real/import.spec.ts.
+ * catalogue-quotes-service for the tests of "Add many at once", without its Worker and Postgres:
+ * the service's own handlers, over the in-memory store its unit tests use
+ * (services/catalogue-quotes-service/test/helpers.ts), so its keys, its states and its checks are
+ * the real ones and cannot drift from what the page is tested on. A call's answer can be lost,
+ * refused or held back on purpose (`odd`). The real Worker, gateway and Postgres are in
+ * e2e-real/import.spec.ts.
  */
 export const AT = "0190c5a0-0000-7000-8000-0000000000a1";
 export const idOf = (n: number): string => `0190c5a0-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -20,123 +16,113 @@ export const no = (status: number, code: string): Answer => ({ ok: false, status
 /** The connection dropped. */
 export const LOST = no(0, "UNAVAILABLE");
 
-/** An item as a plain row of a file makes it. */
-export const itemWith = (change: Partial<Item> = {}): Item => ({
-  id: 2,
-  name: "Rice",
-  size: "",
-  price: "12.99",
-  said: "",
-  description: "",
-  brand: "",
-  tax: "grocery",
-  isOut: false,
-  is: "",
-  isNot: [],
-  isShown: false,
-  was: "",
-  ...change,
-});
-
-export interface Held extends ProductRow {
-  taxCategory: string;
-  category: string;
+/** A product as the service's store holds it; only what these tests read. */
+export interface Held {
+  id: string;
+  locationId: string;
+  name: string;
   description?: string | undefined;
+  category: string;
   brand?: string | undefined;
-  updatedAt: string;
+  sizeLabel?: string | undefined;
+  priceCents: number;
+  salePriceCents?: number | undefined;
+  taxCategory: string;
+  inStock: boolean;
+  stockQty?: number | undefined;
+  active: boolean;
+  updatedAt: Date;
 }
-interface RowError {
-  row: number;
-  field?: string;
-  message: string;
-}
+type Body = Record<string, unknown>;
 
-const REQUIRED = ["name", "category", "priceCents", "taxCategory", "inStock"];
-const { listVendorProducts, upsertProduct, bulkUpload } = catalogueQuotesMethods;
-const SHAPE = upsertProduct.input.shape as unknown as Record<
-  string,
-  { safeParse: (value: unknown) => { success: boolean; data?: unknown } }
->;
-const isColumn = (name: string): boolean => name in SHAPE && name !== "actor";
-
-/** The rows as their fields, or what is wrong with them, as the service reads a file. */
-function readRows(csv: string[][]): { rows: Record<string, unknown>[]; errors: RowError[] } {
-  const [names = [], ...body] = csv;
-  const errors: RowError[] = [
-    ...names
-      .filter((field) => !isColumn(field))
-      .map((field) => ({ row: 1, field, message: "unknown column" })),
-    ...REQUIRED.filter((field) => !names.includes(field)).map((field) => ({
-      ...{ row: 1, field, message: "missing column" },
-    })),
-  ];
-  if (errors.length > 0) return { rows: [], errors };
-  const rows = body.map((cells, i) => {
-    const row = i + 2;
-    const fields: Record<string, unknown> = {};
-    if (cells.length !== names.length) {
-      errors.push({ row, message: "wrong number of columns" });
-      return fields;
-    }
-    names.forEach((field, c) => {
-      const text = (cells[c] ?? "").trim();
-      const value = /Cents$|Qty$/.test(field)
-        ? Number(/^\d{1,9}$/.test(text) ? text : Number.NaN)
-        : field === "inStock" || field === "active"
-          ? { true: true, false: false }[text]
-          : text;
-      const isFine = text === "" ? !REQUIRED.includes(field) : SHAPE[field]?.safeParse(value);
-      if (isFine === false || (typeof isFine === "object" && !isFine.success))
-        errors.push({ row, field, message: "invalid" });
-      fields[field] = text === "" ? undefined : value;
-    });
-    // One the service does not take, for whatever reason it has.
-    if (typeof fields["name"] === "string" && fields["name"].includes("refused"))
-      errors.push({ row, field: "name", message: "invalid" });
-    return fields;
-  });
-  return { rows, errors };
+/** What is used of the service's test helpers. */
+interface Backend {
+  h: Record<string, (input: Body, meta: { correlationId: string }) => Promise<unknown>>;
+  memory: {
+    state: { products: Held[]; mistaken: { word: string; itemName: string; staffId: string }[] };
+    seed: (change: (state: { products: Held[] }) => void) => void;
+  };
+  addVendor: (vendor: Body) => { vendorId: string };
+  actorOf: (vendor: { vendorId: string }, over?: Body) => { id: string };
+  now: () => number;
+  advance: (ms: number) => void;
 }
 
-export function service(start: Partial<Held>[] = []) {
+/**
+ * Loaded by its address, not by name: the other service's files are checked by its own typecheck,
+ * under the Workers' types, not by this one's.
+ */
+const HELPERS = new URL(
+  "../../../services/catalogue-quotes-service/test/helpers.ts",
+  import.meta.url,
+).href;
+
+export async function service(
+  start: Partial<Held>[] = [],
+  {
+    words,
+    locations = [AT],
+  }: {
+    /** A list of words made up for the test: the service's own is empty until the owner has one. */
+    words?: { words: string[]; safe: string[] };
+    locations?: string[];
+  } = {},
+) {
+  const { setup } = (await import(/* @vite-ignore */ HELPERS)) as {
+    setup: (options: object) => Backend;
+  };
+  const back = setup(words === undefined ? {} : { restricted: words });
+  const [locationId, ...otherLocationIds] = locations;
+  const vendor = back.addVendor({ kind: "product", locationId, otherLocationIds });
+  const owner = back.actorOf(vendor);
   let nextId = 0;
-  let clock = 0;
-  const now = (): string => {
-    clock += 1;
-    return new Date(Date.UTC(2026, 11, 1) + clock).toISOString();
-  };
-  const add = (change: Partial<Held>): Held => {
-    nextId += 1;
-    return {
-      id: idOf(nextId),
-      locationId: AT,
-      name: "Rice",
-      sizeLabel: undefined,
-      priceCents: 1299,
-      salePriceCents: undefined,
-      inStock: true,
-      imageKey: undefined,
-      active: true,
-      taxCategory: "grocery",
-      category: "groceries",
-      updatedAt: now(),
-      ...change,
-    };
-  };
+
   const store = {
-    rows: start.map(add),
-    keyed: new Map<string, { csv: string; body: unknown }>(),
-    calls: [] as { method: string; body: Record<string, unknown>; csv?: string[][] }[],
+    calls: [] as { method: string; body: Body }[],
     waits: [] as number[],
     /** Answers a call instead of the service, or after it ("lost": it landed, nobody heard). */
     odd: (_method: string, _n: number): Answer | "lost" | undefined => undefined,
-    kept: undefined as Progress | undefined,
-    writes: () => store.calls.filter(({ method }) => method === "bulkUpload"),
-    /** Somebody changes one, or adds one, by hand. */
-    touch: (row: Held | undefined, change: Partial<Held> = {}): void => {
-      if (row !== undefined) Object.assign(row, change, { updatedAt: now() });
+    /** Who is asking: another member of the store's team, say. */
+    actor: owner,
+    actorOf: (over: Body) => back.actorOf(vendor, over),
+    /** The store's products, in the order they came. */
+    get rows(): Held[] {
+      return back.memory.state.products;
     },
-    add: (change: Partial<Held>): void => void store.rows.push(add(change)),
+    /** Who said which word is a mistake. */
+    get mistaken() {
+      return back.memory.state.mistaken;
+    },
+    advance: back.advance,
+    of: (method: string) => store.calls.filter((call) => call.method === method),
+    /** What the service answers somebody else: not among the page's calls, and never odd. */
+    answer: async (method: string, body: Body): Promise<unknown> => {
+      const answer = await answerTo(method, body);
+      if (!answer.ok) throw new Error(answer.code);
+      return answer.body;
+    },
+    row: (name: string): Held | undefined => store.rows.find((one) => one.name === name),
+    /** Somebody changes one, or adds one, by hand. */
+    touch: (name: string, change: Partial<Held>): void => {
+      back.advance(1);
+      back.memory.seed(({ products }) => {
+        for (const one of products)
+          if (one.name === name) Object.assign(one, change, { updatedAt: new Date(back.now()) });
+      });
+    },
+    add: (change: Partial<Held>): void => {
+      back.advance(1);
+      nextId += 1;
+      const at = new Date(back.now());
+      back.memory.seed(({ products }) => {
+        products.push({
+          ...{ id: idOf(nextId), vendorId: vendor.vendorId, locationId: locationId ?? AT },
+          ...{ name: "Rice", category: "groceries", priceCents: 1299, taxCategory: "grocery" },
+          ...{ inStock: true, active: true, imageKeys: ["k"], createdAt: at, updatedAt: at },
+          ...change,
+        });
+      });
+    },
     door: {
       newKey: () => crypto.randomUUID(),
       wait: (ms: number) => {
@@ -145,94 +131,41 @@ export function service(start: Partial<Held>[] = []) {
       },
       post: (path: string, body: unknown): Promise<Answer> => {
         const method = path.slice(path.lastIndexOf("/") + 1);
-        const call = { method, body: body as Record<string, unknown> };
-        store.calls.push(call);
-        const n = store.calls.filter((c) => c.method === method).length;
-        const odd = store.odd(method, n);
+        // As it travels: what is undefined is left out.
+        const sent = JSON.parse(JSON.stringify(body)) as Body;
+        store.calls.push({ method, body: sent });
+        const odd = store.odd(method, store.of(method).length);
         if (odd !== undefined && odd !== "lost") return Promise.resolve(odd);
-        const answer = answerTo(method, call);
-        return Promise.resolve(odd === "lost" ? LOST : answer);
+        const answer = next.then(() => answerTo(method, sent));
+        next = answer;
+        return odd === "lost" ? answer.then(() => LOST) : answer;
       },
     },
   };
-  const ok = (body: unknown): Answer => ({ ok: true, status: 200, body });
+  /** One after the other, as the locks of the real one have two calls for one import run. */
+  let next: Promise<unknown> = Promise.resolve();
 
-  function answerTo(
-    method: string,
-    call: { body: Record<string, unknown>; csv?: string[][] },
-  ): Answer {
-    const { body } = call;
-    if (method === "listVendorProducts") {
-      const { limit, cursor } = body["page"] as { limit: number; cursor?: string };
-      const at = body["locationId"];
-      const keyOf = (row: Held): string => `${row.updatedAt}|${row.id}`;
-      const all = store.rows
-        .filter((row) => at === undefined || row.locationId === at)
-        .sort((a, b) => (keyOf(a) < keyOf(b) ? 1 : -1))
-        .filter((row) => cursor === undefined || keyOf(row) < cursor);
-      const last = all[limit - 1];
-      // What the contract does not name (a tax type) does not leave the service. Nor does the brand,
-      // which it names since D-241 and the service does not answer in this list yet.
-      return ok(
-        JSON.parse(
-          JSON.stringify(
-            listVendorProducts.output.parse({
-              items: all.slice(0, limit).map(({ id, imageKey: _, brand: _brand, ...row }) => ({
-                productId: id,
-                ...row,
-              })),
-              ...(all.length > limit && last !== undefined ? { nextCursor: keyOf(last) } : {}),
-            }),
-          ),
-        ),
+  async function answerTo(method: string, body: Body): Promise<Answer> {
+    back.advance(1);
+    // The gateway takes a body that names no actor, and says who it is from the session.
+    if (!(method in catalogueQuotesMethods) || "actor" in body) return no(404, "NOT_FOUND");
+    const handle = back.h[method];
+    if (handle === undefined) return no(404, "NOT_FOUND");
+    try {
+      const answer = await handle(
+        { actor: store.actor, ...body },
+        { correlationId: crypto.randomUUID() },
       );
+      return { ok: true, status: 200, body: JSON.parse(JSON.stringify(answer)) };
+    } catch (error) {
+      const { code } = error as { code?: string };
+      const known = Object.entries(ERROR_CODES).find(([name]) => name === code);
+      if (known === undefined) throw error;
+      return no(known[1], known[0]);
     }
-    if (method === "getVendorProduct") {
-      const row = store.rows.find(({ id }) => id === body["productId"]);
-      if (row === undefined) return no(404, "NOT_FOUND");
-      const { id, imageKey: _, ...rest } = row;
-      return ok({ productId: id, imageKeys: ["k"], ...rest });
-    }
-    // The contract's own input, with the actor the gateway adds.
-    const input = bulkUpload.input.omit({ actor: true }).parse(body);
-    const bytes = Uint8Array.from(atob(input.contentBase64), (c) => c.charCodeAt(0));
-    const read = readCsv(bytes);
-    if (!read.ok) throw new Error(read.problem);
-    const csv = read.records.map(({ cells }) => cells);
-    call.csv = csv;
-    const failed = (errors: RowError[]): Answer =>
-      ok({ applied: false, created: 0, updated: 0, errors });
-
-    const { rows, errors } = readRows(csv);
-    if (errors.length > 0) return failed(errors);
-    const was = store.keyed.get(input.idempotencyKey);
-    if (was !== undefined)
-      return was.csv === input.contentBase64 ? ok(was.body) : no(409, "IDEMPOTENCY_KEY_REUSED");
-
-    const writes: (() => void)[] = [];
-    let created = 0;
-    for (const [i, { productId, ...fields }] of rows.entries()) {
-      const change = fields as Partial<Held>;
-      if (productId === undefined) {
-        created += 1;
-        writes.push(() => {
-          store.add({ ...change, locationId: input.locationId });
-        });
-        continue;
-      }
-      const row = store.rows.find(({ id }) => id === productId);
-      if (row === undefined) return no(404, "NOT_FOUND");
-      if ((row.salePriceCents ?? 0) >= (change.priceCents ?? 0))
-        return failed([{ row: i + 2, field: "priceCents", message: "must be above the sale" }]);
-      writes.push(() => {
-        store.touch(row, change);
-      });
-    }
-    for (const write of writes) write();
-    const done = { applied: true, created, updated: rows.length - created, errors: [] };
-    store.keyed.set(input.idempotencyKey, { csv: input.contentBase64, body: done });
-    return ok(done);
   }
+
+  for (const one of start) store.add(one);
   return store;
 }
-export type Service = ReturnType<typeof service>;
+export type Service = Awaited<ReturnType<typeof service>>;

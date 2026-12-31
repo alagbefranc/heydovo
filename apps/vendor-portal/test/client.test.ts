@@ -25,6 +25,25 @@ describe("refusalOf: a refusal's code and the id support can find it by", () => 
   });
 });
 
+describe("a refusal that says when to come back", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("gives the page the seconds, and nothing when the header is missing or not a number", async () => {
+    const refusal = async (headers: HeadersInit): Promise<unknown> => {
+      const body = { error: { code: "TOO_MANY_CODES", requestId: "r-1" } };
+      vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body, { status: 429, headers })));
+      return post("/auth/step-up");
+    };
+    const plain = { ok: false, status: 429, code: "TOO_MANY_CODES", requestId: "r-1" };
+    expect(await refusal({ "retry-after": "3600" })).toEqual({ ...plain, retryAfterS: 3_600 });
+    for (const odd of ["", "soon", "-5", "1.5", "9".repeat(9), "Fri, 25 Dec 2026 18:00:00 GMT"])
+      expect(await refusal({ "retry-after": odd }), odd).toEqual(plain);
+    expect(await refusal({})).toEqual(plain);
+  });
+});
+
 describe("dropCalls: signing out leaves no call on its way (a late reply could set cookies again)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -16,19 +16,29 @@
        Idempotent: a row already there is never changed; a re-run adds only what is missing (and
        the slots of days not yet seeded). Nothing is seeded in user-service: its served-area check
        is a stand-in that fails closed until admin-service exists (docs/PENDING.md).
+  owner  makes a real sign-in the sample grocer's owner (D-258), so a person can run that store in
+       the vendor portal: the one confirmed sign-in with a working authenticator, made on the day
+       given (UTC), that has no store and is not Hey Dovo staff.
+       As vendor-service does when someone applies: the owner's staff row and `vendor.updated` in its
+       outbox (auth-security's staff index and status cache follow from the event), and the store in
+       the sign-in's `app_metadata`, all in one transaction. Stops when no sign-in or more than one
+       fits, and does nothing when the store has an owner. Prints no id and no address.
 
 Refuses anything but the staging project (ref below) over verified TLS, before connecting.
 Credentials only from the environment: PGHOST (the session pooler), PGUSER
 (postgres.<staging ref>), PGPASSWORD, PGSSLMODE=verify-full, PGSSLROOTCERT. Prints counts only.
 delivery-service's `settings:v1` is not seeded here: Terraform writes it (infra/CLAUDE.md, KV).
 
-  python3 scripts/staging-seed.py db     (.github/workflows/staging-seed.yml runs it)
+  python3 scripts/staging-seed.py db     (.github/workflows/staging-seed.yml runs both)
+  python3 scripts/staging-seed.py owner --signed-up 2026-12-10
 """
 import argparse
+import datetime
 import os
 import re
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # heydovo-staging; not secret (it is part of every URL of the project).
@@ -120,6 +130,7 @@ STATEMENTS = [
     ("vendor-service", "HOURS_INSERT_SQL"),
     ("vendor-service", "DOCUMENT_INSERT_SQL"),
     ("vendor-service", "DOCUMENT_SAVE_SQL"),
+    ("vendor-service", "STAFF_INSERT_SQL"),
     ("catalogue-quotes-service", "VENDOR_STATUS_SET_SQL"),
     ("catalogue-quotes-service", "PRODUCT_INSERT_SQL"),
     ("catalogue-quotes-service", "SERVICE_INSERT_SQL"),
@@ -318,6 +329,85 @@ def seed_database() -> list[str]:
             if re.fullmatch(r"(vendors|free slots|products|services) \d+", line)]
 
 
+def uuid7() -> str:
+    """A new id in the shape the services make (version 7)."""
+    rand = int.from_bytes(os.urandom(10), "big")
+    value = (int(time.time() * 1000) << 80 | 7 << 76 | (rand >> 68 & 0xFFF) << 64
+             | 2 << 62 | rand & (1 << 62) - 1)
+    return re.sub(r"(.{8})(.{4})(.{4})(.{4})(.{12})", r"\1-\2-\3-\4-\5", f"{value:032x}")
+
+
+def owners_sql() -> str:
+    return "\n".join([
+        *runtime_role("svc_vendor_app"), actor("system"),
+        f"select 'owners ' || count(*) from vendors.vendor_staff where vendor_id = {lit(GROCER['id'])}"
+        " and role = 'owner';",
+        "commit;",
+    ]) + "\n"
+
+
+def sign_in_sql(day: str) -> str:
+    """Supabase Auth's own tables, so as the login: no service role may read them. A person who has
+    finished signing up (a confirmed address, a working authenticator, neither banned nor deleted),
+    with no store, and not Hey Dovo's own staff, whom a store's claim would lock out (D-080)."""
+    return ("select u.id from auth.users u where u.email_confirmed_at is not null"
+            f" and (u.created_at at time zone 'UTC')::date = date {lit(day)}"
+            " and u.deleted_at is null and u.banned_until is null and not u.is_anonymous"
+            " and not coalesce(u.raw_app_meta_data, '{}') ? 'vendor_ids'"
+            " and exists (select 1 from auth.mfa_factors f where f.user_id = u.id"
+            " and f.factor_type = 'totp' and f.status = 'verified')"
+            " and not exists (select 1 from authsec.staff_roles r where r.auth_user_id = u.id)"
+            " order by u.id limit 2;\n")
+
+
+def link_owner_sql(sign_in: str) -> str:
+    """What vendor-service writes for a new store's owner (src/system.ts `apply`), in one
+    transaction: the row and the event as its runtime role, then the sign-in as the login."""
+    staff, event, vendor = uuid7(), uuid7(), GROCER["id"]
+    return "\n".join([
+        # An error is its code alone: its detail would name the sign-in in a public log.
+        "\\set VERBOSITY sqlstate",
+        *runtime_role("svc_vendor_app"),
+        *prepare("vendor-service", ["STAFF_INSERT_SQL"]),
+        actor("system"),
+        execute("staff_insert", staff, vendor, sign_in, "owner", Raw("'{}'"), NOW),
+        "insert into vendors.outbox (id, type, envelope)"
+        f" values ({lit(event)}, 'vendor.updated', jsonb_build_object("
+        f"'id', {lit(event)}, 'type', 'vendor.updated', 'version', 1,"
+        " 'occurredAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),"
+        f" 'correlationId', {lit(uuid7())}, 'idempotencyKey', {lit(f'seed-owner:{event}')},"
+        " 'actor', jsonb_build_object('kind', 'system'),"
+        f" 'data', jsonb_build_object('vendorId', {lit(vendor)}, 'kind', {lit(GROCER['kind'])},"
+        " 'status', 'approved', 'changedFields', jsonb_build_array('staff'),"
+        f" 'staff', jsonb_build_array(jsonb_build_object('staffId', {lit(staff)},"
+        f" 'authUserId', {lit(sign_in)}, 'role', 'owner', 'active', true, 'phoneVerified', false)))));",
+        "deallocate all;",
+        "reset role;",
+        "do $$ begin update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}')"
+        f" || jsonb_build_object('vendor_ids', jsonb_build_array({lit(vendor)}), 'vendor_role', 'owner')"
+        f" where id = {lit(sign_in)} and not coalesce(raw_app_meta_data, '{{}}') ? 'vendor_ids';"
+        " if not found then raise exception 'seed: the sign-in changed meanwhile'; end if; end $$;",
+        "commit;",
+    ]) + "\n"
+
+
+def link_owner(day: str) -> str:
+    """Links the sign-in made on `day` to the sample grocer. Called by main() only after the
+    staging check; scripts/check-staging-seed.py calls it on a throwaway database."""
+    # The one line that counts: setting the actor prints lines of its own.
+    owners = re.findall(r"(?m)^owners (\d+)$", psql(owners_sql()))
+    if owners == ["1"]:
+        return "owner already there"
+    if owners != ["0"]:
+        raise SystemExit("Stopped: the store's owner could not be read; nothing was changed")
+    found = psql(sign_in_sql(day)).split()
+    if len(found) != 1 or not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", found[0]):
+        raise SystemExit(f"Stopped: {'more than one' if len(found) > 1 else 'no'} sign-in fits;"
+                         " nothing was changed")
+    psql(link_owner_sql(found[0]))
+    return "owner linked"
+
+
 def require_staging(env) -> None:
     """Stops unless the libpq variables name the staging project over verified TLS, with the
     password from the environment. Nothing is connected to before this passes."""
@@ -340,9 +430,16 @@ def require_staging(env) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="The staging seed (D-139)")
-    parser.add_argument("part", choices=["db"])
+    parser.add_argument("part", choices=["db", "owner"])
+    parser.add_argument("--signed-up", type=datetime.date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="owner: the day (UTC) the owner's sign-in was made")
     args = parser.parse_args(argv)
+    if (args.part == "owner") != (args.signed_up is not None):
+        parser.error("--signed-up goes with owner, and owner needs it")
     require_staging(os.environ)
+    if args.part == "owner":
+        print(link_owner(args.signed_up.isoformat()))
+        return 0
     for line in seed_database():
         print(line)
     return 0

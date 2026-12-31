@@ -38,7 +38,7 @@ const METHODS: Record<string, string> = {
   "order-booking-service":
     "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink getFinalQuoteLink getFinalQuote answerFinalQuote",
   "wallet-payments-service":
-    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
+    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink getPayoutSetup closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
   "messaging-gateway": "lookupNumber relayModel sendOneTimeCode readMenuPage",
   "notification-service":
     "sendSecurityCode sendEmailConfirm sendClientLink savePushSubscription deletePushSubscription getPreferences setPreference",
@@ -77,9 +77,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("204 RPC methods across 13 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(204);
-    expect(ALL_METHODS).toHaveLength(204);
+  it("205 RPC methods across 13 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(205);
+    expect(ALL_METHODS).toHaveLength(205);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

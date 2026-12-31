@@ -38,6 +38,15 @@ const en = {
   lostDevice:
     "Lost your phone or authenticator? Support checks it's you before two-step sign-in is reset. Write to",
 
+  // A fresh code while signed in (D-249), over the page that needs it
+  stepUpTitle: "Confirm it's you",
+  stepUpBody: "You're signed in, but this step needs a fresh code from your authenticator app.",
+  stepUpBusy:
+    "Something from your portal is still being sent. Let it finish, then enter the newest code.",
+  stepUpFailed: "We couldn't check that code. Enter the newest one to try again.",
+  stepUpPaused: "Too many wrong codes. You're still signed in, and after {time} you can try again.",
+  stepUpCancel: "Cancel",
+
   // Sign up (D-023, D-203): the email, a password, the emailed code, the authenticator app
   signUpLead: "New to Hey Dovo?",
   signUpLink: "Create your store account",
@@ -80,6 +89,8 @@ const en = {
   errEmailCode: "That code didn't work. Enter the one in our newest email, or send a new code.",
   errEmailCodeFormat: "Enter the 6 digits from our email.",
   errCaptchaSignUp: "We couldn't confirm you're a person. Try again.",
+  askSignUp: "One quick check: tick the box to create your account.",
+  askResend: "One quick check: tick the box to get your new code.",
   errSignUpUnavailable: "We can't create your account right now. Try again in a minute.",
 
   // Refusals
@@ -91,6 +102,8 @@ const en = {
   errEmailFormat: "That doesn't look like an email address. Check it and try again.",
   errPassword: "Enter your password.",
   errCaptcha: "We couldn't confirm this sign-in came from a person. Try again.",
+  askSignIn: "One quick check: tick the box to finish signing in.",
+  errCaptchaSilent: "A content or ad blocker, or a weak connection, can cause this.",
   errRateLimited: "Too many tries. Wait a few minutes, then try again.",
   errUnavailable: "We can't check your sign-in right now. Try again in a minute.",
   errNoFactor:
@@ -314,6 +327,7 @@ const en = {
   errPostalCode: "Enter a postal code like R3C 1A1.",
   errApplyFields: "Something in the form didn't go through. Check each field and try again.",
   errApplyCaptcha: "We couldn't confirm this came from a person. Try again.",
+  askApply: "One quick check: tick the box to send us your business details.",
   errApplyConflict:
     "This sign-in already belongs to another store. Apply with a different email, or write to {email}.",
   errApplyUnavailable: "We couldn't send this right now. Nothing was lost: try again in a minute.",
@@ -399,6 +413,27 @@ const en = {
   payoutsSoonBody:
     "We'll tell you here when you can connect your bank. Finish the other steps now.",
   payoutsButton: "Continue to Stripe",
+  // The bank page (D-255): what the page knows is only that the person came back, never more.
+  bankTitle: "Bank account",
+  bankLead: "Where we send the money you earn.",
+  payoutsSetUp: "Set it up on Stripe",
+  payoutsStripeOnly: "You give them to Stripe, not to us.",
+  payoutsBackTitle: "You're back from Stripe",
+  payoutsBackBody:
+    "If Stripe still needs something from you, its page says so. You can open it again to finish.",
+  payoutsAgain: "Open Stripe again",
+  payoutsExpiredTitle: "That Stripe page has expired",
+  payoutsExpiredBody: "Open a new one to carry on.",
+  payoutsOwnerTitle: "Only the store's owner can set this up",
+  payoutsOwnerBody: "Ask them to sign in and open this page.",
+  payoutsClosedTitle: "This store is closed",
+  payoutsClosedBody:
+    "The store's bank account can't be changed here. Write to {email} if you have questions.",
+  payoutsOpening: "Loading your bank account page",
+  errPayoutsOwner: "This sign-in can't change where the store is paid. Only the store's owner can.",
+  errPayoutsOpen: "We couldn't open Stripe right now. Try again in a minute.",
+  errPayoutsRefused: "We can't open Stripe for this store right now.",
+  errPayoutsHelp: "If it keeps happening, write to {email} and give us this reference:",
   licenceTitle: "Send your licence",
   licenceLede:
     "A photo or PDF of your liability insurance, and of any licence or certificate you hold. We look at them when we review your business.",
@@ -482,6 +517,16 @@ const fr: Messages = {
   otherAccount: "Utiliser un autre compte",
   lostDevice: `Téléphone ou application d'authentification perdu${NBSP}? Le soutien confirme votre identité avant de réinitialiser la connexion en deux étapes. Écrivez à`,
 
+  stepUpTitle: "Confirmez votre identité",
+  stepUpBody:
+    "Vous êtes connecté, mais cette étape demande un nouveau code de votre application d'authentification.",
+  stepUpBusy:
+    "Un envoi est encore en cours dans votre portail. Laissez-le se terminer, puis entrez le code le plus récent.",
+  stepUpFailed: "Nous n'avons pas pu vérifier ce code. Entrez le plus récent pour réessayer.",
+  stepUpPaused:
+    "Trop de codes erronés. Vous êtes toujours connecté, et après {time} vous pourrez réessayer.",
+  stepUpCancel: "Annuler",
+
   signUpLead: `Nouveau sur Hey Dovo${NBSP}?`,
   signUpLink: "Créez le compte de votre commerce",
   signUpTitle: "Ouvrez votre commerce sur Hey Dovo",
@@ -521,6 +566,8 @@ const fr: Messages = {
     "Ce code n'a pas fonctionné. Entrez celui de notre courriel le plus récent, ou envoyez un nouveau code.",
   errEmailCodeFormat: "Entrez les 6 chiffres de notre courriel.",
   errCaptchaSignUp: "Nous n'avons pas pu confirmer que vous êtes une personne. Réessayez.",
+  askSignUp: "Petite vérification\u00a0: cochez la case pour créer votre compte.",
+  askResend: "Petite vérification\u00a0: cochez la case pour recevoir un nouveau code.",
   errSignUpUnavailable:
     "Nous ne pouvons pas créer votre compte pour le moment. Réessayez dans une minute.",
 
@@ -533,6 +580,9 @@ const fr: Messages = {
   errEmailFormat: "Cette adresse courriel semble incomplète. Vérifiez-la et réessayez.",
   errPassword: "Entrez votre mot de passe.",
   errCaptcha: "Nous n'avons pas pu confirmer que cette connexion vient d'une personne. Réessayez.",
+  askSignIn: "Petite vérification\u00a0: cochez la case pour terminer la connexion.",
+  errCaptchaSilent:
+    "Un bloqueur de contenu ou de publicités, ou une connexion faible, peut en être la cause.",
   errRateLimited: "Trop d'essais. Attendez quelques minutes, puis réessayez.",
   errUnavailable:
     "Nous ne pouvons pas vérifier votre connexion pour le moment. Réessayez dans une minute.",
@@ -751,6 +801,8 @@ const fr: Messages = {
   errApplyFields: "Une partie du formulaire n'est pas passée. Vérifiez chaque champ et réessayez.",
   errApplyCaptcha:
     "Nous n'avons pas pu confirmer que cette demande vient d'une personne. Réessayez.",
+  askApply:
+    "Petite vérification\u00a0: cochez la case pour nous envoyer les renseignements sur votre entreprise.",
   errApplyConflict:
     "Cette connexion appartient déjà à un autre commerce. Faites votre demande avec un autre courriel, ou écrivez à {email}.",
   errApplyUnavailable: `Nous n'avons pas pu l'envoyer pour le moment. Rien n'est perdu${NBSP}: réessayez dans une minute.`,
@@ -834,6 +886,27 @@ const fr: Messages = {
   payoutsSoonBody:
     "Nous vous le dirons ici quand vous pourrez relier votre banque. Terminez les autres étapes dès maintenant.",
   payoutsButton: "Continuer vers Stripe",
+  bankTitle: "Compte bancaire",
+  bankLead: "Où nous versons l'argent que vous gagnez.",
+  payoutsSetUp: "Configurez-le sur Stripe",
+  payoutsStripeOnly: "Vous les donnez à Stripe, pas à nous.",
+  payoutsBackTitle: "Vous êtes de retour de Stripe",
+  payoutsBackBody:
+    "S'il manque encore quelque chose à Stripe, sa page vous le dit. Vous pouvez la rouvrir pour terminer.",
+  payoutsAgain: "Rouvrir Stripe",
+  payoutsExpiredTitle: "Cette page de Stripe a expiré",
+  payoutsExpiredBody: "Ouvrez-en une nouvelle pour continuer.",
+  payoutsOwnerTitle: "Seul le propriétaire du commerce peut configurer les versements",
+  payoutsOwnerBody: "Demandez-lui de se connecter et d'ouvrir cette page.",
+  payoutsClosedTitle: "Ce commerce est fermé",
+  payoutsClosedBody:
+    "Le compte bancaire du commerce ne peut pas être modifié ici. Écrivez à {email} si vous avez des questions.",
+  payoutsOpening: "Chargement de la page du compte bancaire",
+  errPayoutsOwner:
+    "Cette connexion ne permet pas de changer où le commerce est payé. Seul le propriétaire du commerce peut le faire.",
+  errPayoutsOpen: "Impossible d'ouvrir Stripe pour le moment. Réessayez dans une minute.",
+  errPayoutsRefused: "Impossible d'ouvrir Stripe pour ce commerce pour le moment.",
+  errPayoutsHelp: `Si cela se reproduit, écrivez à {email} et donnez-nous cette référence${NBSP}:`,
   licenceTitle: "Envoyez votre permis",
   licenceLede:
     "Une photo ou un PDF de votre assurance responsabilité, et de tout permis ou certificat que vous détenez. Nous les regardons quand nous examinons votre entreprise.",

@@ -27,6 +27,7 @@ const nextConfig: NextConfig = {
     HEYDOVO_BUILD_ENVIRONMENT: environment ?? "",
     // Kept in the build's output too, where scripts/build-stamp.mjs reads it for the Worker.
     NEXT_PUBLIC_VP_EARNINGS_ENABLED: process.env["NEXT_PUBLIC_VP_EARNINGS_ENABLED"] ?? "",
+    NEXT_PUBLIC_VP_PAYOUTS_ENABLED: process.env["NEXT_PUBLIC_VP_PAYOUTS_ENABLED"] ?? "",
   },
   transpilePackages: ["@heydovo/ui"],
   turbopack: { root: workspaceRoot },

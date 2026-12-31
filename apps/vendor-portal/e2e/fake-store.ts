@@ -3,26 +3,46 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { COOKIES } from "../src/worker/session";
 import { AT, type Held, type Service, service } from "../test/fake-catalogue";
 
+/** What is the catalogue's to answer; anything else the pages ask for is an empty list. */
+const CATALOGUE =
+  /\/(?:listVendorProducts|getVendorProduct|upsertProduct|\w+Imports?|addImportRows|saveImportItem)$/;
+
 /**
  * A signed-in store for the suite without a backend: the page is let in by the shape of its session
- * cookie, and every call it makes is answered here (test/fake-catalogue.ts keeps the catalogue's
- * rules). So an answer can be lost, refused or late on purpose; the real services are in e2e-real/.
+ * cookie, and every call it makes is answered here (test/fake-catalogue.ts runs the
+ * catalogue's own code). So an answer can be lost, refused or late on purpose; the real services are in e2e-real/.
  */
 export async function fakeStore(
   context: BrowserContext,
   {
     rows = [],
+    words,
+    shared,
     isStaff = false,
+    isOwner = false,
+    status = "approved",
     kind = "product",
     locations = [{ locationId: AT, address: { line1: "12 Main St", city: "Toronto" } }],
   }: {
     rows?: Partial<Held>[];
+    /** Words for age-restricted goods: the service's own list is empty until the owner has one. */
+    words?: { words: string[]; safe: string[] };
+    /** Another device of the store that this one already is on. */
+    shared?: Service;
     isStaff?: boolean;
+    /** What the Worker says of the owner's token (X-VP-Owner). */
+    isOwner?: boolean;
+    status?: string;
     kind?: "product" | "service";
     locations?: { locationId: string; address: { line1: string; city: string } }[];
   } = {},
 ): Promise<Service> {
-  const fake = service(rows);
+  const fake =
+    shared ??
+    (await service(rows, {
+      locations: locations.map(({ locationId }) => locationId),
+      ...(words === undefined ? {} : { words }),
+    }));
   await context.addCookies([
     {
       ...{ name: COOKIES.refresh, value: "9999999999.made-up", domain: "localhost", path: "/" },
@@ -34,8 +54,9 @@ export async function fakeStore(
     const method = pathname.slice(pathname.lastIndexOf("/") + 1);
     if (method === "getVendor") {
       await route.fulfill({
+        ...(isOwner ? { headers: { "x-vp-owner": "1" } } : {}),
         json: {
-          ...{ displayName: "Corner Market", status: "approved", kind },
+          ...{ displayName: "Corner Market", status, kind },
           categories: ["groceries"],
           createdAt: "2026-12-01T15:00:00Z",
           locations: locations.map((place) => ({
@@ -47,7 +68,7 @@ export async function fakeStore(
       });
       return;
     }
-    if (!/\/(?:listVendorProducts|getVendorProduct|bulkUpload)$/.test(pathname)) {
+    if (!CATALOGUE.test(pathname)) {
       await route.fulfill({ json: { items: [] } });
       return;
     }
@@ -69,16 +90,4 @@ export async function chooseFile(page: Page, name: string, bytes: string | Buffe
     ...{ name, mimeType: "text/csv" },
     buffer: Buffer.from(bytes),
   });
-}
-
-/** The tab as "Duplicate" makes it: its own copy of what the first one keeps. */
-export async function duplicate(page: Page): Promise<Page> {
-  const kept = await page.evaluate(() => Object.entries(window.sessionStorage));
-  const copy = await page.context().newPage();
-  await copy.addInitScript((entries: [string, string][]) => {
-    if (window.sessionStorage.length === 0)
-      for (const [key, value] of entries) window.sessionStorage.setItem(key, value);
-  }, kept);
-  await copy.goto(page.url());
-  return copy;
 }

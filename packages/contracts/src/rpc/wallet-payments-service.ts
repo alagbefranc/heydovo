@@ -599,6 +599,33 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     shape: "mixed",
   },
 
+  getPayoutSetup: {
+    kind: "read",
+    callers: [],
+    // D-256: the store's owner alone. `any` as for the link above, and as there the wallet refuses a
+    // rejected or closed store (D-248). It answers where the set-up stands and nothing of the
+    // account, so it asks for no fresh 2FA.
+    web: viaVendorSession(["owner"], { supplied: ["actor"], vendorStatus: "any" }),
+    input: z.strictObject({ actor: VendorActor }),
+    output: z.object({
+      /**
+       * `not_started`: no payout account. `action_needed`: Stripe is waiting for the owner.
+       * `in_review`: Stripe is checking, or said anything this list has no word for. `ready`: it can
+       * be paid. `blocked`: Stripe will not pay this store as it is. `unknown`: Stripe could not say
+       * just now; nothing is known to have changed.
+       */
+      state: z.enum(["not_started", "action_needed", "in_review", "ready", "blocked", "unknown"]),
+      /**
+       * Only with `action_needed`, when Stripe gives a time and nothing is past due already: the
+       * soonest of everything still open, which may be a part that waits on Stripe, not the owner.
+       */
+      dueBy: IsoUtc.optional(),
+    }),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+    note: "Read from Stripe at each call, once, kept nowhere: a Stripe that does not say is the state `unknown`, never a guess. UNAVAILABLE only for the wallet's own database. FORBIDDEN for a rejected or closed store.",
+  },
+
   closeWallet: {
     kind: "write",
     // D-156: no wallet to close (D-089); closing an account removes the saved cards (D-091 item 4).
@@ -860,6 +887,7 @@ export const WALLET_ENTRYPOINTS = {
       "listVendorPayouts",
       "getVendorEarnings",
       "createConnectOnboardingLink",
+      "getPayoutSetup",
     ],
   },
 } as const satisfies Record<

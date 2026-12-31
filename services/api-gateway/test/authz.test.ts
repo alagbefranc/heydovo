@@ -275,7 +275,7 @@ describe("vendor routes: the vendor's status (D-023, D-040, D-047)", () => {
     }
   }
 
-  it("a paused or closed vendor keeps only the five read routes and the onboarding routes", () => {
+  it("a paused or closed vendor keeps only its orders, bookings and money to read, and the set-up routes (which their services limit further)", () => {
     const open = vendorRoutes
       .filter((route) => proofOf(route, "vendor_session").vendorStatus !== "approved")
       .map((route) => route.id)
@@ -293,6 +293,7 @@ describe("vendor routes: the vendor's status (D-023, D-040, D-047)", () => {
       "vendor-service.updateProfile",
       "vendor-service.uploadDocument",
       "wallet-payments-service.createConnectOnboardingLink",
+      "wallet-payments-service.getPayoutSetup",
       "wallet-payments-service.getVendorEarnings",
       "wallet-payments-service.getVendorStatement",
       "wallet-payments-service.listVendorPayouts",

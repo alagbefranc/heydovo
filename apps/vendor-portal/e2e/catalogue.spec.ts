@@ -25,7 +25,13 @@ const ROUTES = [
   "setProductStock",
   "uploadProductImage",
   "getProductImages",
-  "bulkUpload",
+  "startImport",
+  "addImportRows",
+  "getImport",
+  "listImports",
+  "saveImportItem",
+  "publishImport",
+  "discardImport",
 ] as const;
 const origin = (baseURL: string | undefined): string =>
   new URL(baseURL ?? "http://localhost:8796").origin;
@@ -53,7 +59,11 @@ test("the catalogue's other methods are not routed from the portal", async ({
   request,
   baseURL,
 }) => {
-  for (const method of ["searchProducts", "getProducts", "getRankingWeights"]) {
+  for (const method of [
+    ...["searchProducts", "getProducts", "getRankingWeights"],
+    // No page sends a file whole, and reading photos waits for the owner's decision.
+    ...["bulkUpload", "addImportPage"],
+  ]) {
     const res = await request.post(`/api/catalogue-quotes-service/${method}`, {
       headers: { origin: origin(baseURL) },
       data: {},

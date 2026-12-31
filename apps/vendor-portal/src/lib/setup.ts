@@ -93,30 +93,38 @@ export function currentStep(steps: readonly SetupStep[]): number {
 
 /** Where a sign-in stands: on a store, an applicant, neither yet, signed out, or not known. */
 export type Standing =
-  | { kind: "store"; body: unknown }
+  /** `isOwner`: the Worker's word (src/lib/client.ts), for what only the owner is offered. */
+  | { kind: "store"; body: unknown; isOwner: boolean }
   | { kind: "application"; body: unknown }
   | { kind: "none" }
   | { kind: "ended" }
   | { kind: "failed" };
 
-type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+type Reply =
+  { ok: true; status: number; body: unknown; isOwner?: boolean } | { ok: false; status: number };
 
 /**
  * Asked before any step that needs a store (D-206), as Landing reads home: `getVendor`, and when
  * the token carries no store (403 or 404; 503 too, as local wrangler dev gives auth-security's
  * FORBIDDEN) `getApplication`, whose 404 is a sign-in that has not applied. Anything else is not
- * known, and never read as applied. `ask` is the page's `post`.
+ * known, and never read as applied. `ask` is the page's `post`; `again`, whether both refusing may
+ * only mean "not yet" (src/lib/just-applied.ts).
  */
-export async function readStanding(ask: (path: string) => Promise<Reply>): Promise<Standing> {
+export async function readStanding(
+  ask: (path: string) => Promise<Reply>,
+  again: () => Promise<boolean> = () => Promise.resolve(false),
+): Promise<Standing> {
   const vendor = await ask("/api/vendor-service/getVendor");
-  if (vendor.ok) return { kind: "store", body: vendor.body };
+  if (vendor.ok) return { kind: "store", body: vendor.body, isOwner: vendor.isOwner === true };
   if (vendor.status === 401) return { kind: "ended" };
   if (vendor.status !== 403 && vendor.status !== 404 && vendor.status !== 503)
     return { kind: "failed" };
   const application = await ask("/api/vendor-service/getApplication");
   if (application.ok) return { kind: "application", body: application.body };
   if (application.status === 401) return { kind: "ended" };
-  return { kind: application.status === 404 ? "none" : "failed" };
+  if (application.status === 404) return { kind: "none" };
+  const refused = application.status === 403 || application.status === 503;
+  return refused && (await again()) ? readStanding(ask, again) : { kind: "failed" };
 }
 
 const BEFORE = new Set<VendorStatus>(["applied", "under_review", "rejected"]);

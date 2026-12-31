@@ -119,14 +119,14 @@ describe("a cell of an Excel file, as text", () => {
     if (!read.ok) throw new Error(read.problem);
     const came = sheetOf(read.sheets[0]?.records ?? []);
     if (!came.ok) throw new Error(came.problem);
-    const items = itemsOf(came.sheet, ["name", "price", "size"], { tax: "", lang: "en" });
-    expect(items.map(({ price, said, size }) => [price, said, size])).toEqual([
-      ["14.29", "", "1.299"],
-      ["1.30", "", "0.375"],
+    const items = itemsOf(came.sheet, ["name", "price", "size"]);
+    expect(items.map(({ cents, said, size }) => [cents, said, size])).toEqual([
+      [1429, "14.289", "1.299"],
+      [130, "1.299", "0.375"],
       // Typed as a text, it can be either: asked.
-      ["", "1.299", "12.99"],
-      ["13.64", "", "1"],
-      ["", "13.6395", "1"],
+      [undefined, "1.299", "12.99"],
+      [1364, "13.6395", "1"],
+      [undefined, "13.6395", "1"],
     ]);
   });
 

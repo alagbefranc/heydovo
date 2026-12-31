@@ -23,7 +23,8 @@ describe("the table holds exactly the web-facing methods", () => {
     // D-221 (menu import; the owner, 2026-12-23): catalogue-quotes-service's startImport,
     // addImportRows, addImportPage, getImport, listImports, saveImportItem, publishImport and
     // discardImport.
-    expect(ROUTES.size).toBe(98);
+    // D-256: the wallet's getPayoutSetup.
+    expect(ROUTES.size).toBe(99);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -32,7 +33,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 98);
+    expect(internal.length).toBe(ALL_METHODS.length - 99);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });
@@ -198,6 +199,7 @@ describe("every route reaches its own method on its own web entrypoint", () => {
       ],
       VendorPortalApi: [
         "createConnectOnboardingLink",
+        "getPayoutSetup",
         "getVendorEarnings",
         "getVendorStatement",
         "listVendorPayouts",

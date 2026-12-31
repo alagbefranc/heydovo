@@ -18,7 +18,6 @@ import { CATALOGUE_TEXT, closedText } from "../lib/catalogue-i18n";
 import { post } from "../lib/client";
 import { newOrders } from "../lib/home";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
-import { dropImport } from "../lib/import-draft";
 import { IMPORT_TEXT } from "../lib/import-i18n";
 import { ordersHref } from "../lib/orders";
 import { GROUPS, type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
@@ -47,8 +46,8 @@ type StoreView =
 
 /**
  * "Add many at once": a store's own list, from its till or spreadsheet, onto Products or Menu. Three
- * steps (the file, its columns, the check), then it is saved a batch at a time. Behind its flag; the
- * owner and managers only, which the service decides.
+ * steps (the file, its columns, the check), then it is published. From the check on the list is the
+ * service's (D-242). Behind its flag; the owner and managers only, which the service decides.
  */
 export function ImportPage({ lang }: { lang: Lang }): ReactNode {
   const t = IMPORT_TEXT[lang];
@@ -58,8 +57,6 @@ export function ImportPage({ lang }: { lang: Lang }): ReactNode {
   const isLeaving = useRef(false);
   const ended = useCallback((): void => {
     isLeaving.current = true;
-    // The list is not for whoever signs in next; the sign-in page drops it too (SignInForm).
-    dropImport(window.sessionStorage);
     window.location.assign(`/${lang}/sign-in?r=ended`);
   }, [lang]);
 
@@ -193,6 +190,7 @@ function Steps({
   lang,
   listAt,
   isLeaving,
+  locations,
   ...store
 }: {
   lang: Lang;
@@ -205,7 +203,7 @@ function Steps({
   ended: () => void;
 }): ReactNode {
   const t = IMPORT_TEXT[lang];
-  const list = useImport({ lang, ...store });
+  const list = useImport(store);
   const { view } = list;
   const title = useRef<HTMLHeadingElement>(null);
 
@@ -220,9 +218,10 @@ function Steps({
     title.current?.focus({ preventScroll: true });
   }, [view.kind]);
 
-  const isSaving = view.kind === "saving";
+  /** The file's items on their way to the service, or the service's to the store's list. */
+  const isMidway = view.kind === "saving" || (view.kind === "match" && view.sent !== undefined);
   useEffect(() => {
-    if (!isSaving) return;
+    if (!isMidway) return;
     const ask = (event: BeforeUnloadEvent): void => {
       if (!isLeaving.current) event.preventDefault();
     };
@@ -230,7 +229,7 @@ function Steps({
     return () => {
       window.removeEventListener("beforeunload", ask);
     };
-  }, [isSaving, isLeaving]);
+  }, [isMidway, isLeaving]);
 
   const step = STEP[view.kind];
   const props = { lang, title, list };
@@ -250,13 +249,11 @@ function Steps({
         </div>
       )}
       {view.kind === "opening" ? <ListLoading label={CATALOGUE_TEXT[lang].loading} /> : null}
-      {view.kind === "failed" ? <Failed t={CATALOGUE_TEXT[lang]} onRetry={list.open} /> : null}
-      {view.kind === "file" ? <FileStep {...props} view={view} /> : null}
-      {view.kind === "match" ? (
-        <MatchStep {...props} view={view} locations={store.locations} />
-      ) : null}
-      {view.kind === "check" ? <CheckStep {...props} /> : null}
-      {isSaving ? <SavingStep {...props} /> : null}
+      {view.kind === "failed" ? <Failed t={CATALOGUE_TEXT[lang]} onRetry={list.openAgain} /> : null}
+      {view.kind === "file" ? <FileStep {...props} view={view} locations={locations} /> : null}
+      {view.kind === "match" ? <MatchStep {...props} view={view} locations={locations} /> : null}
+      {view.kind === "check" ? <CheckStep {...props} view={view} locations={locations} /> : null}
+      {view.kind === "saving" ? <SavingStep {...props} /> : null}
       {view.kind === "paused" ? <PausedStep {...props} view={view} /> : null}
       {view.kind === "done" ? <DoneStep {...props} listAt={listAt} /> : null}
     </>

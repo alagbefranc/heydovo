@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
+import { markApplied } from "../lib/just-applied";
 import {
   type BusinessForm,
   type BusinessScreen,
@@ -21,12 +22,12 @@ import {
   applyBody,
   screenErrors,
 } from "../lib/setup";
+import { renewSession } from "../lib/step-up";
 import { dropDraft, loadDraft, saveBusiness, wizardProgress } from "../lib/steps";
-import { createTurnstile } from "../lib/turnstile";
+import { TurnstileSilent } from "../lib/turnstile";
 import { GROUP_OBJECT, groupPhoto, objectSrc } from "../lib/photos";
+import { HumanCheck, useHumanCheck } from "./HumanCheck";
 import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
-
-const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 
 const EMPTY: BusinessForm = {
   group: undefined,
@@ -66,18 +67,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
   const [screen, setScreen] = useState<BusinessScreen>("what");
   const title = useRef<HTMLHeadingElement>(null);
   const key = useRef(`apply-${crypto.randomUUID()}`);
-  const widget = useRef<HTMLDivElement>(null);
-  const solve = useRef<(() => Promise<string>) | undefined>(undefined);
-
-  useEffect(() => {
-    if (widget.current !== null && solve.current === undefined) {
-      solve.current = createTurnstile({
-        siteKey: SITE_KEY,
-        container: widget.current,
-        locale: lang,
-      });
-    }
-  }, [lang]);
+  const human = useHumanCheck(lang);
 
   // What "Save and exit" kept, once mounted (the server has no storage to read).
   useEffect(() => {
@@ -121,10 +111,13 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     setRefusal(undefined);
     let token: string;
     try {
-      token = await (solve.current ?? (() => Promise.reject(new Error("no widget"))))();
-    } catch {
+      token = await human.token();
+    } catch (failed) {
       setBusy(false);
-      setRefusal({ title: applyErrorText(lang, "CAPTCHA_FAILED") });
+      setRefusal({
+        title: applyErrorText(lang, "CAPTCHA_FAILED"),
+        ...(failed instanceof TurnstileSilent ? { detail: t.errCaptchaSilent } : {}),
+      });
       return;
     }
     const answer = await post("/api/vendor-service/apply", checked.body, {
@@ -135,6 +128,10 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       if (form.group !== undefined) rememberGroup(window.localStorage, form.group);
       dropDraft(window.localStorage, "business");
       setSent(true);
+      // The next token names the store and its owner (D-249): asked for now rather than when this
+      // one runs out, within the hour. Once; whatever comes of it, the page goes on as it is.
+      markApplied(window.sessionStorage);
+      void renewSession();
       return;
     }
     if (answer.status === 401) {
@@ -212,7 +209,8 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
               isDisabled: busy,
             }
       }
-      primary={<NextButton lang={lang} busy={busy} />}
+      primary={<NextButton lang={lang} busy={busy && !human.asked} isDisabled={human.asked} />}
+      below={<HumanCheck asked={human.asked} box={human.box} line={t.askApply} />}
       onSubmit={() => {
         void submit();
       }}
@@ -265,7 +263,6 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
           />
         </>
       )}
-      <div ref={widget} className="vp-turnstile" />
     </WizardFrame>
   );
 }

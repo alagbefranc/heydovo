@@ -85,6 +85,7 @@ describe("no session or link token reaches any service but auth-security", () =>
       "createTopUpLink",
       "getCheckoutUrl",
       "getPaymentSession",
+      "getPayoutSetup",
       "getVault",
       "getVendorEarnings",
       "getVendorStatement",

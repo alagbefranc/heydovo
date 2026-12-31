@@ -372,9 +372,9 @@
     justify-content: center;
     height: 60px;
     box-sizing: border-box;
-    border: 1px solid var(--vp-line);
+    border: 1px solid var(--vp-line, var(--color-text-echo));
     border-radius: var(--radius-inner);
-    background: var(--vp-fill);
+    background: var(--vp-fill, var(--color-canvas));
     color: var(--color-ink);
     font-family: var(--font-body);
     font-size: 1.5rem;
@@ -420,6 +420,28 @@
 
   .vp-otp__input::selection {
     background: transparent;
+  }
+
+  /* ---- The dialogs (Orders', a fresh code's) ---- */
+  .vp-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .vp-dialog__actions {
+    display: flex;
+    gap: 12px;
+  }
+
+  .vp-dialog__actions > * {
+    flex: 1;
+  }
+
+  @media (max-width: 479px) {
+    .vp-dialog__actions {
+      flex-direction: column-reverse;
+    }
   }
 
   .vp-hint {
@@ -529,8 +551,73 @@
     letter-spacing: 0.4em;
   }
 
-  .vp-turnstile:empty {
-    display: none;
+  /*
+   * "Are you a person?" (HumanCheck): Cloudflare's box, 65 px tall, and the line above it that says
+   * to tick it. Under the button, so it moves nothing there, and no room at all until it is asked
+   * for (in a form not even the column's gap).
+   */
+  .vp-check:not([data-asked]) {
+    height: 0;
+    overflow: hidden;
+  }
+
+  .vp-form > .vp-check:not([data-asked]) {
+    margin-top: calc(-1 * var(--space-4));
+  }
+
+  /* It takes the focus only to lead to the box, which shows its own. */
+  .vp-check:focus {
+    outline: none;
+  }
+
+  .vp-check[data-asked] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-check__line {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .vp-check[data-asked] .vp-turnstile {
+    min-height: 65px;
+  }
+
+  /*
+   * On a wide screen the sign-in column is centred, so whatever opens in it moves the button up:
+   * there the box hangs below the column instead, out of its flow.
+   */
+  @media (min-width: 1024px) {
+    .vp-form:has(> .vp-check) {
+      position: relative;
+    }
+
+    .vp-form > .vp-check[data-asked] {
+      position: absolute;
+      top: calc(100% + var(--space-4));
+      inset-inline: 0;
+      padding-bottom: var(--space-6);
+    }
+  }
+
+  /* In the setup it opens under the foot, on the side of its button. */
+  .vp-wiz > .vp-check[data-asked] {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 20px calc(32px + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz > .vp-check[data-asked] {
+      width: fit-content;
+      max-width: calc(300px + 80px);
+      margin-inline-start: auto;
+      padding: 4px 40px 40px;
+    }
   }
 
   .vp-full,
@@ -786,7 +873,8 @@
   }
 
   /* An error is plain words under its field (Intercom's and Uber's pattern), not a tinted box. */
-  .vp-auth .astryx-field-status {
+  .vp-auth .astryx-field-status,
+  .vp-step-up .astryx-field-status {
     margin-top: var(--space-2);
     padding: 0;
     background: transparent;
@@ -797,6 +885,45 @@
 
   .vp-state {
     padding-top: 48px;
+  }
+
+  /* The bank page (D-255): what to do on the left, the jar beside it where there is room. */
+  .vp-bank {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    max-width: 44rem;
+  }
+
+  .vp-bank__say {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+  }
+
+  .vp-bank .vp-card__body {
+    max-width: 30rem;
+    text-wrap: pretty;
+  }
+
+  .vp-bank__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  /* What went wrong, on the card's white (the page's grey is too dark under it) by its button. */
+  .vp-bank .vp-notice {
+    justify-self: stretch;
+    margin: 8px 0 0;
+  }
+
+  @media (max-width: 767px) {
+    .vp-bank .vp-object {
+      display: none;
+    }
   }
 
   .vp-loading__shape {

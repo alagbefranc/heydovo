@@ -664,7 +664,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Applied: cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
 - **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
-- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
+- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws. Raised to 8.23.4 on 2026-12-31 (D-261).
 - **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
@@ -1587,7 +1587,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. **(a) "Staging setting (Recommended)":** a staging-only setting lists the served cities, Toronto to start: user-service's var `SERVED_CITIES_STAGING="ON:toronto"` in `env.staging` of its wrangler.jsonc, comma-separated `PROVINCE:city` as delivery-service's regions, validated at start-up (a malformed value refuses to serve). It is matched against the geocoded city and province, and ignored unless `ENVIRONMENT` is `staging`: production and local still refuse (`addAddress` UNAVAILABLE) until admin-service exists.
   2. **(b) "Auto-accept on staging (Recommended)":** the sample shops accept orders at once on staging. Built in order-booking-service on another branch.
   3. **(c) "Yes, that's fine (Recommended)":** confirms D-139's reading: the staging seed logs in as the database owner, then uses `SET LOCAL ROLE` into each service's runtime role (no superuser, no BYPASSRLS).
-- **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here.
+- **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here. D-258 (2026-12-25) takes the grocer off item (b).
 
 ### D-142 Finishing sign-up and paying on staging; the nonce CSP on the secure pages
 
@@ -2981,6 +2981,25 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Open, for the owner:** what the customer reads when we cancel for want of a driver, and whether D-026's approval amounts apply to staff's cancel (docs/PENDING.md "Step 13").
 - **Status:** the contract is applied; nothing uses it yet.
 
+### D-242 The portal's "add many at once" page works on the service's drafts (2026-12-24)
+
+- **Owner:** stores bring their menu in as a file (2026-12-23, "yes" to the menu import and Excel); no duplicates and no runaway loops first (2026-12-23).
+- **Built (vendor-portal alone; no contract change):** the page reads the file in the browser as before (D-224, D-231). The rows then go to catalogue-quotes-service as drafts (D-221, D-234), which it checks and publishes. An item is added or changed once, whichever tab, device or list asks, and an unfinished list is there on any device. `bulkUpload`, the list kept in the tab, its lock and its batch keys are gone from the page.
+- **Readings (Claude):**
+  1. (C) The old way is removed, not kept behind the flag. The Worker no longer routes `bulkUpload`.
+  2. (C) A file of more than 500 items becomes several lists, shown as one in the tab that sent it, with the items of one name together. On another device they are separate lists.
+  3. (C) The same file, with the same columns and answers, is the same list for everyone in the store. Choosing it again goes on where an upload was cut off; a row is never put in twice.
+  4. (C) Other columns make another list. The one before is thrown away only while nobody, on any device, has worked on it; otherwise it stays among the unfinished.
+  5. (C) Publish covers what the person saw. If any of it changed since, nothing is published and the page shows it again.
+  6. (C) 25 items a call: 50 changed products take the service 7 seconds when its database is 40 ms away, and the gateway stops a call at 10.
+  7. (C) Items already on the store's list as they are, and rows the file has twice word for word, are not sent.
+  8. (C) An item held back by a word is never part of an answer for many. The page says that a record is kept of who called a word a mistake (D-234).
+  9. (C) When the store says the file's whole numbers are dollars, the page confirms each new item's price the service then asks about, one call each. A price far from what the store asks now is always asked about by itself.
+  10. (C) A list's calls are not counted with the sign-in's per-IP limit, as before: the gateway counts them per person.
+  11. (C) Accepted: the row number of an item with no name is not shown; what was skipped or cleaned is known only to the tab that read the file; "It's another one" (for an item like one on the list) and "Show again" are asked again after a reload; between two devices that change one item, the last one stays.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: an answer still on its way when the check was left kept Publish disabled; the list before a change of columns was thrown away on every device, work and all (4); the calls were counted with the sign-in's (10); "dollars" also confirmed prices far below the store's own (9); ten empty lists took ten questions; a full list was told as too many lists; an old copy of a list was left in a tab open since before. Known limit, for the owner: a change made elsewhere in the moment between the last reading and the publish call.
+- **Status:** applied, behind `NEXT_PUBLIC_VP_IMPORT_ENABLED` (on for staging). Open: docs/PENDING.md "The import page on the service's drafts".
+
 ### D-243 The wallet never refunds twice, reads stuck links less often, and one failing points expiry stops nobody (2026-12-24)
 
 - **Owner (item 31 (a) to (c), "yes to all six open questions", 2026-12-24):** a refund retried after 24 hours first asks Stripe whether it was already made (audit finding DEDUP L4); an unsettled link payment is read less often after an hour (LOOPS L2); one failed points expiry never stops the others (LOOPS L3).
@@ -3035,3 +3054,128 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing; a yes or a photo past the limit on answers left the summary waiting; what came after the 24 hours was still marked as written to a person; a live check that proved little. Accepted: 1 and 6 above.
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
+
+### D-248 A store owner's bank set-up link works, behind a switch (wallet) (2026-12-24)
+
+- **Owner:** "We are using stripe connect" (2026-12-24); D-128 item 5 (vendor-service gives the wallet the owner's email); no duplicates first (2026-12-23).
+- **Built (wallet-payments-service alone; no contract change, no migration, no money moved):** `createConnectOnboardingLink` makes the store's Stripe account once, with the owner's confirmed email asked of vendor-service, and answers Stripe's own set-up page. Until now it always answered UNAVAILABLE, because it had no email.
+- **Never twice:** two first presses at once, a repeat, a lost answer or a crash leave one account, one row and one email to the owner. No link and no email is stored or logged; a repeat makes a new link.
+- **Readings (Claude):**
+  1. (C) Behind `PAYOUT_SETUP_ENABLED`, off unless it says true. Off on staging until the store portal has the page Stripe sends the owner back to.
+  2. (C) A store or owner vendor-service does not have, an email not confirmed, and no answer are all UNAVAILABLE, because the contract declares no other code; the log's word tells them apart. A closed or rejected store is FORBIDDEN.
+  3. (C) No call to another service runs past 8 of the caller's 10 seconds.
+  4. (C) The key at Stripe is one per store, with no email in it: a lost answer never makes a second account. Its cost: when the answer is lost and the owner then changes their email, Stripe refuses that store for up to 30 days. That is logged at error level.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: no switch, and no page to come back to (1); the lock on the store was proven only by the tests that need Stripe's key (a real-database test now fails without it); the locked-out store was logged as a passing failure (4); 9 seconds left too little for our own database (3).
+- **Status:** built, off on staging. Open: docs/PENDING.md "The bank set-up link (D-248)".
+
+### D-249 A fresh code without signing out, in the vendor portal (2026-12-24)
+- **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit), for "We are using stripe connect" (2026-12-24): docs/AUTH.md §3 already asks a code from the last 10 minutes for the payout account, and the portal had no way to ask for one.
+- **Checked first:** on the real Supabase Auth, a code verified again on a two-step session gives a new access token on the same session with a new `totp` time, and auth-security-service reads it; the token from before it is still refused.
+- **Decision:**
+  1. `POST /auth/step-up` on the portal's Worker takes the code; `POST /auth/refresh` renews the session's tokens and says when its newest code was accepted. Neither clears a cookie on any refusal: only `/api/*` and signing out do.
+  2. Tries count on the existing code limit, per session, shared with sign-in (5 a minute), failing closed. Wrong codes here do not end the session (a question for the owner, docs/PENDING.md).
+  3. Supabase accepts a refresh token one behind the newest and ends the session for one two behind. So the page renews the tokens before every code, the code's route rotates them once at most, and a lost answer is settled by asking the session, never by sending the code again.
+  4. While a code is checked, every other call of the portal waits, in all its tabs (the browser's Web Locks, given in the order asked). Bounds: 15 s to get the turn, 30 s for it, so 45 s at most for a held call (limit 50 s), 5 s for a sign-out.
+  5. The dialog answers "done" or "cancelled"; it cannot be left while a code is on its way; a session that is over goes to sign-in.
+  6. The session is refreshed once right after `apply`, so the token carries the store and the owner role and step 2 saves in the same visit. For a minute after, in that tab, the reads auth-security-service still refuses are asked again every 3 s; for the hour after, a refusal there says "We can't reach your store right now" with Try again, never "no store".
+  7. The browser suites open the dialog on a page that only a local build with `VP_TEST_PAGES=true` contains, until the bank page exists. No page of the product uses the dialog yet.
+- **Found on the way and fixed (sign-in too):** after a refused code, the first digit typed was lost, because Astryx drew the input anew when the error went away.
+- **Limits:** a browser without Web Locks (older than the portal supports) sends no code and says to try again; a tab still open on the version before this one takes no turns, which matters only once a page uses the dialog; the rest is in docs/PENDING.md.
+- **Tests:** unit `test/portal-worker-auth.test.ts`, `test/session-lock.test.ts`, `test/step-up.test.ts`, `test/just-applied.test.ts`, `test/setup.test.ts`, `test/test-pages.test.ts`; `e2e/step-up.spec.ts`; real `e2e-real/step-up.spec.ts` (Supabase, the gateway and auth-security-service).
+- **Files:** apps/vendor-portal; docs/PENDING.md; docs/AUTH.md, docs/THREAT_MODEL.md and docs/ENV.md under D-052. No contract, service, migration, dependency or money change.
+- **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
+- **Status:** Built (branch `claude/vendor-portal-step-up`).
+
+### D-255 The bank page: to Stripe and back, in the vendor portal (2026-12-24)
+- **Who decided:** the owner asked for it ("We are using stripe connect", 2026-12-24); the page itself by Claude, by the owner's standing instruction of 2026-12-08 (best fit), on the look approved in D-207 and D-208.
+- **Decision:**
+  1. `/[lang]/settings/payouts`: "Bank account", one card, one button "Continue to Stripe". Get started's step 4 has the same button and the same rules. The bank details are typed on Stripe's page only; the portal never sees them.
+  2. A press is one request with its own idempotency key. `TWO_FACTOR_REQUIRED` opens "Confirm it's you" (D-249), then the same request goes once more; a token from before the store applied is renewed once. Nothing else is sent again by itself, and nothing asks Stripe for a page before a press.
+  3. The address is opened only when it is Stripe's (the wallet's own rule), and is never stored, shown or logged.
+  4. Stripe returns to `/settings/payouts` with `done=1` or `refresh=1` (D-248). The portal's Worker sends that on to the page in the language it was left in (cookie `__Host-vp-lang`: "en" or "fr", a day, written just before leaving), else the browser's, and keeps nothing else of the query.
+  5. **The page never says the account is set up.** It knows only that the person came back, and says so. Knowing more needs a contract method (docs/PENDING.md).
+  6. Only the owner, for a store that is not rejected or closed; anyone else is told why, with no button. The Worker, the gateway and the wallet each refuse too.
+  7. Flag `NEXT_PUBLIC_VP_PAYOUTS_ENABLED`, off on staging. A test holds it equal to the wallet's `PAYOUT_SETUP_ENABLED` there, so neither opens alone.
+- **Found on the way and fixed:** someone who came back from another site twice within 30 seconds landed on the sign-in page although signed in, because the marker that stops a reload loop outlived its use. It now goes once the session came through.
+- **Also:** the page that only the browser suites had (`VP_TEST_PAGES`, D-249 item 7) is gone; they use this page. A refusal in any setup step is now read out by a screen reader.
+- **References:** the ones locked in D-207 (Refero flow 11405's payouts step, for structure) and the built step 4 and Earnings; Refero's live tools did not answer on that day.
+- **Tests:** unit `test/payouts.test.ts`, `test/portal-worker.test.ts`, `test/portal-worker-auth.test.ts`, `test/build-stamp.test.ts`, `test/setup.test.ts`, `test/wrangler-config.test.ts`; `e2e/payouts.spec.ts`, `e2e/step-up.spec.ts`; real `e2e-real/step-up.spec.ts`, `e2e-real/setup-steps.spec.ts`, `e2e-real/earnings.spec.ts`. Stripe is made up in all of them.
+- **Files:** apps/vendor-portal; .github/workflows/deploy-staging.yml (the flag, off); docs/PENDING.md; docs/ENV.md and docs/THREAT_MODEL.md (boundary 19) under D-052. No contract, service, migration or dependency change; no money moves.
+- **Review:** one independent pass, general and security together, before the commit: nothing critical or high, one medium, eight low. Fixed: an owner whose store was closed or rejected since the page opened was told they are not the owner (medium); "Its bank account" under "Your application wasn't approved"; six French texts; the browser tests now prove the press's own guard, the page a browser keeps, and that a call was let in; a wider list of words the page may never use; docs/THREAT_MODEL.md; two comments; a store not open yet has "Back to Get started" once back from Stripe. Left: Safari and Firefox on the way back (docs/PENDING.md).
+- **Status:** Built (branch `claude/vendor-portal-payouts`).
+
+### D-256 Where a store's payout set-up stands: a read-only method (contracts, wallet) (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to `getPayoutSetup` (asked in docs/PENDING.md, "The bank page", D-255).
+- **Decision:** `getPayoutSetup({actor})` on the wallet's `VendorPortalApi`, for the store's owner alone, with no fresh code. It answers `not_started`, `action_needed` (with `dueBy` when Stripe gives a date), `in_review`, `ready`, `blocked` or `unknown`. It writes nothing and moves no money. The Stripe account comes only from the store's own row; no account id, email, requirement or link is answered or logged.
+- **Readings (Claude):**
+  1. (C) `ready` needs every part read and saying so. A part Stripe left out, or a word not known here, is `in_review`.
+  2. (C) `action_needed` is what Stripe marks `currently_due` or `past_due` and waiting on the user. `eventually_due` does not count: Stripe's form does not ask for it by default, so the owner could never clear it. `dueBy` is left out once anything is past due, because it would then be a later item's date.
+  3. (C) `blocked`: Stripe says unsupported, rejected or closed, for the money we send or for the bank payouts, or `restricted_other` alone with nothing due (how Stripe tells of a rejected account at the version pinned here).
+  4. (C) `unknown` is an answer, not an error. The gateway repeats a read that answers UNAVAILABLE, so an error would call Stripe up to three times for one page view. Stripe is asked once, for 2 seconds at most.
+  5. (C) A rejected or closed store is refused, as for the bank link (D-248). It answers with `PAYOUT_SETUP_ENABLED` off too: that switch stops accounts and links being made, and this makes nothing.
+- **Also here, a fix to D-248:** making the account at Stripe may take 6 seconds, not 4 (still 8 in all, inside the gateway's 10). It often takes close to 4, and 2 of 11 sandbox runs on 2026-12-25 ended a first press with "try again". When too little time is left for the link, the account is kept and the next press only asks for the link.
+- **Limit:** until the pinned Stripe version moves, a rejected account that still has something due from its owner reads `action_needed`.
+- **Tests:** contracts; wallet unit tests (each guard broken by hand once and caught), real Postgres, and Stripe's sandbox in CI (a new account waits for its owner; a finished one reads `ready`); api-gateway's role, status and token tests.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: rejected accounts read as in review, the gateway's repeats, a finished account whose list Stripe leaves empty, and closed stores.
+- **Files:** packages/contracts, services/wallet-payments-service, services/api-gateway (tests and CLAUDE.md), docs/CONTRACTS.md; docs/ENV.md and THREAT_MODEL.md under D-052. No migration, dependency or configuration change.
+- **Status:** Built. No page uses it yet (docs/PENDING.md, "The bank page").
+
+### D-257 Ten wrong codes in an hour from someone signed in: no more codes for an hour (vendor portal) (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to: after 10 wrong security codes in an hour from someone already signed in, no more codes for that session for an hour, still signed in (asked in docs/PENDING.md under D-249).
+- **Decision:** `POST /auth/step-up` on the vendor portal's Worker counts each session's wrong codes. After the tenth within an hour it answers `TOO_MANY_CODES` with the time left, for an hour from that tenth code, to right codes too. No cookie is touched, and the dialog says when to try again. The limit of 5 a minute stays.
+- **Readings (Claude):**
+  1. (C) The count is a small Durable Object per session (`VP_CODE_CAP`), because the Workers rate limits count a minute at most and KV would let tries made at once pass together. It is named by a hash of the session id from the verified token, keeps only the times of the tries, and deletes them an hour after the last.
+  2. (C) A try is counted before its code is checked. It is given back only when the code was right, was never sent, or was turned away unread by Supabase's own rate limit. When Supabase does not answer, the try stays counted: the code may have been right, and a guesser could find out.
+  3. (C) A right code forgives none of the wrong ones. Otherwise someone guessing beside the owner would start again at zero each time the owner typed a code.
+  4. (C) No counter, no code: it fails closed (`UNAVAILABLE`).
+  5. (C) Sign-in and sign-up keep their own rule (5 wrong codes end them), and now refuse a signed-in session's token put into their cookies, which would have been a way around the count.
+- **Limit:** it binds codes sent through the portal. Someone holding the session's token can still ask Supabase directly, under Supabase's own limit (docs/PENDING.md).
+- **Tests:** unit tests of the count on its own clock and of the route; the real Durable Object in Wrangler's test server (forty tries at once let ten through); the dialog in English and French at both widths, with axe; ten wrong codes against the real Supabase Auth.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: Supabase's own rate limit no longer costs a try, two tests that proved too little, and the docs.
+- **Files:** apps/vendor-portal; docs/AUTH.md, ENV.md and THREAT_MODEL.md under D-052. No contract, migration or dependency change. Once deployed, the portal cannot be rolled back to a version from before the Durable Object.
+- **Status:** Built. Nothing asks for such a code on staging until the bank page opens (D-255).
+
+### D-258 The owner runs the sample grocer on staging (2026-12-25)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to linking the store sign-in of 10 December to the Sample Corner Grocer as its owner and turning off that shop's automatic accept, so the owner can accept test orders; then "I did December 10": that sign-in is the owner's.
+- **Decision:**
+  1. `scripts/staging-seed.py owner --signed-up <day>` makes one sign-in the grocer's owner, run by "Staging seed (staging)" with the input `owner_signed_up_on`. Staging only, with the seed's own guards (D-139).
+  2. The grocer leaves `AUTO_ACCEPT_VENDOR_IDS` (amends D-141 (b)). The plumber stays.
+- **Readings (Claude):**
+  1. (C) The repository is public, so the sign-in is named by the day it was made, never by an id or an address; the script prints neither. It takes only a sign-in made that day (UTC) that is confirmed, has a working authenticator, is neither banned nor deleted, has no store, and is not Hey Dovo staff (a store's claim would lock staff out, D-080). None or more than one: it stops and changes nothing. The grocer already has an owner: it does nothing. A database error prints its code alone.
+  2. (C) The staff row and a `vendor.updated` event are written as `svc_vendor_app`, with vendor-service's own insert, in one transaction. auth-security-service learns of the owner from that event, as for any store; its tables are not written here.
+  3. (C) The sign-in's `vendor_ids` and `vendor_role` are written by the database login, because no service's role may touch Supabase's tables and vendor-service has no Supabase key on staging yet (docs/PENDING.md). On production only vendor-service does this, through Supabase's admin API.
+  4. (C) The owner's phone stays unverified: nothing here says otherwise.
+- **Tests:** `scripts/test_staging_seed.py` (refusals); `scripts/check-staging-seed.py` on a throwaway database (none, two, one, a sign-in that got a store meanwhile, an error half-way, a second run); order-booking's `test/bindings/staging-seed.test.ts` (the event keeps vendor-service's contract).
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
+- **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
+- **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
+
+### D-260 The store portal says when Cloudflare wants a tick, and stops waiting for silence (vendor portal) (2026-12-26)
+
+- **Owner:** the store portal's sign-in "just keeps loading" on their iPhone (2026-12-26).
+- **Found:** Cloudflare's box ("Verify you are human") stood under a spinning button with no word that said to tick it, and the page waited 90 seconds. A content blocker that stops Cloudflare's frame gives the same spinner with no box: its script then answers nothing. Which of the two the owner met is not known.
+- **Decision:** sign-in, sign-up and setup's step 1 say in one plain line to tick the box, bring it into view and stop looking busy; ticked, they go on by themselves. Silence ends in a message instead of 90 seconds of spinning.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer; 90 only while the person is asked. The real check took 10 seconds in all at 400 kbps on a slowed phone.
+  2. (C) A content or ad blocker or a weak connection is named only when nothing answered, never when a box was not ticked or Cloudflare refused.
+  3. (C) A press after a failure starts from nothing. The script is then asked for as `&try=2`: a browser joins a second request for the same address to one that hangs.
+  4. (C) The box opens under the button and never moves it. On a wide screen it hangs below the sign-in column (under the help line), because that column is centred.
+  5. (C) The typed password stays in the field when the check fails, so "Try again" is one press.
+  6. (C) While asked, the focus is right before the box, so the next Tab lands in it; once over, it goes back to the button that was pressed.
+- **Unchanged:** what the Worker and Supabase check, the CSP, every limit, when a token is asked for. Whoever Cloudflare does not doubt still sees nothing.
+- **Tests:** unit `test/turnstile.test.ts`; `e2e/human-check.spec.ts` with Cloudflare stood in for; the real box looked at with Cloudflare's test site keys. Chromium only: no suite here runs an iPhone's browser.
+- **Limits:** the box is shown on Cloudflare's own word that it needs a person (`before-interactive-callback`); a box shown without it would stay hidden and end in the message for silence.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: a slow script that came after its wait was over is now used by the next press; the focus was lost when the button went quiet; the page scrolled though the box was in view. Left open: docs/PENDING.md.
+- **Files:** apps/vendor-portal and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
+
+### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
+
+- **Question:** on 2026-12-31, CI's Trivy scan began blocking every pull request on CVE-2026-162252 and CVE-2026-162253 (high) in ws 8.23.0, published the evening before. The OSV database lists two more for the same version, CVE-2026-162250 and CVE-2026-162251.
+- **Decision** (the D-069 / D-154 pattern, owner's standing instruction of 2026-12-03): raise the existing override from 8.23.0 to 8.23.4 instead of a waiver. 8.23.4 has no known finding (OSV, 2026-12-31) and passes the 7-day release-age rule (published 2026-12-18).
+- **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
+- **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
+- **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).

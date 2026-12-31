@@ -10,15 +10,9 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, errorText } from "../lib/i18n";
-import { dropImport } from "../lib/import-draft";
 import { claimDevice } from "../lib/steps";
-import { createTurnstile } from "../lib/turnstile";
-
-/**
- * Inlined at build time (docs/ENV.md: a public value). Empty means no sign-in can be made, so a
- * staging or production build without it is refused (next.config.ts, src/config/site-key.ts).
- */
-const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+import { TurnstileSilent } from "../lib/turnstile";
+import { HumanCheck, useHumanCheck } from "./HumanCheck";
 
 /** Enough of an address to be worth sending; the server decides the rest. */
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,11 +23,11 @@ type Step = "email" | "password" | "locked";
  * Steps (a) and (b) of sign-in, one plain question each (the owner's choice of 2026-12-08: Uber's
  * sign-in pattern), in one form. (a) asks for the email and sends nothing: whatever the address,
  * it always goes on to (b), so the page cannot tell anyone whether an account exists. (b) asks
- * for the password and makes the one call, `/auth/sign-in`, with both values and an invisible
- * Turnstile check (Supabase Auth verifies its token). The email stays in this page's memory,
- * never in the address. The password is a native input inside Astryx's Field, because a
- * controlled input's value is mirrored into the DOM's `value` attribute (the secure pages' PIN
- * precedent). One message for a wrong email or a wrong password (docs/AUTH.md §3).
+ * for the password and makes the one call, `/auth/sign-in`, with both values and Turnstile's token
+ * (`HumanCheck`: unseen, or a box to tick; Supabase Auth verifies it). The email stays in this
+ * page's memory, never in the address. The password is a native input inside Astryx's Field,
+ * because a controlled input's value is mirrored into the DOM's `value` attribute (the secure
+ * pages' PIN precedent). One message for a wrong email or a wrong password (docs/AUTH.md §3).
  * `locked`: the code step ended after 5 wrong codes (`?r=codes`): say what happened and what to do.
  */
 export function SignInForm({
@@ -54,30 +48,19 @@ export function SignInForm({
   const [moved, setMoved] = useState(false);
   const emailInput = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
-  const widget = useRef<HTMLDivElement>(null);
-  const solve = useRef<(() => Promise<string>) | undefined>(undefined);
+  const human = useHumanCheck(lang);
   const passwordId = useId();
   const errorId = useId();
 
-  // Every way a session ends leads here: a list still being added is not for whoever signs in next
-  // on this tab.
+  // shortcut: a tab open since before D-242 can still hold the list of whoever was signed in. Every
+  // way a session ends leads here. Take this out once D-242 has been live for a week.
   useEffect(() => {
     try {
-      dropImport(window.sessionStorage);
+      window.sessionStorage.removeItem("vp-import");
     } catch {
       // Storage refused: nothing was kept there either.
     }
   }, []);
-
-  useEffect(() => {
-    if (widget.current !== null && solve.current === undefined) {
-      solve.current = createTurnstile({
-        siteKey: SITE_KEY,
-        container: widget.current,
-        locale: lang,
-      });
-    }
-  }, [lang, step]);
 
   // Each new step puts the cursor in its one field (not on first load: the page opens calm).
   useEffect(() => {
@@ -130,10 +113,12 @@ export function SignInForm({
     setError(undefined);
     let turnstileToken: string;
     try {
-      turnstileToken = await (solve.current ?? (() => Promise.reject(new Error("no widget"))))();
-    } catch {
+      turnstileToken = await human.token();
+    } catch (failed) {
       setBusy(false);
-      setError(t.errCaptcha);
+      setError(
+        failed instanceof TurnstileSilent ? `${t.errCaptcha} ${t.errCaptchaSilent}` : t.errCaptcha,
+      );
       return;
     }
     const answer = await post("/auth/sign-in", { email, password: pass, turnstileToken });
@@ -272,12 +257,12 @@ export function SignInForm({
             label={t.passwordLabel}
             inputID={passwordId}
             isDisabled={busy}
+            // Always the same (as CodeBoxes'), or Astryx draws the input anew with the message and
+            // the password is lost: a press after "Try again" would ask for it once more.
+            statusVariant="detached"
             {...(error === undefined
               ? {}
-              : {
-                  status: { type: "error", message: error, messageID: errorId },
-                  statusVariant: "detached",
-                })}
+              : { status: { type: "error", message: error, messageID: errorId } })}
           >
             <input
               id={passwordId}
@@ -296,12 +281,13 @@ export function SignInForm({
             variant="primary"
             size="lg"
             type="submit"
-            isLoading={busy}
+            isLoading={busy && !human.asked}
+            isDisabled={human.asked}
           />
         </>
       )}
-      {/* Turnstile's (invisible) widget: kept across (a) and (b), run once, at (b). */}
-      <div ref={widget} className="vp-turnstile" />
+      {/* Kept across (a) and (b), run once, at (b). */}
+      <HumanCheck asked={human.asked} box={human.box} line={t.askSignIn} />
       {help(t.trouble)}
     </form>
   );

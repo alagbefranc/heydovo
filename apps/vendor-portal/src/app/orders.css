@@ -430,26 +430,4 @@
     width: 100%;
     height: 56px;
   }
-
-  /* ---- The dialogs ---- */
-  .vp-dialog__body {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .vp-dialog__actions {
-    display: flex;
-    gap: 12px;
-  }
-
-  .vp-dialog__actions > * {
-    flex: 1;
-  }
-
-  @media (max-width: 479px) {
-    .vp-dialog__actions {
-      flex-direction: column-reverse;
-    }
-  }
 }

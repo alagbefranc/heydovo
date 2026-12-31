@@ -28,6 +28,9 @@ export interface Tokens {
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; code: AuthCode };
 
+/** `neverSent`: it failed before the code left this Worker, so nothing checked it. */
+export type CodeResult = Result<Tokens> | { ok: false; code: AuthCode; neverSent: true };
+
 const FETCH_TIMEOUT_MS = 8_000;
 
 const CREDENTIALS = new Set(["invalid_credentials", "invalid_grant", "email_not_confirmed"]);
@@ -228,7 +231,7 @@ export interface SupabaseAuth {
   enrol(accessToken: string): Promise<Result<Enrolment>>;
   /** Removes an unverified factor; false when Supabase did not. */
   unenrol(accessToken: string, factorId: string): Promise<boolean>;
-  verifyCode(accessToken: string, factorId: string, code: string): Promise<Result<Tokens>>;
+  verifyCode(accessToken: string, factorId: string, code: string): Promise<CodeResult>;
   refresh(refreshToken: string): Promise<Result<Tokens>>;
   /** True when Supabase ended the session (or it had already ended); false when unreachable. */
   logout(accessToken: string): Promise<boolean>;
@@ -405,9 +408,10 @@ export function createAuth({
         token: accessToken,
         body: {},
       });
-      if (challenge?.status !== 200) return failed(challenge);
+      if (challenge?.status !== 200) return { ...failed(challenge), neverSent: true };
       const challengeId = (challenge.body as { id?: unknown } | null)?.id;
-      if (typeof challengeId !== "string") return { ok: false, code: "UNAVAILABLE" };
+      if (typeof challengeId !== "string")
+        return { ok: false, code: "UNAVAILABLE", neverSent: true };
       return tokens(
         await call(`/factors/${id}/verify`, {
           method: "POST",

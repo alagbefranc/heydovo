@@ -17,11 +17,12 @@ import { type ReactNode, type Ref, useEffect, useState } from "react";
 import { type Location, TAXES } from "../lib/catalogue";
 import { CATALOGUE_TEXT, catalogueErrorText } from "../lib/catalogue-i18n";
 import { type Lang, fill } from "../lib/i18n";
-import { outcomeOf } from "../lib/import-draft";
 import { IMPORT_TEXT, columnName, countText, partText } from "../lib/import-i18n";
-import { type Item, short } from "../lib/import-items";
+import { short } from "../lib/import-items";
 import { type Choice, FIELDS, examplesOf, listSheets } from "../lib/import-sheet";
+import type { Sorted } from "../lib/import-sort";
 import { money } from "../lib/orders";
+import { OpenLists, ThrowAway } from "./ImportOpen";
 import { StudioObject } from "./PhotoSlot";
 import type { FileProblem, Import, View } from "./useImport";
 
@@ -46,6 +47,22 @@ export function StepTitle({
   );
 }
 
+/** What is said over the grey page, not in a card: on white, where both kinds can be read. */
+export function Notice({
+  status,
+  ...said
+}: {
+  role: "alert" | "status";
+  status: "info" | "error";
+  title: string;
+}): ReactNode {
+  return (
+    <div className={`vp-imp__notice vp-imp__notice--${status}`}>
+      <Banner className="vp-notice" status={status} {...said} />
+    </div>
+  );
+}
+
 function fileProblemText(lang: Lang, { kind, row }: FileProblem): string {
   return fill(IMPORT_TEXT[lang][`file_${kind}`], { row: String(row ?? "") });
 }
@@ -57,36 +74,44 @@ export function FileStep({
   title,
   list,
   view,
-}: StepProps & { view: Extract<View, { kind: "file" }> }): ReactNode {
+  locations,
+}: StepProps & {
+  view: Extract<View, { kind: "file" }>;
+  locations: readonly Location[];
+}): ReactNode {
   const t = IMPORT_TEXT[lang];
   return (
-    <Card className="vp-card">
-      <StepTitle title={title}>{t.fileTitle}</StepTitle>
-      <div className="vp-imp__file">
-        <FileInput
-          mode="dropzone"
-          label={t.fileLabel}
-          description={t.fileHint}
-          placeholder={view.isReading === true ? t.fileReading : t.filePick}
-          // No `accept`: phones and tills name a list's type in many ways, and the reader looks at
-          // what is in the file and says what to do with any other.
-          value={null}
-          isLoading={view.isReading === true}
-          containerClassName="vp-drop"
-          onChange={(file) => {
-            if (file instanceof File) list.pick(file);
-          }}
-          {...(view.problem === undefined
-            ? {}
-            : {
-                status: { type: "error" as const, message: fileProblemText(lang, view.problem) },
-              })}
-        />
-        <Text as="p" color="secondary" className="vp-imp__other">
-          {t.fileOther}
-        </Text>
-      </div>
-    </Card>
+    <>
+      {view.note === undefined ? null : <Notice role="status" status="info" title={t[view.note]} />}
+      <OpenLists {...{ lang, list, locations }} />
+      <Card className="vp-card">
+        <StepTitle title={title}>{t.fileTitle}</StepTitle>
+        <div className="vp-imp__file">
+          <FileInput
+            mode="dropzone"
+            label={t.fileLabel}
+            description={t.fileHint}
+            placeholder={view.isReading === true ? t.fileReading : t.filePick}
+            // No `accept`: phones and tills name a list's type in many ways, and the reader looks at
+            // what is in the file and says what to do with any other.
+            value={null}
+            isLoading={view.isReading === true}
+            containerClassName="vp-drop"
+            onChange={(file) => {
+              if (file instanceof File) list.pick(file);
+            }}
+            {...(view.problem === undefined
+              ? {}
+              : {
+                  status: { type: "error" as const, message: fileProblemText(lang, view.problem) },
+                })}
+          />
+          <Text as="p" color="secondary" className="vp-imp__other">
+            {t.fileOther}
+          </Text>
+        </div>
+      </Card>
+    </>
   );
 }
 
@@ -148,7 +173,9 @@ export function MatchStep({
         ? undefined
         : view.code === "NOT_FOUND"
           ? c.err_location
-          : t.compareFailed;
+          : view.isSending === true
+            ? t.sendFailed
+            : t.compareFailed;
 
   const choose = (at: number, choice: Choice): void => {
     // Each thing comes from one column: chosen again elsewhere, it moves.
@@ -286,6 +313,7 @@ export function MatchStep({
               isLabelHidden
               description={t.centsHint}
               value={match.unit ?? ""}
+              isDisabled={busy}
               onChange={(unit) => {
                 list.setMatch({ unit: unit === "cents" ? "cents" : "dollars" });
               }}
@@ -319,6 +347,7 @@ export function MatchStep({
               label={t.taxLabel}
               description={t.taxHint}
               value={match.tax}
+              isDisabled={busy}
               onChange={(tax) => {
                 list.setMatch({ tax });
               }}
@@ -351,9 +380,7 @@ export function MatchStep({
         </div>
       </Card>
 
-      {problem === undefined ? null : (
-        <Banner className="vp-notice" role="alert" status="error" title={problem} />
-      )}
+      {problem === undefined ? null : <Notice role="alert" status="error" title={problem} />}
       <div className="vp-imp__do">
         <Button
           className="vp-btn"
@@ -373,14 +400,14 @@ export function MatchStep({
           onClick={list.startOver}
         />
       </div>
+      <Text as="p" role="status" className="vp-imp__count">
+        {view.sent === undefined ? "" : partText(lang, "sending", view.sent.n, view.sent.total)}
+      </Text>
     </form>
   );
 }
 
 // --- Saving, and what it came to -----------------------------------------------------------------
-
-/** Each new price is read first, and the service counts reads a minute (60). */
-const PRICES_A_MINUTE = 50;
 
 export function SavingStep({ lang, title, list }: StepProps): ReactNode {
   const t = IMPORT_TEXT[lang];
@@ -390,15 +417,12 @@ export function SavingStep({ lang, title, list }: StepProps): ReactNode {
     setMounted(true);
   }, []);
   const { saved, total } = part(list);
-  const prices = (list.check?.draft.approved.changes ?? []).filter(
-    ({ change }) => change.kind === "price",
-  ).length;
   const count = partText(lang, "savingCount", saved, total);
   return (
     <Card className="vp-card">
       <StepTitle title={title}>{t.savingTitle}</StepTitle>
       <Text as="p" color="secondary" className="vp-card__body">
-        {prices > PRICES_A_MINUTE ? t.savingSlow : t.savingBody}
+        {t.savingBody}
       </Text>
       <div className="vp-imp__saving">
         {mounted ? (
@@ -419,19 +443,20 @@ export function SavingStep({ lang, title, list }: StepProps): ReactNode {
   );
 }
 
-/** Of what Publish was pressed on, how much is saved. */
-function part({ check }: Import): { saved: number; total: number } {
-  const { approved, progress } = check?.draft ?? {};
-  const all = approved?.changes ?? [];
+/** Of what Publish was pressed on, how much is saved; the ones it would not take do not wait. */
+function part({ outcome }: Import): { saved: number; total: number } {
+  const { approved, results = {} } = outcome ?? {};
+  const all = [...(approved?.values() ?? [])].filter(({ state }) => state === "ready");
+  const of = ({ item }: Sorted) => results[item.id];
   return {
-    saved: all.filter(({ id }) => progress?.saved[id] !== undefined).length,
-    total: all.length,
+    saved: all.filter((one) => of(one) !== undefined && of(one) !== "refused").length,
+    total: all.filter((one) => of(one) !== "refused").length,
   };
 }
 
-/** An item by its name, cut short, or by its row in the file when it has none. */
-export const itemName = (lang: Lang, { name, id }: Item): string =>
-  name === "" ? fill(IMPORT_TEXT[lang].row, { n: String(id) }) : short(name);
+/** An item by its name, cut short. */
+export const itemName = (lang: Lang, { name }: { name: string }): string =>
+  name === "" ? IMPORT_TEXT[lang].noName : short(name);
 
 /** A list this short is open from the start: more would push what comes after it off the screen. */
 const FEW = 10;
@@ -441,14 +466,12 @@ export function Names({
   title,
   items,
   isOpen = items.length <= FEW,
-  describe = ({ size }) => short(size),
 }: {
   lang: Lang;
   title: string;
-  items: readonly Item[];
+  /** `under`: what is said under each name. */
+  items: readonly { key: string | number; name: string; under: string }[];
   isOpen?: boolean;
-  /** What is said under each name. */
-  describe?: (item: Item) => string;
 }): ReactNode {
   const [most, setMost] = useState(MOST);
   if (items.length === 0) return null;
@@ -459,17 +482,14 @@ export function Names({
       defaultIsOpen={isOpen}
     >
       <List className="vp-rows" edge="flush" aria-label={title}>
-        {items.slice(0, most).map((item) => {
-          const under = describe(item);
-          return (
-            <ListItem
-              key={item.id}
-              className="vp-draft"
-              label={itemName(lang, item)}
-              {...(under === "" ? {} : { description: under })}
-            />
-          );
-        })}
+        {items.slice(0, most).map(({ key, name, under }) => (
+          <ListItem
+            key={key}
+            className="vp-draft"
+            label={itemName(lang, { name })}
+            {...(under === "" ? {} : { description: under })}
+          />
+        ))}
       </List>
       <More
         lang={lang}
@@ -513,62 +533,83 @@ export function PausedStep({
 }: StepProps & { view: Extract<View, { kind: "paused" }> }): ReactNode {
   const t = IMPORT_TEXT[lang];
   const { saved, total } = part(list);
-  if (list.check === undefined) return null;
-  const out = outcomeOf(list.check.draft);
-  const whys = {
-    ...{ away: t.pausedAway, unsure: t.pausedUnsure, busy: t.pausedBusy, full: t.pausedFull },
-  };
-  const why =
-    view.why !== "refused"
-      ? whys[view.why]
-      : view.code === "NOT_FOUND"
-        ? CATALOGUE_TEXT[lang].err_location
-        : catalogueErrorText(lang, view.code);
-  const isFull = view.why === "full";
+  if (list.outcome === undefined) return null;
+  const { approved, results } = list.outcome;
+  const ready = [...approved.values()].filter(({ state }) => state === "ready");
+  const named = (isSaved: boolean) =>
+    ready
+      .filter(({ item }) => results[item.id] !== "refused")
+      .filter(({ item }) => (results[item.id] !== undefined) === isSaved)
+      .map(({ item: { id, name, size } }) => ({ key: id, name, under: short(size) }));
   return (
     <Card className="vp-card">
       <StepTitle title={title}>{partText(lang, "pausedTitle", saved, total)}</StepTitle>
       <Text as="p" role="alert" className="vp-card__body">
-        {why}
+        {view.why === "unsure" ? t.pausedUnsure : catalogueErrorText(lang, view.code)}
       </Text>
       <div className="vp-imp__do vp-imp__do--card">
-        {isFull ? null : (
-          <Button
-            className="vp-btn"
-            label={t.carryOn}
-            variant="primary"
-            size="lg"
-            onClick={list.carryOn}
-          />
-        )}
         <Button
-          className={isFull ? "vp-btn" : "vp-btn vp-btn--secondary"}
-          label={t.otherFile}
-          variant={isFull ? "primary" : "secondary"}
+          className="vp-btn"
+          label={t.carryOn}
+          variant="primary"
           size="lg"
-          onClick={list.startOver}
+          onClick={list.carryOn}
+        />
+        <Button
+          className="vp-btn vp-btn--secondary"
+          label={t.toCheckAgain}
+          variant="secondary"
+          size="lg"
+          onClick={list.openAgain}
         />
       </div>
-      <Names lang={lang} title={t.unsureTitle} items={out.unsure} />
-      <Names lang={lang} title={t.unsavedTitle} items={out.unsaved} />
-      <Names lang={lang} title={t.savedTitle} items={out.saved} isOpen={false} />
+      <Names
+        lang={lang}
+        title={view.why === "unsure" ? t.unsureTitle : t.unsavedTitle}
+        items={named(false)}
+      />
+      <Names lang={lang} title={t.savedTitle} items={named(true)} isOpen={false} />
     </Card>
   );
+}
+
+/** What it came to: of this press on Publish, or of the whole list when it is opened again later. */
+function totals({ outcome, check }: Import) {
+  const sorted = check?.sorted ?? [];
+  const of = (...states: Sorted["state"][]): number =>
+    sorted.filter(({ state }) => states.includes(state)).length;
+  const { results = {}, approved, shown = new Set(), unshown = new Set() } = outcome ?? {};
+  const taken = Object.keys(results).filter((id) => results[id] !== "refused");
+  const added = taken.filter((id) => results[id] === "added");
+  // What the store saw as a new price, whichever tab or device was first to save it.
+  const updated = taken.filter((id) => {
+    const { state, change } = approved?.get(id) ?? {};
+    if (state !== "ready" || results[id] === "added") return false;
+    return results[id] === "updated" || (change?.kind === "price" && change.was !== change.cents);
+  });
+  const saved = new Set([...added, ...updated, ...shown]);
+  const { aside } = check ?? {};
+  return {
+    saved: outcome === undefined ? of("saved") : saved.size,
+    ...{ added: added.length, updated: updated.length, shown: shown.size, unshown: unshown.size },
+    same:
+      taken.filter((id) => !saved.has(id) && !unshown.has(id)).length +
+      (aside === undefined ? 0 : aside.same.length + aside.twice.length),
+    out: of("out"),
+    left: of("needs", "ready", "same"),
+  };
 }
 
 export function DoneStep({ lang, title, list, listAt }: StepProps & { listAt: string }): ReactNode {
   const t = IMPORT_TEXT[lang];
   if (list.check === undefined) return null;
-  const { draft } = list.check;
-  const out = outcomeOf(draft);
-  const saved = out.added + out.updated + out.shown;
-  const left = draft.left.length;
+  const { saved, left, ...of } = totals(list);
   const counts = [
-    [t.doneAdded, out.added],
-    [t.doneUpdated, out.updated],
-    [t.doneShown, out.shown],
-    [t.doneSame, out.same],
-    [t.doneOut, out.out],
+    [t.doneAdded, of.added],
+    [t.doneUpdated, of.updated],
+    [t.doneShown, of.shown],
+    [t.doneSame, of.same],
+    [t.doneOut, of.out],
   ] as const;
   const seeList = {
     label: t.seeList,
@@ -595,6 +636,14 @@ export function DoneStep({ lang, title, list, listAt }: StepProps & { listAt: st
             </MetadataListItem>
           ))}
       </MetadataList>
+      {of.unshown === 0 ? null : (
+        <Banner
+          className="vp-notice vp-imp__left"
+          role="status"
+          status="info"
+          title={countText(lang, "hidden", of.unshown)}
+        />
+      )}
       {left === 0 ? null : (
         <Banner
           className="vp-notice vp-imp__left"
@@ -605,7 +654,16 @@ export function DoneStep({ lang, title, list, listAt }: StepProps & { listAt: st
       )}
       <div className="vp-imp__do vp-imp__do--card">
         {left === 0 ? (
-          <Button className="vp-btn" variant="primary" {...seeList} />
+          <>
+            <Button className="vp-btn" variant="primary" {...seeList} />
+            <Button
+              className="vp-btn vp-btn--secondary"
+              label={t.another}
+              variant="secondary"
+              size="lg"
+              onClick={list.startOver}
+            />
+          </>
         ) : (
           <>
             <Button
@@ -613,19 +671,15 @@ export function DoneStep({ lang, title, list, listAt }: StepProps & { listAt: st
               label={t.leftGo}
               variant="primary"
               size="lg"
-              onClick={list.open}
+              onClick={list.openAgain}
             />
             <Button className="vp-btn vp-btn--secondary" variant="secondary" {...seeList} />
+            <ThrowAway
+              {...{ lang, list }}
+              ids={list.check.drafts.map(({ importId }) => importId)}
+              label={t.throwRest}
+            />
           </>
-        )}
-        {left > 0 ? null : (
-          <Button
-            className="vp-btn vp-btn--secondary"
-            label={t.another}
-            variant="secondary"
-            size="lg"
-            onClick={list.startOver}
-          />
         )}
       </div>
     </Card>

@@ -45,8 +45,7 @@ export function CodeBoxes({
   const hintId = useId();
   const errorId = useId();
 
-  // A refused code: back into the boxes once Astryx has drawn the message (the input is drawn anew
-  // with its status, so a focus made before is lost).
+  // A refused code: back into the boxes.
   useEffect(() => {
     if (error !== undefined) input.current?.focus();
   }, [error]);
@@ -95,12 +94,12 @@ export function CodeBoxes({
         label={label}
         inputID={inputId}
         isDisabled={busy}
+        // Always the same, or Astryx draws the input anew with the message and again without it,
+        // and the first digit typed after a refused code is lost.
+        statusVariant="detached"
         {...(error === undefined
           ? {}
-          : {
-              status: { type: "error", message: error, messageID: errorId },
-              statusVariant: "detached",
-            })}
+          : { status: { type: "error", message: error, messageID: errorId } })}
       >
         <div className={`vp-otp${error === undefined ? "" : " is-error"}`}>
           <input
@@ -118,6 +117,9 @@ export function CodeBoxes({
             enterKeyHint="done"
             // Autofocus: the one thing to do on a code screen.
             autoFocus={autoFocus}
+            // An Astryx Dialog gives this the focus itself, once it is open. `autoFocus` is false
+            // there: it comes first, and the dialog would not know where the focus was before.
+            data-autofocus
             disabled={busy}
             aria-invalid={error === undefined ? undefined : true}
             aria-describedby={describedBy}

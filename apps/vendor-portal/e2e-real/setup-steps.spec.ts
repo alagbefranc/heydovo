@@ -288,13 +288,14 @@ for (const run of RUNS) {
     await shot("3-done");
     await page.getByRole("link", { name: t.cta_payouts }).click();
 
-    // 4: getting paid, the Stripe hand-off shown as opening soon.
+    // 4: getting paid, with the way to Stripe (pressed in e2e/payouts.spec.ts and step-up.spec.ts).
     await expect(page.getByRole("heading", { level: 1, name: t.payoutsTitle })).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.getByRole("progressbar", { name: bar("payouts", 0) })).toBeVisible();
-    await expect(page.getByRole("note")).toContainText(t.payoutsSoonTitle);
-    await expect(page.getByRole("button", { name: t.payoutsButton })).toBeDisabled();
+    await expect(page.getByText(t.payoutsStripeOnly)).toBeVisible();
+    await expect(page.getByRole("note")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: t.payoutsButton })).toBeEnabled();
     await page.waitForLoadState("networkidle");
     await check();
     await shot("4");

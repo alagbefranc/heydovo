@@ -12,11 +12,9 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, signUpErrorText } from "../lib/i18n";
 import { claimDevice } from "../lib/steps";
-import { createTurnstile } from "../lib/turnstile";
+import { TurnstileSilent } from "../lib/turnstile";
 import { CodeBoxes } from "./CodeBoxes";
-
-/** Inlined at build time (docs/ENV.md: a public value), as SignInForm's. */
-const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+import { HumanCheck, useHumanCheck } from "./HumanCheck";
 
 /** Enough of an address to be worth sending; the server decides the rest. */
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -58,22 +56,11 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
    */
   const proved = useRef(false);
   const sending = useRef(false);
-  const widget = useRef<HTMLDivElement>(null);
-  const solve = useRef<(() => Promise<string>) | undefined>(undefined);
+  const human = useHumanCheck(lang);
   const passwordId = useId();
   const hintId = useId();
   const errorId = useId();
   const sentId = useId();
-
-  useEffect(() => {
-    if (widget.current !== null && solve.current === undefined) {
-      solve.current = createTurnstile({
-        siteKey: SITE_KEY,
-        container: widget.current,
-        locale: lang,
-      });
-    }
-  }, [lang, step]);
 
   // Each new step puts the cursor in its one field (not on first load: the page opens calm).
   useEffect(() => {
@@ -95,8 +82,10 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
     setStep(next);
   };
 
-  const token = (): Promise<string> =>
-    (solve.current ?? (() => Promise.reject(new Error("no widget"))))();
+  const captchaText = (failed: unknown): string =>
+    failed instanceof TurnstileSilent
+      ? `${t.errCaptchaSignUp} ${t.errCaptchaSilent}`
+      : t.errCaptchaSignUp;
 
   const toPassword = (): void => {
     const value = email.trim();
@@ -138,10 +127,10 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
     }
     let turnstileToken: string;
     try {
-      turnstileToken = await token();
-    } catch {
+      turnstileToken = await human.token();
+    } catch (failed) {
       setBusy(false);
-      setError(t.errCaptchaSignUp);
+      setError(captchaText(failed));
       return;
     }
     const answer = await post("/auth/sign-up", { email, password: pass, turnstileToken });
@@ -203,10 +192,10 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
     setResent(false);
     let answer: Awaited<ReturnType<typeof post>>;
     try {
-      answer = await post("/auth/sign-up/resend", { email, turnstileToken: await token() });
-    } catch {
+      answer = await post("/auth/sign-up/resend", { email, turnstileToken: await human.token() });
+    } catch (failed) {
       setBusy(false);
-      setCodeError(t.errCaptchaSignUp);
+      setCodeError(captchaText(failed));
       return;
     }
     setBusy(false);
@@ -311,12 +300,12 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
             label={t.passwordLabel}
             inputID={passwordId}
             isDisabled={busy}
+            // Always the same (as CodeBoxes'), or Astryx draws the input anew with the message and
+            // the password is lost: a press after "Try again" would ask for it once more.
+            statusVariant="detached"
             {...(error === undefined
               ? {}
-              : {
-                  status: { type: "error", message: error, messageID: errorId },
-                  statusVariant: "detached",
-                })}
+              : { status: { type: "error", message: error, messageID: errorId } })}
           >
             <input
               id={passwordId}
@@ -351,7 +340,8 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
             variant="primary"
             size="lg"
             type="submit"
-            isLoading={busy}
+            isLoading={busy && !human.asked}
+            isDisabled={human.asked}
           />
         </>
       ) : (
@@ -381,7 +371,8 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
             variant="primary"
             size="lg"
             type="submit"
-            isLoading={busy}
+            isLoading={busy && !human.asked}
+            isDisabled={human.asked}
           />
           <Button
             label={t.resendCode}
@@ -396,8 +387,12 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
           />
         </>
       )}
-      {/* Turnstile's (invisible) widget: kept across the steps, run for each email sent. */}
-      <div ref={widget} className="vp-turnstile" />
+      {/* Kept across the steps, run for each email sent. */}
+      <HumanCheck
+        asked={human.asked}
+        box={human.box}
+        line={step === "code" ? t.askResend : t.askSignUp}
+      />
       {step === "email" ? null : (
         <Text as="p" color="secondary" className="vp-help">
           {t.signUpHelp}{" "}

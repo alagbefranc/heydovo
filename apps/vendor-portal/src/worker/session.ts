@@ -86,6 +86,8 @@ export interface TokenClaims {
   aal?: string;
   exp?: number;
   sessionId?: string;
+  /** When the newest authenticator code of this session was accepted (`amr`, epoch seconds). */
+  twoFactorAt?: number;
   /** Whether `app_metadata` names a store or a role (vendor-service writes both, docs/AUTH.md §3). */
   store: boolean;
   /** `app_metadata.vendor_role` (owner, manager or staff), when it is a word. */
@@ -116,10 +118,22 @@ export function tokenClaims(jwt: string): TokenClaims | null {
     if (typeof p["exp"] === "number") claims.exp = p["exp"];
     if (typeof p["session_id"] === "string") claims.sessionId = p["session_id"];
     if (typeof role === "string") claims.role = role;
+    const at = newestCode(p["amr"]);
+    if (at !== undefined) claims.twoFactorAt = at;
     return claims;
   } catch {
     return null;
   }
+}
+
+/** The newest "totp" time in a token's `amr`, read as auth-security-service's session check does. */
+function newestCode(amr: unknown): number | undefined {
+  if (!Array.isArray(amr)) return undefined;
+  const times = (amr as unknown[]).flatMap((entry) => {
+    const { method, timestamp } = (entry ?? {}) as { method?: unknown; timestamp?: unknown };
+    return method === "totp" && typeof timestamp === "number" && timestamp > 0 ? [timestamp] : [];
+  });
+  return times.length === 0 ? undefined : Math.max(...times);
 }
 
 /**

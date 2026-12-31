@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { IMPORT_TEXT, columnName, countText, problemText } from "../src/lib/import-i18n";
-import type { Problem } from "../src/lib/import-items";
+import type { Problem } from "../src/lib/import-sort";
 
 describe("the words of adding many at once", () => {
   const { en, fr } = IMPORT_TEXT;
@@ -37,16 +37,17 @@ describe("the words of adding many at once", () => {
   it("cuts a long text of the file short wherever it is said", () => {
     const long = "a".repeat(5000);
     expect(columnName("en", long, 0)).toBe(`${"a".repeat(79)}…`);
-    const problems: Problem[] = [
+    const problems: Exclude<Problem, { kind: "word" }>[] = [
       { kind: "price" },
-      { kind: "alike", ids: [], size: long },
-      { kind: "alike", ids: [], size: undefined },
-      { kind: "which", id: "p1", cents: 1499, brand: undefined },
-      { kind: "which", id: "p1", cents: 1499, brand: long },
+      { kind: "alike", size: long },
+      { kind: "alike", size: undefined },
+      { kind: "which", cents: 1499, isMany: false },
+      { kind: "which", cents: 1499, isMany: true },
+      { kind: "which", cents: 1499, isMany: false, brand: long },
     ];
     for (const problem of problems)
       expect(
-        problemText("en", problem, { name: long, said: long }).length,
+        problemText("en", problem, { name: long, said: long, cents: 1299 }).length,
         problem.kind,
       ).toBeLessThan(300);
   });
@@ -57,21 +58,26 @@ describe("the words of adding many at once", () => {
   });
 
   it("says what each thing to settle is, with what the file or the list says", () => {
-    const item = { name: "Rice", said: "2 for $5" };
+    const item = { name: "Rice", said: "2 for $5", cents: 120_000 };
     expect(problemText("en", { kind: "price" }, item)).toContain("2 for $5");
     expect(problemText("en", { kind: "price" }, { ...item, said: "" })).toBe("It has no price.");
     expect(problemText("fr", { kind: "twice", cents: 1299 }, item)).toContain("12,99");
-    const alike = { kind: "alike" as const, ids: [] };
+    expect(problemText("en", { kind: "twice", cents: undefined }, item)).not.toContain("$");
+    const alike = { kind: "alike" as const };
     expect(problemText("en", { ...alike, size: "10 lb" }, item)).toContain("10 lb");
     expect(problemText("en", { ...alike, size: undefined }, item)).not.toContain("undefined");
-    const which = { kind: "which", id: "p1", cents: 1499 } as const;
+    const which = { kind: "which", cents: 1499, isMany: false } as const;
     expect(problemText("en", { ...which, brand: "Tilda" }, item)).toBe(
       "Your list has this one from Tilda, at $14.99. Is it the same one?",
     );
-    expect(problemText("fr", { ...which, brand: undefined }, item)).toContain("14,99");
-    // Nothing in a file or a list is a blank to fill.
-    expect(problemText("en", { kind: "price" }, { name: "Rice", said: "{price}" })).toContain(
-      "{price}",
+    expect(problemText("fr", which, item)).toContain("14,99");
+    expect(problemText("en", { ...which, isMany: true }, item)).toContain("more than once");
+    // A price that looks high, and one far from what the store sells it at, higher or lower.
+    expect(problemText("en", { kind: "unusual", was: undefined }, item)).toContain("$1,200.00");
+    expect(problemText("en", { kind: "unusual", was: 1200 }, item)).toBe(
+      "You sell it at $12.00 now, and this says $1,200.00. Is that right?",
     );
+    // Nothing in a file or a list is a blank to fill.
+    expect(problemText("en", { kind: "price" }, { ...item, said: "{price}" })).toContain("{price}");
   });
 });

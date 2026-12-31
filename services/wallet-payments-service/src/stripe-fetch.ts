@@ -5,8 +5,8 @@ import type { HoldStatus, PaymentMetadata, Stripe, StripeRefund } from "./stripe
 
 /**
  * The real Stripe adapter: plain fetch to api.stripe.com only, the secret key only in the
- * Authorization header, a 10-second timeout, no redirects followed, the response read up to
- * 256 KiB and checked with zod. Errors carry a failure kind and Stripe's short code, never the
+ * Authorization header, a 10-second timeout (or the call's own), no redirects followed, the response
+ * read up to 256 KiB and checked with zod. Errors carry a failure kind and Stripe's short code, never the
  * request, Stripe's message or a URL (docs/SECURITY.md rules 8 and 13).
  *
  * The API versions are pinned [CONFIRM at the first test-mode run: docs/overnight/step-12-decisions.md];
@@ -53,6 +53,62 @@ const pathId = (id: string): string => {
 
 const ErrorBody = z.object({
   error: z.object({ type: z.string().max(100).optional(), code: z.string().max(100).optional() }),
+});
+
+/** One of Stripe's words. One that is missing is no word we know, so nothing is decided from it. */
+const word = z
+  .string()
+  .max(100)
+  .nullish()
+  .transform((w) => w ?? "unknown");
+const CapabilityBody = z
+  .object({ status: word, status_details: z.array(z.object({ code: word })).nullish() })
+  .nullish()
+  .transform((c) => c && { status: c.status, codes: (c.status_details ?? []).map((d) => d.code) });
+/**
+ * An Accounts v2 account, only what `getRecipientAccount` reads. `closed` and `rejection` are in
+ * Stripe's current reference and not in the pinned version, which may never send them.
+ */
+const RecipientBody = z.object({
+  closed: z.boolean().nullish(),
+  rejection: z.object({ platform_rejection: z.object({}).nullish() }).nullish(),
+  configuration: z
+    .object({
+      recipient: z
+        .object({
+          capabilities: z
+            .object({
+              stripe_balance: z
+                .object({ stripe_transfers: CapabilityBody, payouts: CapabilityBody })
+                .nullish(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+  requirements: z
+    .object({
+      entries: z
+        .array(
+          z.object({
+            awaiting_action_from: word,
+            minimum_deadline: z.object({ status: word }).nullish(),
+          }),
+        )
+        .nullish(),
+      summary: z
+        .object({
+          minimum_deadline: z
+            .object({
+              status: word,
+              time: z.iso.datetime({ offset: true }).optional().catch(undefined),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
 });
 
 const metadataOf = (m: PaymentMetadata) => ({
@@ -124,6 +180,7 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
       form?: Record<string, unknown>;
       json?: Record<string, unknown>;
       idempotencyKey?: string;
+      timeoutMs?: number | undefined;
     },
   ): Promise<T> {
     const v2 = request.path.startsWith("/v2/");
@@ -147,7 +204,7 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
         headers,
         ...(body === undefined ? {} : { body }),
         redirect: "manual",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(request.timeoutMs ?? TIMEOUT_MS),
       });
     } catch {
       throw new StripeError("unavailable");
@@ -485,7 +542,7 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
       return first === undefined ? undefined : { id: first.id, amountCents: first.amount };
     },
 
-    createRecipientAccount: async ({ vendorId, contactEmail, idempotencyKey }) =>
+    createRecipientAccount: async ({ vendorId, contactEmail, idempotencyKey, timeoutMs }) =>
       call(z.object({ id: StripeId("acct") }), {
         method: "POST",
         path: "/v2/core/accounts",
@@ -506,15 +563,17 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
           metadata: { vendor_id: vendorId },
         },
         idempotencyKey,
+        timeoutMs,
       }),
 
-    async createAccountLink({ accountId, refreshUrl, returnUrl }) {
+    async createAccountLink({ accountId, refreshUrl, returnUrl, timeoutMs }) {
       const out = await call(
         z.object({
+          // Stripe's reference shows accounts.stripe.com, its test mode answered connect. (D-248).
           url: z
             .string()
             .max(2000)
-            .regex(/^https:\/\/connect\.stripe\.com\//),
+            .regex(/^https:\/\/(?:connect|accounts)\.stripe\.com\//),
           expires_at: z.iso.datetime({ offset: true }),
         }),
         {
@@ -531,9 +590,39 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
               },
             },
           },
+          timeoutMs,
         },
       );
       return { url: out.url, expiresAt: Date.parse(out.expires_at) };
+    },
+
+    async getRecipientAccount({ accountId, timeoutMs }) {
+      const out = await call(RecipientBody.extend({ id: z.literal(accountId) }), {
+        method: "GET",
+        // Both come back null unless they are asked for.
+        path: `/v2/core/accounts/${pathId(accountId)}?include[0]=configuration.recipient&include[1]=requirements`,
+        timeoutMs,
+      });
+      const balance = out.configuration?.recipient?.capabilities?.stripe_balance;
+      const entries = out.requirements?.entries;
+      const soonest = out.requirements?.summary?.minimum_deadline ?? undefined;
+      return {
+        closed: out.closed === true || Boolean(out.rejection?.platform_rejection),
+        transfers: balance?.stripe_transfers ?? undefined,
+        payouts: balance?.payouts ?? undefined,
+        // Null inside `requirements` is an empty list; `requirements` itself null is not said.
+        requirements:
+          entries === null
+            ? []
+            : entries?.map((entry) => ({
+                awaiting: entry.awaiting_action_from,
+                deadline: entry.minimum_deadline?.status ?? "unknown",
+              })),
+        soonest: soonest && {
+          status: soonest.status,
+          at: soonest.time === undefined ? undefined : Date.parse(soonest.time),
+        },
+      };
     },
 
     async stageDisputeEvidence({ disputeId, evidence, idempotencyKey }) {

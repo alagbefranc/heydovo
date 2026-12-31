@@ -210,9 +210,12 @@ export function fakeAuth() {
 export function harness(
   options: {
     livemode?: boolean;
-    payoutEmail?: (vendorId: string) => Promise<string>;
+    /** vendor-service's answer for the owner's email: OWNER_EMAIL unless a test says. */
+    payoutEmail?: () => Promise<string>;
     /** vendor-service's answer for the store's zone: America/Toronto unless a test says. */
     vendorTimezone?: () => Promise<string>;
+    /** PAYOUT_SETUP_ENABLED: on unless a test says. */
+    payoutSetup?: boolean;
   } = {},
 ) {
   const db = memoryStore();
@@ -221,6 +224,7 @@ export function harness(
   let now = NOW;
   const lines: string[] = [];
   const zonesAsked: string[] = [];
+  const emailsAsked: string[] = [];
   const deps: Deps = {
     store: db.store,
     stripe: stripe.stripe,
@@ -234,18 +238,24 @@ export function harness(
       }),
     urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
     payLinkMode: "checkout",
+    payoutSetup: options.payoutSetup ?? true,
     livemode: options.livemode ?? false,
     vendorTimezone: (vendorId) => {
       zonesAsked.push(vendorId);
       return options.vendorTimezone?.() ?? Promise.resolve("America/Toronto");
     },
-    ...(options.payoutEmail === undefined ? {} : { payoutEmail: options.payoutEmail }),
+    payoutEmail: (vendorId) => {
+      emailsAsked.push(vendorId);
+      return options.payoutEmail?.() ?? Promise.resolve(OWNER_EMAIL);
+    },
   };
   const h = createHandlers(deps);
   return {
     db,
     /** The vendors whose zone was asked of vendor-service, in order. */
     zonesAsked,
+    /** The vendors whose owner's email was asked of vendor-service, in order. */
+    emailsAsked,
     stripe,
     auth,
     deps,
@@ -276,6 +286,7 @@ export function homeWeek(timezone: string, now: number): { from: string; to: str
 export const USER = "0193a000-0000-7000-8000-000000000101";
 export const OTHER_USER = "0193a000-0000-7000-8000-000000000102";
 export const VENDOR = "0193a000-0000-7000-8000-000000000201";
+export const OWNER_EMAIL = "owner@example.com";
 export const CARD = "0193a000-0000-7000-8000-000000000301";
 
 /** Gives the user a saved default card in the Vault. */

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_CSV_BYTES } from "../src/lib/import-publish";
+import { MAX_ROWS_BYTES } from "../src/lib/import-limits";
 import {
   type PortalEnv,
   type RateLimit,
@@ -8,6 +10,7 @@ import {
   portalWorker,
 } from "../src/worker/portal-worker";
 import { COOKIES } from "../src/worker/session";
+import { MemoryCaps } from "./cap-storage";
 
 /**
  * The Worker's own decisions around Supabase Auth and the gateway (review of PR #129: H1, M1-M3,
@@ -46,6 +49,7 @@ let env: PortalEnv & {
   VP_AUTH_IP_LIMIT: Limiter;
   VP_AUTH_ACCOUNT_LIMIT: Limiter;
   VP_AUTH_CODE_LIMIT: Limiter;
+  VP_CODE_CAP: MemoryCaps;
 };
 
 const inner = {
@@ -56,7 +60,11 @@ const inner = {
       }),
     ),
 };
-const worker = portalWorker(inner, { buildEnvironment: "local", earningsEnabled: true });
+const worker = portalWorker(inner, {
+  buildEnvironment: "local",
+  earningsEnabled: true,
+  payoutsEnabled: true,
+});
 
 function jwt(claims: object): string {
   const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -130,6 +138,7 @@ beforeEach(() => {
     VP_AUTH_IP_LIMIT: new Limiter(30),
     VP_AUTH_ACCOUNT_LIMIT: new Limiter(10),
     VP_AUTH_CODE_LIMIT: new Limiter(5),
+    VP_CODE_CAP: new MemoryCaps(),
   };
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -144,6 +153,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -216,26 +226,25 @@ describe("H1: rate limits on /auth/*", () => {
     expect(gatewayCalls).toBe(2);
   });
 
-  it("takes a batch of items, and no more, on the list's own route", async () => {
+  it("takes a call full of an import's rows, and no more", async () => {
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
-    const bulk = "/api/catalogue-quotes-service/bulkUpload";
-    // The largest one the page makes: its file as base64, in the JSON around it.
-    const batch = {
-      locationId: "0190c5a0-0000-7000-8000-0000000000a1",
-      format: "csv",
-      contentBase64: "A".repeat(Math.ceil(MAX_CSV_BYTES / 3) * 4),
-      idempotencyKey: "0190c5a0-0000-7000-8000-0000000000a2",
-    };
-    expect((await post(bulk, batch, session)).status).toBe(200);
-    expect((await post(bulk, "A".repeat(256 * 1024 + 1), session)).status).toBe(400);
+    const rows = "/api/catalogue-quotes-service/addImportRows";
+    expect((await post(rows, "A".repeat(MAX_ROWS_BYTES), session)).status).toBe(200);
+    expect((await post(rows, "A".repeat(MAX_ROWS_BYTES + 1), session)).status).toBe(400);
     expect(gatewayCalls).toBe(1);
+    // The import's other calls are small ones.
+    const save = "/api/catalogue-quotes-service/saveImportItem";
+    expect((await post(save, "A".repeat(16 * 1024 + 1), session)).status).toBe(400);
   });
 
-  it("does not take a long list's batches from the sign-in's per-IP budget", async () => {
+  it("does not take a long list's calls from the sign-in's per-IP budget", async () => {
     env.VP_AUTH_IP_LIMIT = new Limiter(0);
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
-    const res = await post("/api/catalogue-quotes-service/bulkUpload", {}, session);
-    expect(res.status).toBe(200);
+    const of = (method: string) => post(`/api/catalogue-quotes-service/${method}`, {}, session);
+    for (const method of [
+      ...["startImport", "addImportRows", "getImport", "saveImportItem", "publishImport"],
+    ])
+      expect((await of(method)).status).toBe(200);
   });
 
   it("refuses a declared body over the cap without reading it (review M1: cookies are not verified here)", async () => {
@@ -382,12 +391,13 @@ describe("M1: the refresh path and a gateway 401", () => {
   });
 });
 
-describe("statements and payouts are the owner's alone", () => {
+describe("statements, payouts and the bank account are the owner's alone", () => {
   const sid = "55555555-5555-4555-8555-555555555555";
   const ROUTES = [
     "/api/wallet-payments-service/getVendorStatement",
     "/api/wallet-payments-service/listVendorPayouts",
   ];
+  const BANK = "/api/wallet-payments-service/createConnectOnboardingLink";
   const as = (vendor_role: unknown, expIn = 3_600) =>
     jwt({
       aal: "aal2",
@@ -397,15 +407,15 @@ describe("statements and payouts are the owner's alone", () => {
     });
 
   it("lets the owner through to the gateway", async () => {
-    for (const path of ROUTES) {
+    for (const path of [...ROUTES, BANK]) {
       const res = await post(path, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
       expect(res.status, path).toBe(200);
     }
-    expect(gatewayCalls).toBe(ROUTES.length);
+    expect(gatewayCalls).toBe(ROUTES.length + 1);
   });
 
   it("refuses a manager, staff and an unreadable role before the gateway, and keeps them signed in", async () => {
-    for (const path of ROUTES) {
+    for (const path of [...ROUTES, BANK]) {
       for (const role of ["manager", "staff", undefined, ["owner"], "Owner"]) {
         const res = await post(path, {}, `${COOKIES.access}=${as(role)}; ${rt("rt")}`);
         expect(res.status, `${path} ${JSON.stringify(role)}`).toBe(403);
@@ -423,6 +433,16 @@ describe("statements and payouts are the owner's alone", () => {
     const res = await post(ROUTES[0] ?? "", {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
     expect(res.status).toBe(403);
     expect((await errorOf(res)).code).toBe("FORBIDDEN");
+  });
+
+  it("passes on that the code is too old for the bank account, and the person stays signed in", async () => {
+    gatewayAnswer = () =>
+      Response.json({ error: { code: "TWO_FACTOR_REQUIRED" } }, { status: 403 });
+    const res = await post(BANK, {}, `${COOKIES.access}=${as("owner")}; ${rt("rt")}`);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe("TWO_FACTOR_REQUIRED");
+    expect(cleared(res, COOKIES.access)).toBe(false);
+    expect(cleared(res, COOKIES.refresh)).toBe(false);
   });
 
   it("goes by the renewed token's role, not the expired one's", async () => {
@@ -470,7 +490,10 @@ describe("statements and payouts are the owner's alone", () => {
       to.fetch(new Request(`${ORIGIN}${path}`, { headers: signedIn ? { cookie } : {} }), env, {});
     // Anything but a build made with the flag on is off.
     for (const earningsEnabled of [false, undefined, "true"]) {
-      const off = portalWorker(inner, { buildEnvironment: "local", earningsEnabled });
+      const off = portalWorker(inner, {
+        ...{ buildEnvironment: "local", earningsEnabled },
+        payoutsEnabled: true,
+      });
       for (const path of ROUTES) {
         const res = await post(path, {}, cookie, {}, off);
         expect(res.status, path).toBe(404);
@@ -490,6 +513,31 @@ describe("statements and payouts are the owner's alone", () => {
       gatewayCalls = 0;
     }
     expect((await page("/en/earnings", worker)).status).toBe(200);
+  });
+
+  it("with the bank page's flag off, answers neither the page nor its route, whoever asks", async () => {
+    const cookie = `${COOKIES.access}=${as("owner")}; ${rt("rt")}`;
+    const page = (path: string, to: typeof worker) =>
+      to.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie } }), env, {});
+    for (const payoutsEnabled of [false, undefined, "true"]) {
+      const off = portalWorker(inner, {
+        ...{ buildEnvironment: "local", earningsEnabled: true },
+        payoutsEnabled,
+      });
+      const res = await post(BANK, {}, cookie, {}, off);
+      expect(res.status).toBe(404);
+      expect((await errorOf(res)).code).toBe("NOT_FOUND");
+      expect(gatewayCalls).toBe(0);
+      const moved = await page("/fr/settings/payouts?done=1", off);
+      expect([moved.status, moved.headers.get("location")]).toEqual([303, "/fr"]);
+      // Stripe's way back is no address of ours then: Next.js's own "not found".
+      expect((await page("/settings/payouts?done=1", off)).headers.get("location")).toBeNull();
+      // Earnings and step 4 are not this flag's.
+      for (const path of ["/en/earnings", "/en/setup/payouts"]) {
+        expect((await page(path, off)).status, path).toBe(200);
+      }
+    }
+    expect((await page("/en/settings/payouts", worker)).status).toBe(200);
   });
 });
 
@@ -639,6 +687,38 @@ describe("L5 and M3: pages", () => {
     expect(res.headers.getSetCookie()).toEqual([
       "__Host-vp-b=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax",
     ]);
+  });
+
+  it("brings a person back from Stripe signed in: to their language, then through the bounce", async () => {
+    const headers = {
+      "sec-fetch-site": "cross-site",
+      "sec-fetch-mode": "navigate",
+      // What a cross-site arrival carries: the language's cookie is Lax, the session's Strict.
+      cookie: "__Host-vp-lang=fr",
+    };
+    const back = await page("/settings/payouts?done=1", { headers });
+    expect(back.headers.get("location")).toBe("/fr/settings/payouts?done=1");
+    const bounced = await page("/fr/settings/payouts?done=1", { headers });
+    expect(bounced.status).toBe(200);
+    // The same address again, with its query: a refresh with no address of its own.
+    expect(await bounced.text()).toContain('<meta http-equiv="refresh" content="0">');
+  });
+
+  it("bounces the next arrival too, once the last one came through with its session", async () => {
+    const marker = "__Host-vp-b";
+    const reload = (cookie: string) =>
+      page("/en/settings/payouts?done=1", {
+        headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", cookie },
+      });
+    // The reload has the session: the marker did its work and goes, so that a second trip to
+    // Stripe within its half minute does not end on the sign-in page.
+    const through = await reload(`${marker}=1; ${rt("rt")}`);
+    expect(through.status).toBe(200);
+    expect(cleared(through, marker)).toBe(true);
+    expect(through.headers.getSetCookie()).toHaveLength(1);
+    // Without a session it stays (no loop), and nobody else is sent one.
+    expect((await reload(`${marker}=1`)).headers.getSetCookie()).toEqual([]);
+    expect((await reload(rt("rt"))).headers.getSetCookie()).toEqual([]);
   });
 
   it("does not bounce twice, the reload (same-origin), or a visit that has its cookies", async () => {
@@ -1218,5 +1298,488 @@ describe("sign-up: pages", () => {
     expect([res.status, res.headers.get("location")]).toEqual([303, "/en/sign-in"]);
     const aal1 = token("aal1", "e1111111-1111-4111-8111-111111111111");
     expect((await get("/en/sign-up/authenticator", enrolCookie(aal1))).status).toBe(200);
+  });
+});
+
+/**
+ * A fresh code without signing out (D-249): `/auth/refresh` gives the page's session new tokens and
+ * says when its newest code was accepted; `/auth/step-up` takes another code from the person's
+ * authenticator on that same session. That Supabase then dates the code anew, and the gateway reads
+ * it so, is proven on the real ones in e2e-real/step-up.spec.ts.
+ */
+describe("a fresh code on a session that is already two-step (D-249)", () => {
+  const sid = "88888888-8888-4888-8888-888888888888";
+  const FACTOR = "99999999-9999-4999-8999-999999999999";
+  /** A session token whose codes were accepted at these times (epoch seconds, Supabase's clock). */
+  const session = (
+    totpAt: number[],
+    { aal = "aal2", expIn = 3_600, id = sid }: { aal?: string; expIn?: number; id?: unknown } = {},
+  ) =>
+    jwt({
+      aal,
+      exp: now() + expIn,
+      session_id: id,
+      amr: [
+        { method: "password", timestamp: 1_000 },
+        ...totpAt.map((timestamp) => ({ method: "totp", timestamp })),
+      ],
+    });
+  const old = session([2_000]);
+  const signedIn = `${COOKIES.access}=${old}; ${rt("rt-old")}`;
+  const supabaseTakes = (access = session([9_000])) => {
+    answers["/user"] = () =>
+      Response.json({ factors: [{ id: FACTOR, factor_type: "totp", status: "verified" }] });
+    answers[`/factors/${FACTOR}/challenge`] = () => Response.json({ id: "challenge-1" });
+    answers[`/factors/${FACTOR}/verify`] = () =>
+      Response.json({ access_token: access, refresh_token: "rt-new" });
+  };
+  const renewsTo = (access: string) => {
+    answers["/token?grant_type=refresh_token"] = () =>
+      Response.json({ access_token: access, refresh_token: "rt-new" });
+  };
+  const refusedBySupabase = (error_code: string, status: number) => () =>
+    Response.json({ error_code }, { status });
+
+  describe("POST /auth/step-up", () => {
+    it("checks the code with the person's own authenticator and replaces both cookies together", async () => {
+      const access = session([9_000]);
+      supabaseTakes(access);
+      const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(setTo(res, COOKIES.access)).toBe(access);
+      expect(refreshTokenIn(res)).toBe("rt-new");
+      expect(refreshMaxAge(res)).toBe(12 * 3_600);
+      expect(setCookies(res)).toHaveLength(2);
+      // One rotation of the refresh token at most: the code alone, never a refresh as well. With
+      // two, a lost answer would leave this browser two tokens behind, and that ends the session.
+      expect(supabaseCalls()).toEqual([
+        "/user",
+        `/factors/${FACTOR}/challenge`,
+        `/factors/${FACTOR}/verify`,
+      ]);
+      expect(calls.every((c) => c.auth === `Bearer ${old}`)).toBe(true);
+      expect(JSON.parse(calls[2]?.body ?? "{}")).toEqual({
+        challenge_id: "challenge-1",
+        code: "123456",
+      });
+    });
+
+    it("takes the factor from Supabase, never from the page", async () => {
+      supabaseTakes();
+      const body = { code: "123456", factorId: "someone-elses", factor_id: "someone-elses" };
+      expect((await post("/auth/step-up", body, signedIn)).status).toBe(200);
+      expect(JSON.stringify(calls)).not.toContain("someone-elses");
+    });
+
+    it("needs a live two-step session, and asks Supabase nothing without one", async () => {
+      supabaseTakes();
+      const over = `${COOKIES.refresh}=${String(now() - 5)}.rt`;
+      const cases: Record<string, string | undefined> = {
+        "no cookies": undefined,
+        "no access token": rt("rt-old"),
+        "no refresh token": `${COOKIES.access}=${old}`,
+        "12 idle hours past": `${COOKIES.access}=${old}; ${over}`,
+        "password only": `${COOKIES.access}=${session([], { aal: "aal1" })}; ${rt("rt-old")}`,
+        "about to expire": `${COOKIES.access}=${session([2_000], { expIn: 30 })}; ${rt("rt-old")}`,
+        "no session id": `${COOKIES.access}=${session([2_000], { id: null })}; ${rt("rt-old")}`,
+        unreadable: `${COOKIES.access}=garbage; ${rt("rt-old")}`,
+        "the sign-in's code step": pendingCookie(session([], { aal: "aal1" })),
+      };
+      for (const [why, cookie] of Object.entries(cases)) {
+        const res = await post("/auth/step-up", { code: "123456" }, cookie);
+        expect(res.status, why).toBe(401);
+        expect(await codeOf(res), why).toBe("SESSION_INVALID");
+        expect(setCookies(res), why).toEqual([]);
+      }
+      expect(calls).toEqual([]);
+      expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual([]);
+    });
+
+    it("refuses anything but six digits before counting a try or asking Supabase", async () => {
+      supabaseTakes();
+      for (const code of [undefined, "", "12345", "1234567", "12345a", 123456, ["123456"]]) {
+        const res = await post("/auth/step-up", { code }, signedIn);
+        expect(await codeOf(res), JSON.stringify(code)).toBe("CODE_INVALID");
+      }
+      expect(calls).toEqual([]);
+      expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual([]);
+    });
+
+    it("counts each try with the sign-in's own, on the session, and past the limit asks nothing", async () => {
+      env.VP_AUTH_CODE_LIMIT = new Limiter(2);
+      supabaseTakes();
+      answers[`/factors/${FACTOR}/verify`] = refusedBySupabase("mfa_verification_failed", 422);
+      // The code step of the sign-in that made this session counts under the same key.
+      await post(
+        "/auth/verify",
+        { code: "000000" },
+        pendingCookie(session([], { aal: "aal1", id: sid })),
+      );
+      expect(await codeOf(await post("/auth/step-up", { code: "000000" }, signedIn))).toBe(
+        "CODE_INVALID",
+      );
+      const before = calls.length;
+      const res = await post("/auth/step-up", { code: "000000" }, signedIn);
+      expect(res.status).toBe(429);
+      expect(await codeOf(res)).toBe("RATE_LIMITED");
+      expect(calls.length).toBe(before);
+      expect(new Set(env.VP_AUTH_CODE_LIMIT.keys)).toEqual(new Set([`code|${sid}`]));
+    });
+
+    it("fails closed: no limiter, a limiter that breaks, no project configured", async () => {
+      supabaseTakes();
+      const broken = { limit: () => Promise.reject(new Error("down")) };
+      const without: ((e: Record<string, unknown>) => void)[] = [
+        (e) => delete e["VP_AUTH_CODE_LIMIT"],
+        (e) => delete e["VP_AUTH_IP_LIMIT"],
+        (e) => (e["VP_AUTH_CODE_LIMIT"] = broken),
+        (e) => delete e["SUPABASE_URL"],
+      ];
+      const whole = { ...env };
+      for (const change of without) {
+        env = { ...whole };
+        change(env as unknown as Record<string, unknown>);
+        const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+        expect(res.status).toBe(503);
+        expect(setCookies(res)).toEqual([]);
+      }
+      expect(calls).toEqual([]);
+    });
+
+    it("never signs anyone out: a wrong code, any limit, an outage, a lost authenticator", async () => {
+      const verify = `/factors/${FACTOR}/verify`;
+      const cases: [string, string, () => Response, string, number][] = [
+        ["wrong", verify, refusedBySupabase("mfa_verification_failed", 422), "CODE_INVALID", 400],
+        ["stale", verify, refusedBySupabase("mfa_challenge_expired", 422), "CODE_INVALID", 400],
+        ["Supabase's limit", verify, refusedBySupabase("x", 429), "RATE_LIMITED", 429],
+        ["down", verify, () => new Response("oops", { status: 500 }), "UNAVAILABLE", 503],
+        ["half an answer", verify, () => Response.json({ access_token: "a" }), "UNAVAILABLE", 503],
+        ["ended", "/user", refusedBySupabase("session_not_found", 403), "SESSION_INVALID", 401],
+        ["none left", "/user", () => Response.json({ factors: [] }), "TWO_FACTOR_REQUIRED", 403],
+        [
+          "not two-step after it",
+          verify,
+          () => Response.json({ access_token: session([], { aal: "aal1" }), refresh_token: "r" }),
+          "TWO_FACTOR_REQUIRED",
+          403,
+        ],
+      ];
+      for (const [why, path, answer, code, status] of cases) {
+        env.VP_AUTH_CODE_LIMIT = new Limiter(5);
+        supabaseTakes();
+        answers[path] = answer;
+        const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+        expect([res.status, await codeOf(res)], why).toEqual([status, code]);
+        expect(setCookies(res), why).toEqual([]);
+      }
+      expect(supabaseCalls()).not.toContain("/logout?scope=local");
+    });
+  });
+
+  /**
+   * The owner's rule (D-257): after 10 wrong codes in an hour, no more codes for that session for an
+   * hour, still signed in. The counting itself: test/code-cap.test.ts.
+   */
+  describe("ten wrong codes in an hour (D-257)", () => {
+    const VERIFY = `/factors/${FACTOR}/verify`;
+    const HOUR = 3_600_000;
+    const wrong = refusedBySupabase("mfa_verification_failed", 422);
+    const right = () => Response.json({ access_token: session([9_000]), refresh_token: "rt-new" });
+    const outcome = async (r: Response): Promise<unknown[]> => [
+      r.status,
+      r.ok ? "ok" : await codeOf(r),
+      r.headers.get("retry-after"),
+    ];
+    const WRONG = [400, "CODE_INVALID", null];
+    const OK = [200, "ok", null];
+    /** One code on this session, Supabase answering this about it. */
+    const tryCode = (answer: () => Response, cookie = signedIn): Promise<Response> => {
+      answers[VERIFY] = answer;
+      return post("/auth/step-up", { code: "123456" }, cookie);
+    };
+    const nineWrong = async (): Promise<void> => {
+      for (let i = 0; i < 9; i += 1) expect(await outcome(await tryCode(wrong))).toEqual(WRONG);
+    };
+    /** An answer that never comes, and the Worker's clock moved past its wait for one. */
+    const silence = (): Promise<never> => {
+      setImmediate(() => vi.advanceTimersByTime(3_000));
+      return new Promise<never>(() => undefined);
+    };
+    const checkedCodes = (): number => calls.filter((c) => c.path === VERIFY).length;
+
+    beforeEach(() => {
+      supabaseTakes();
+      // The minute's own limits are tested above.
+      env.VP_AUTH_IP_LIMIT = new Limiter(1_000);
+      env.VP_AUTH_CODE_LIMIT = new Limiter(1_000);
+    });
+
+    it("pauses codes for an hour, the right one too, and signs nobody out", async () => {
+      await nineWrong();
+      const tenth = await tryCode(wrong);
+      expect(await outcome(tenth)).toEqual([429, "TOO_MANY_CODES", "3600"]);
+      env.VP_CODE_CAP.ahead = HOUR - 90_000;
+      const paused = await tryCode(right);
+      const [status, code, wait] = await outcome(paused);
+      expect([status, code]).toEqual([429, "TOO_MANY_CODES"]);
+      expect(Number(wait)).toBeGreaterThan(80);
+      expect(Number(wait)).toBeLessThanOrEqual(90);
+      // The right one was not checked, nothing was signed out, and no cookie was touched.
+      expect(checkedCodes()).toBe(10);
+      expect(supabaseCalls()).not.toContain("/logout?scope=local");
+      expect([...setCookies(tenth), ...setCookies(paused)]).toEqual([]);
+      env.VP_CODE_CAP.ahead = HOUR;
+      expect(await outcome(await tryCode(right))).toEqual(OK);
+    });
+
+    it("lets ten of forty codes sent at once be checked", async () => {
+      const sent = await Promise.all(Array.from({ length: 40 }, () => tryCode(wrong)));
+      expect(checkedCodes()).toBe(10);
+      expect(sent.map((r) => r.status).filter((s) => s === 400)).toHaveLength(9);
+      expect(sent.map((r) => r.status).filter((s) => s === 429)).toHaveLength(31);
+    });
+
+    it("a right code costs nothing, and forgives none of the wrong ones", async () => {
+      await nineWrong();
+      for (let i = 0; i < 12; i += 1) expect(await outcome(await tryCode(right))).toEqual(OK);
+      expect((await outcome(await tryCode(wrong)))[1]).toBe("TOO_MANY_CODES");
+    });
+
+    it("counts per session, by the token's own session id, which is never stored as it is", async () => {
+      await nineWrong();
+      await tryCode(wrong);
+      const other = `${COOKIES.access}=${session([2_000], { id: "s-other" })}; ${rt("rt-2")}`;
+      expect(await outcome(await tryCode(right, other))).toEqual(OK);
+      // The same session with newer tokens, and a page that names another one: still paused.
+      const newer = `${COOKIES.access}=${session([8_000])}; ${rt("rt-3")}`;
+      const body = { code: "123456", sessionId: "s-other", session_id: "s-other" };
+      expect(await codeOf(await post("/auth/step-up", body, newer))).toBe("TOO_MANY_CODES");
+      const hash = (id: string) => createHash("sha256").update(id).digest("hex");
+      expect([...env.VP_CODE_CAP.counters.keys()]).toEqual([hash(sid), hash("s-other")]);
+    });
+
+    it("what the minute's own limit refuses is not one of the ten", async () => {
+      env.VP_AUTH_CODE_LIMIT = new Limiter(0);
+      for (let i = 0; i < 11; i += 1)
+        expect((await outcome(await tryCode(wrong)))[1]).toBe("RATE_LIMITED");
+      expect(env.VP_CODE_CAP.counters.size).toBe(0);
+    });
+
+    it("a token Supabase does not take spends nobody's tries", async () => {
+      answers["/user"] = refusedBySupabase("bad_jwt", 403);
+      expect(await outcome(await tryCode(right))).toEqual([401, "SESSION_INVALID", null]);
+      expect(env.VP_CODE_CAP.counters.size).toBe(0);
+    });
+
+    it("keeps every try that may have been checked, and gives back one that never was", async () => {
+      const none = (): Response => {
+        throw new TypeError("no answer");
+      };
+      const down = () => new Response("oops", { status: 500 });
+      const aal1 = () =>
+        Response.json({ access_token: session([], { aal: "aal1" }), refresh_token: "r" });
+      const CHALLENGE = `/factors/${FACTOR}/challenge`;
+      const cases: [string, string, () => Response, string, "kept" | "given back"][] = [
+        ["wrong", VERIFY, wrong, "CODE_INVALID", "kept"],
+        ["stale", VERIFY, refusedBySupabase("mfa_challenge_expired", 422), "CODE_INVALID", "kept"],
+        // Refused at Supabase's door: nobody looked at the code.
+        [
+          "Supabase's own limit",
+          VERIFY,
+          refusedBySupabase("over_request_rate_limit", 429),
+          "RATE_LIMITED",
+          "given back",
+        ],
+        // Perhaps checked: `/auth/refresh` would tell a guesser that it was right.
+        ["checked, no answer", VERIFY, none, "UNAVAILABLE", "kept"],
+        ["checked, an error", VERIFY, down, "UNAVAILABLE", "kept"],
+        [
+          "session over",
+          VERIFY,
+          refusedBySupabase("session_not_found", 403),
+          "SESSION_INVALID",
+          "kept",
+        ],
+        ["right, not two-step", VERIFY, aal1, "TWO_FACTOR_REQUIRED", "given back"],
+        ["never sent, no answer", CHALLENGE, none, "UNAVAILABLE", "given back"],
+        ["never sent, an error", CHALLENGE, down, "UNAVAILABLE", "given back"],
+        [
+          "never sent, a limit",
+          CHALLENGE,
+          refusedBySupabase("x", 429),
+          "RATE_LIMITED",
+          "given back",
+        ],
+        ["never sent, no id", CHALLENGE, () => Response.json({}), "UNAVAILABLE", "given back"],
+      ];
+      for (const [why, path, answer, code, fate] of cases) {
+        env.VP_CODE_CAP = new MemoryCaps();
+        supabaseTakes();
+        await nineWrong();
+        answers[VERIFY] = right;
+        answers[path] = answer;
+        const res = await post("/auth/step-up", { code: "123456" }, signedIn);
+        // Only a tenth code said to be wrong announces the pause: about any other the page finds
+        // out first whether it was accepted, or that the session is over.
+        expect(await codeOf(res), why).toBe(code === "CODE_INVALID" ? "TOO_MANY_CODES" : code);
+        expect(setCookies(res), why).toEqual([]);
+        supabaseTakes();
+        const next = await outcome(await tryCode(right));
+        expect(next[1], why).toBe(fate === "kept" ? "TOO_MANY_CODES" : "ok");
+      }
+    });
+
+    it("fails closed: no counter, one that breaks, one that never answers", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const lines: unknown[] = [];
+      vi.spyOn(console, "error").mockImplementation((line: string) => {
+        lines.push((JSON.parse(line) as { event: string }).event);
+      });
+      const broken: unknown[] = [
+        undefined,
+        {
+          getByName: () => {
+            throw new Error("down");
+          },
+        },
+        { getByName: () => ({ take: () => Promise.reject(new Error("down")) }) },
+        { getByName: () => ({ take: silence }) },
+      ];
+      for (const cap of broken) {
+        env = { ...env, VP_CODE_CAP: cap as MemoryCaps };
+        const res = await tryCode(right);
+        expect(await outcome(res)).toEqual([503, "UNAVAILABLE", null]);
+        expect(setCookies(res)).toEqual([]);
+      }
+      expect(checkedCodes()).toBe(0);
+      expect(lines).toEqual(broken.flatMap(() => ["code_cap_failed", "auth_refused"]));
+    });
+
+    it("an accepted code stays accepted when its try cannot be given back", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      for (const giveBack of [() => Promise.reject(new Error("down")), silence]) {
+        const real = new MemoryCaps();
+        const cap = { getByName: (n: string) => ({ ...real.getByName(n), giveBack }) };
+        env = { ...env, VP_CODE_CAP: cap as unknown as MemoryCaps };
+        const res = await tryCode(right);
+        expect(res.status).toBe(200);
+        expect(setCookies(res)).toHaveLength(2);
+      }
+    });
+
+    it("is not the sign-in's or the set-up's rule, and neither takes a signed-in session's code", async () => {
+      const cookieOf = (name: string, a: string) =>
+        `${name}=${Buffer.from(JSON.stringify({ a, r: "rt", f: FACTOR })).toString("base64url")}`;
+      const steps = [
+        ["/auth/verify", COOKIES.pending],
+        ["/auth/enrol/verify", COOKIES.enrol],
+      ] as const;
+      for (const [path, name] of steps) {
+        answers[VERIFY] = wrong;
+        const signingIn = cookieOf(name, session([], { aal: "aal1" }));
+        expect(await codeOf(await post(path, { code: "123456" }, signingIn))).toBe("CODE_INVALID");
+        // A signed-in session's token put there by hand would be a way around the count.
+        calls = [];
+        env.VP_AUTH_CODE_LIMIT = new Limiter(5);
+        const res = await post(path, { code: "123456" }, cookieOf(name, old));
+        expect([res.status, await codeOf(res)]).toEqual([401, "SESSION_INVALID"]);
+        expect([calls, env.VP_AUTH_CODE_LIMIT.keys]).toEqual([[], []]);
+      }
+      expect(env.VP_CODE_CAP.counters.size).toBe(0);
+    });
+  });
+
+  describe("POST /auth/refresh", () => {
+    it("gives the session new tokens, both cookies together, and says when the newest code was taken", async () => {
+      const access = session([2_000, 7_000, 5_000]);
+      renewsTo(access);
+      const res = await post("/auth/refresh", {}, signedIn);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, twoFactorAt: 7_000 });
+      expect(setTo(res, COOKIES.access)).toBe(access);
+      expect(refreshTokenIn(res)).toBe("rt-new");
+      expect(refreshMaxAge(res)).toBe(12 * 3_600);
+      expect(calls.map((c) => [c.path, c.body])).toEqual([
+        ["/token?grant_type=refresh_token", JSON.stringify({ refresh_token: "rt-old" })],
+      ]);
+    });
+
+    it("needs no access token, which may have run out", async () => {
+      renewsTo(session([2_000]));
+      expect((await post("/auth/refresh", {}, rt("rt-old"))).status).toBe(200);
+    });
+
+    it("changes nothing when it fails, whatever the reason", async () => {
+      const cases: [() => Response, string][] = [
+        [refusedBySupabase("refresh_token_not_found", 400), "SESSION_INVALID"],
+        [refusedBySupabase("x", 429), "RATE_LIMITED"],
+        [() => new Response("oops", { status: 500 }), "UNAVAILABLE"],
+        [
+          () => Response.json({ access_token: session([], { aal: "aal1" }), refresh_token: "r" }),
+          "SESSION_INVALID",
+        ],
+      ];
+      for (const [answer, code] of cases) {
+        answers["/token?grant_type=refresh_token"] = answer;
+        const res = await post("/auth/refresh", {}, signedIn);
+        expect(await codeOf(res)).toBe(code);
+        expect(setCookies(res)).toEqual([]);
+      }
+    });
+
+    it("asks Supabase nothing without a live session", async () => {
+      const over = `${COOKIES.refresh}=${String(now() - 5)}.rt`;
+      for (const cookie of [undefined, `${COOKIES.access}=${old}`, over]) {
+        const res = await post("/auth/refresh", {}, cookie);
+        expect(await codeOf(res)).toBe("SESSION_INVALID");
+      }
+      expect(calls).toEqual([]);
+    });
+  });
+
+  for (const path of ["/auth/step-up", "/auth/refresh"]) {
+    it(`${path}: the same checks as every /auth POST`, async () => {
+      supabaseTakes();
+      renewsTo(session([2_000]));
+      for (const origin of ["https://evil.example", "null", `${ORIGIN}.evil.example`]) {
+        const res = await post(path, { code: "123456" }, signedIn, { origin });
+        expect([res.status, await codeOf(res)]).toEqual([403, "FORBIDDEN"]);
+      }
+      const get = await worker.fetch(
+        new Request(`${ORIGIN}${path}`, { headers: { cookie: signedIn } }),
+        env,
+        {},
+      );
+      expect([get.status, get.headers.get("allow")]).toEqual([405, "POST"]);
+      expect(calls).toEqual([]);
+      env.VP_AUTH_IP_LIMIT = new Limiter(0);
+      const res = await post(path, { code: "123456" }, signedIn);
+      expect([res.status, await codeOf(res)]).toEqual([429, "RATE_LIMITED"]);
+      expect(setCookies(res)).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it("logs neither the code nor a token, only the refusal's code and id", async () => {
+    const lines: string[] = [];
+    for (const kind of ["error", "log", "info", "warn", "debug"] as const) {
+      vi.spyOn(console, kind).mockImplementation((...line: unknown[]) => {
+        lines.push(line.map(String).join(" "));
+      });
+    }
+    supabaseTakes();
+    renewsTo(session([2_000]));
+    await post("/auth/refresh", {}, signedIn);
+    await post("/auth/step-up", { code: "246813" }, signedIn);
+    expect(lines).toEqual([]);
+    answers[`/factors/${FACTOR}/verify`] = refusedBySupabase("mfa_verification_failed", 422);
+    const refused = await post("/auth/step-up", { code: "246813" }, signedIn);
+    const { code, requestId } = await errorOf(refused);
+    expect(lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+      { event: "auth_refused", route: "/auth/step-up", status: "400", code, requestId },
+    ]);
+    expect(lines.join()).not.toMatch(/246813|rt-|ey[A-Za-z0-9]/);
   });
 });

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { StripeError } from "../src/stripe";
-import { formEncode, stripeOverFetch, STRIPE_API_VERSION } from "../src/stripe-fetch";
+import {
+  formEncode,
+  STRIPE_API_VERSION,
+  STRIPE_V2_API_VERSION,
+  stripeOverFetch,
+} from "../src/stripe-fetch";
 import { FAKE_STRIPE_SECRET_KEY } from "./fake-keys";
 
 interface Seen {
@@ -347,6 +352,287 @@ describe("the Stripe adapter (plain fetch)", () => {
         idempotencyKey: "wallet:link:abc12345",
       }),
     ).rejects.toMatchObject({ failure: "unavailable" });
+  });
+
+  describe("a store's payout account and its onboarding link (D-248)", () => {
+    const link = {
+      accountId: "acct_12345678",
+      refreshUrl: "https://vendors.heydovo.com/settings/payouts?refresh=1",
+      returnUrl: "https://vendors.heydovo.com/settings/payouts?done=1",
+    };
+    const answering = (url: string) =>
+      fakeFetch(() => ok({ url, expires_at: "2026-12-24T12:05:00.000Z" }));
+
+    it.each([
+      "https://connect.stripe.com/setup/e/acct_12345678/x",
+      "https://accounts.stripe.com/r/acct_12345678#x",
+    ])("takes a link on Stripe's own host: %s", async (url) => {
+      const f = answering(url);
+      expect(await f.stripe.createAccountLink(link)).toEqual({
+        url,
+        expiresAt: Date.parse("2026-12-24T12:05:00.000Z"),
+      });
+      expect(f.seen[0]).toMatchObject({
+        method: "POST",
+        url: "https://api.stripe.com/v2/core/account_links",
+      });
+    });
+
+    it.each([
+      "http://connect.stripe.com/setup/e/x",
+      "https://connect.stripe.com.evil.example/setup",
+      "https://connect.stripe.com@evil.example/setup",
+      "https://connect.stripe.com:8443/setup",
+      "https://user@connect.stripe.com/setup",
+      "https://evil.example/https://connect.stripe.com/setup",
+      "https://xconnect.stripe.com/setup",
+      "https://accounts-stripe.com/setup",
+      "https://dashboard.stripe.com/setup",
+      "https://stripe.com/setup",
+      "javascript:location='https://connect.stripe.com/'",
+      " https://connect.stripe.com/setup",
+    ])("refuses any other: %s", async (url) => {
+      await expect(answering(url).stripe.createAccountLink(link)).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+    });
+
+    it.each([
+      // Stripe's own codes for the two calls (its v2 reference, 2026-12-24).
+      [400, "email_invalid", "invalid"],
+      [400, "configs_must_match_to_use_account_links", "invalid"],
+      // The account's key repeated with another email.
+      [409, "idempotency_error", "unavailable"],
+    ])(
+      "a refusal (%i %s) keeps Stripe's code, never its message",
+      async (status, code, failure) => {
+        const message = "owner@example.com: see https://connect.stripe.com/x for acct_12345678";
+        const f = fakeFetch(
+          () => new Response(JSON.stringify({ error: { code, message } }), { status }),
+        );
+        const refused = await f.stripe.createAccountLink(link).catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(StripeError);
+        expect(refused).toMatchObject({ failure, stripeCode: code });
+        expect(JSON.stringify([refused, String(refused)])).not.toMatch(/@|https?:|acct_/);
+      },
+    );
+
+    it("each waits only as long as it is given: no answer by then is `unavailable`", async () => {
+      // As the network does: no answer, until the call's own signal ends it.
+      const stripe = stripeOverFetch({
+        secretKey: FAKE_STRIPE_SECRET_KEY,
+        fetch: (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new Error("aborted"));
+            });
+          }),
+      });
+      const started = Date.now();
+      await expect(stripe.createAccountLink({ ...link, timeoutMs: 100 })).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      await expect(
+        stripe.createRecipientAccount({
+          vendorId: META.refId,
+          contactEmail: "owner@example.com",
+          idempotencyKey: "wallet:connect:abc12345",
+          timeoutMs: 100,
+        }),
+      ).rejects.toMatchObject({ failure: "unavailable" });
+      await expect(
+        stripe.getRecipientAccount({ accountId: link.accountId, timeoutMs: 100 }),
+      ).rejects.toMatchObject({ failure: "unavailable" });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    });
+  });
+
+  describe("what Stripe says of a store's payout account (D-256)", () => {
+    const read = { accountId: "acct_12345678" };
+    /** Stripe's answer in its reference's shape, with more than is read. */
+    const account = (over: Record<string, unknown> = {}) => ({
+      id: "acct_12345678",
+      object: "v2.core.account",
+      applied_configurations: ["recipient"],
+      contact_email: "owner@example.com",
+      configuration: {
+        customer: null,
+        merchant: null,
+        recipient: {
+          applied: true,
+          capabilities: {
+            stripe_balance: {
+              payouts: {
+                requested: true,
+                status: "restricted",
+                status_details: [
+                  { code: "requirements_past_due", resolution: "provide_info" },
+                  { code: "restricted_other", resolution: "contact_stripe" },
+                ],
+              },
+              stripe_transfers: { requested: true, status: "active", status_details: [] },
+            },
+          },
+        },
+      },
+      requirements: {
+        collector: "stripe",
+        entries: [
+          {
+            awaiting_action_from: "user",
+            description: "identity.individual.id_numbers",
+            errors: [],
+            minimum_deadline: { status: "currently_due" },
+            requested_reasons: [{ code: "routine_onboarding" }],
+          },
+        ],
+        summary: {
+          minimum_deadline: { status: "currently_due", time: "2027-01-31T00:00:00.000Z" },
+        },
+      },
+      ...over,
+    });
+    const answering = (body: unknown) => fakeFetch(() => ok(body)).stripe.getRecipientAccount(read);
+    const recipient = (stripe_balance: unknown) => ({
+      configuration: { recipient: { applied: true, capabilities: { stripe_balance } } },
+    });
+
+    it("asks for the two parts Stripe leaves null otherwise, and keeps only the words it needs", async () => {
+      const f = fakeFetch(() => ok(account()));
+      expect(await f.stripe.getRecipientAccount(read)).toEqual({
+        closed: false,
+        transfers: { status: "active", codes: [] },
+        payouts: { status: "restricted", codes: ["requirements_past_due", "restricted_other"] },
+        requirements: [{ awaiting: "user", deadline: "currently_due" }],
+        soonest: { status: "currently_due", at: Date.parse("2027-01-31T00:00:00.000Z") },
+      });
+      expect(f.seen).toHaveLength(1);
+      const url = new URL(f.seen[0]?.url ?? "");
+      expect(url.origin + url.pathname).toBe(
+        "https://api.stripe.com/v2/core/accounts/acct_12345678",
+      );
+      expect([...url.searchParams]).toEqual([
+        ["include[0]", "configuration.recipient"],
+        ["include[1]", "requirements"],
+      ]);
+      expect(f.seen[0]).toMatchObject({ method: "GET", body: "", signal: true });
+      expect(f.seen[0]?.headers.get("stripe-version")).toBe(STRIPE_V2_API_VERSION);
+      expect(f.seen[0]?.headers.get("idempotency-key")).toBeNull();
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["null, as when not asked for", { configuration: null, requirements: null }],
+      ["absent", { configuration: undefined, requirements: undefined }],
+      ["null inside", { configuration: { recipient: null }, requirements: null }],
+      [
+        "null further inside",
+        { ...recipient({ payouts: null, stripe_transfers: null }), requirements: {} },
+      ],
+    ])("what Stripe leaves out is unknown, never an empty list: %s", async (_name, over) => {
+      expect(await answering(account(over))).toEqual({
+        closed: false,
+        transfers: undefined,
+        payouts: undefined,
+        requirements: undefined,
+        soonest: undefined,
+      });
+    });
+
+    it.each([[[]], [null]])(
+      "requirements that came with nothing in them (%j) are an empty list",
+      async (entries) => {
+        const requirements = { collector: "stripe", entries, summary: null };
+        expect(await answering(account({ requirements }))).toMatchObject({
+          requirements: [],
+          soonest: undefined,
+        });
+      },
+    );
+
+    it("a word that is missing or new is passed on as it is, never dropped", async () => {
+      expect(
+        await answering(
+          account({
+            ...recipient({
+              payouts: { requested: true },
+              stripe_transfers: { status: "new", status_details: [{ code: "newer" }, {}] },
+            }),
+            requirements: { entries: [{ awaiting_action_from: "bank" }, {}] },
+          }),
+        ),
+      ).toEqual({
+        closed: false,
+        transfers: { status: "new", codes: ["newer", "unknown"] },
+        // Reported without a status: not the same as not reported.
+        payouts: { status: "unknown", codes: [] },
+        requirements: [
+          { awaiting: "bank", deadline: "unknown" },
+          { awaiting: "unknown", deadline: "unknown" },
+        ],
+        soonest: undefined,
+      });
+    });
+
+    it.each([
+      [{ closed: true }, true],
+      [{ rejection: { platform_rejection: { reason: "other" } } }, true],
+      [{ closed: false, rejection: null }, false],
+      [{ rejection: { platform_rejection: null } }, false],
+      [{ closed: null }, false],
+    ])("closed, or rejected by the platform (newer versions say so): %j", async (over, closed) => {
+      expect(await answering(account(over))).toMatchObject({ closed });
+    });
+
+    it("a time that is not one is left out; an offset is read", async () => {
+      const at = (time: unknown) =>
+        answering(
+          account({
+            requirements: { entries: [], summary: { minimum_deadline: { status: "x", time } } },
+          }),
+        );
+      for (const time of ["soon", "2027-01-31", "", null, undefined]) {
+        expect((await at(time)).soonest, String(time)).toEqual({ status: "x", at: undefined });
+      }
+      expect((await at("2027-01-30T19:00:00-05:00")).soonest?.at).toBe(
+        Date.parse("2027-01-31T00:00:00.000Z"),
+      );
+    });
+
+    it.each([
+      ["another account's", account({ id: "acct_87654321" })],
+      ["no account", {}],
+      ["a list of another shape", account({ requirements: { entries: "none" } })],
+      ["a status that is not a word", account(recipient({ stripe_transfers: { status: 1 } }))],
+    ])("an answer that is not this account's shape is `unavailable`: %s", async (_name, body) => {
+      await expect(answering(body)).rejects.toMatchObject({ failure: "unavailable" });
+    });
+
+    it("an id that is not one never reaches Stripe", async () => {
+      const f = fakeFetch(() => ok(account()));
+      for (const accountId of ["", "acct_1/../../v1/charges", "acct_12345678?include=identity"]) {
+        await expect(f.stripe.getRecipientAccount({ accountId })).rejects.toMatchObject({
+          failure: "invalid",
+        });
+      }
+      expect(f.seen).toEqual([]);
+    });
+
+    it.each([
+      [404, "not_found", "invalid"],
+      [429, "account_rate_limit_exceeded", "unavailable"],
+      [500, "api_error", "unavailable"],
+    ])("a refusal (%i) is asked once and keeps no message", async (status, code, failure) => {
+      const message = "No such account acct_12345678 for owner@example.com";
+      const f = fakeFetch(
+        () => new Response(JSON.stringify({ error: { code, message } }), { status }),
+      );
+      const refused = await f.stripe.getRecipientAccount(read).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(StripeError);
+      expect(refused).toMatchObject({ failure });
+      expect(JSON.stringify([refused, String(refused)])).not.toMatch(/@|acct_/);
+      expect(f.seen).toHaveLength(1);
+    });
   });
 
   describe("a payment's refunds, asked before one is sent (D-243)", () => {
