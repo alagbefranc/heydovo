@@ -1,7 +1,14 @@
 "use client";
 
 import { Text } from "@astryxdesign/core/Text";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type { Lang } from "../lib/i18n";
 import { createTurnstile } from "../lib/turnstile";
@@ -65,13 +72,16 @@ export function HumanCheck({
   line: string;
 }): ReactNode {
   const area = useRef<HTMLDivElement>(null);
+  const pressed = useRef<Element | null>(null);
 
-  // The focus goes to the box: the next Tab lands in it, and on a phone the keyboard, which may
-  // cover it, is put away. A box out of view is brought into it; one in view moves nothing.
-  useEffect(() => {
+  // The focus goes to the box as the line is drawn, not a moment later: the next Tab lands in it,
+  // however quick, and on a phone the keyboard, which may cover it, is put away. A box out of view
+  // is brought into it; one in view moves nothing.
+  useLayoutEffect(() => {
     const here = area.current;
     if (!asked || here === null) return;
     const before = document.activeElement;
+    pressed.current = before;
     if (before instanceof HTMLInputElement) before.blur();
     here.focus({ preventScroll: true });
     const { top, bottom } = here.getBoundingClientRect();
@@ -79,10 +89,15 @@ export function HumanCheck({
     const from = seen?.offsetTop ?? 0;
     if (top < from || bottom > from + (seen?.height ?? window.innerHeight))
       here.scrollIntoView({ block: "center" });
+  }, [asked]);
+
+  useEffect(() => {
+    const here = area.current;
+    if (!asked || here === null) return;
     return () => {
-      // Over: back to the button that was pressed, unless the person has gone elsewhere. Not to a
-      // field, which would bring the keyboard up again.
-      const now = document.activeElement;
+      // Over: back to the button that was pressed (enabled again by now), unless the person has
+      // gone elsewhere. Not to a field, which would bring the keyboard up again.
+      const [before, now] = [pressed.current, document.activeElement];
       if (before instanceof HTMLButtonElement && (now === document.body || here.contains(now)))
         before.focus({ preventScroll: true });
     };
