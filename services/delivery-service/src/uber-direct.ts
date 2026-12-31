@@ -5,7 +5,13 @@ import { z } from "zod";
 import { readTextCapped } from "./lib/bytes";
 import { firstName, ProviderRefusal } from "./provider";
 import type { CachedToken, TokenSource } from "./token-cache";
-import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
+import type {
+  DeliveryProvider,
+  ProviderDelivery,
+  RefusalKind,
+  RefusedField,
+  Status,
+} from "./provider";
 
 /**
  * The Uber Direct adapter (D-003; https://developer.uber.com/docs/deliveries/overview). Plain fetch,
@@ -13,14 +19,15 @@ import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./
  * a minute before it expires; Get Delivery Quote, Create Delivery and Cancel Delivery under our
  * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
  * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
- * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, any other is
- * `rejected`) except 408 and 409, whose outcome is unknown; a request that never reached Uber (no
- * token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the service
- * answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
+ * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, a customer's phone
+ * number Uber does not take is `request_refused`, any other is `rejected`) except 408, 409 and a
+ * Create's `request_timeout` or `used_quote`, whose outcome is unknown; a request that never reached
+ * Uber (no token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the
+ * service answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
  * put in an error. Money must be CAD in whole cents.
- * Quote, Create, Get, Cancel and a retried Create (409 `duplicate_delivery`) are checked against
- * Uber's test app (test/integration, D-126). shortcut: the refusal codes below follow Uber's
- * OpenAPI (Direct API 1.0.1) and are not produced in the test app.
+ * Quote, Create, Get, Cancel, a retried Create (409 `duplicate_delivery`), a phone number not taken
+ * and a used quote are checked against Uber's test app (test/integration, D-126, D-265). shortcut:
+ * the other refusal codes below follow Uber's OpenAPI (Direct API 1.0.1) and are not produced there.
  */
 
 export const UBER_TOKEN_URL = "https://auth.uber.com/oauth/v2/token";
@@ -36,6 +43,24 @@ const REFUSALS: Record<string, RefusalKind> = {
   expired_quote: "quote_expired",
   noncancelable_delivery: "not_cancellable",
 };
+
+/**
+ * A phone number, first sent at Create, that Uber does not take: 400 `invalid_params` with the field
+ * and this sentence in `metadata`. The customer's is the one refusal of a request itself (D-241).
+ * `invalid_params` alone is not enough: the same code is a field we forgot, a time or an address
+ * that changed since the quote, or Uber's geocoder failing. Other words: `rejected`, as before.
+ */
+const REFUSED_PHONES: Record<string, { says: RegExp; field: RefusedField }> = {
+  pickup_phone_number: { says: /^pickup phone number is not valid\.?$/i, field: "pickup_phone" },
+  dropoff_phone_number: { says: /^dropoff phone number is not valid\.?$/i, field: "dropoff_phone" },
+};
+
+/**
+ * A 400 to a Create that is no "no": Uber timed out on it, or the quote has a delivery already, which
+ * can only be one of ours (a quote books once here). Its outcome is unknown, so the order stays
+ * reserved and is asked again with the same delivery id: never a second courier.
+ */
+const MAYBE_BOOKED: readonly string[] = ["request_timeout", "used_quote"];
 
 const STATUSES: Record<string, Status> = {
   pending: "created",
@@ -84,6 +109,11 @@ const DeliveryAnswer = z.looseObject({
     .catch(undefined),
 });
 const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
+const InvalidParams = z.looseObject({
+  code: z.literal("invalid_params"),
+  // As parsed, not rebuilt: a rebuilt one drops a key such as `__proto__`, and every name counts.
+  metadata: z.custom<object>((v) => typeof v === "object" && v !== null && !Array.isArray(v)),
+});
 const Duplicate = z.looseObject({
   code: z.literal("duplicate_delivery"),
   metadata: z.looseObject({ delivery_id: z.string().regex(DELIVERY_ID) }),
@@ -92,6 +122,18 @@ const TokenAnswer = z.looseObject({
   access_token: z.string().min(1).max(4096),
   expires_in: z.int().min(60),
 });
+
+/** The phone numbers a 400 refuses, when it complains of nothing else; else none. */
+function refusedPhones(status: number, body: unknown): RefusedField[] {
+  const parsed = InvalidParams.safeParse(body);
+  if (status !== 400 || !parsed.success) return [];
+  const named = Object.entries(parsed.data.metadata).map(([name, says]: [string, unknown]) => {
+    const phone = Object.hasOwn(REFUSED_PHONES, name) ? REFUSED_PHONES[name] : undefined;
+    return typeof says === "string" && phone?.says.test(says) === true ? phone.field : undefined;
+  });
+  const phones = named.filter((field) => field !== undefined);
+  return phones.length === named.length ? phones : [];
+}
 
 /** Uber wants an address as a JSON string. */
 function uberAddress(address: Address): string {
@@ -316,14 +358,25 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
       if (parsed.success) throw new DuplicateDelivery(parsed.data.metadata.delivery_id);
     }
     // Any other 409 leaves the outcome unknown, as 408 does (the breaker throws on it before
-    // here; on a 429, `not_sent`); any other 4xx is a definite "no": nothing was created.
+    // here; on a 429, `not_sent`); any other 4xx is a definite "no", nothing was created, but for
+    // the two codes of `MAYBE_BOOKED`.
     if (response.status === 408 || response.status === 409) {
       await response.body?.cancel().catch(() => undefined);
       throw new UberFailed(`status ${String(response.status)}`);
     }
     if (response.status >= 400 && response.status < 500) {
-      const parsed = ErrorAnswer.safeParse(await readCapped(response).catch(() => undefined));
+      const refusal = await readCapped(response).catch(() => undefined);
+      const phones = refusedPhones(response.status, refusal);
+      if (phones.length > 0) {
+        // The store's number is ours to put right, so it never counts against the order (D-265).
+        const ours = phones.includes("pickup_phone");
+        throw new ProviderRefusal(ours ? "rejected" : "request_refused", phones);
+      }
+      const parsed = ErrorAnswer.safeParse(refusal);
       const code = parsed.success ? parsed.data.code : "";
+      if (path === "/deliveries" && MAYBE_BOOKED.includes(code)) {
+        throw new UberFailed(`status ${String(response.status)} ${code}`);
+      }
       const kind = Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined;
       throw new ProviderRefusal(kind ?? "rejected");
     }

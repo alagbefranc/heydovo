@@ -77,7 +77,7 @@ const cancelByStaff = (t: T, refId: string) =>
     meta(),
   );
 
-describe("staff's cancel because no courier can be had (D-241, not built yet)", () => {
+describe("staff's cancel because no courier can be had (D-241), NO_COURIER_OFFER_ENABLED off", () => {
   it("is UNAVAILABLE and changes nothing, never an ordinary cancel that keeps money from the customer", async () => {
     const t = setup();
     t.control.fails.book = "NO_COVERAGE";
@@ -129,6 +129,15 @@ describe("a courier Uber refuses", () => {
     expect(await triedAt(t, 249)).toEqual([9, 29, 59, 119, 179, 239]);
     expect(t.alerts).toHaveLength(1);
     expect(t.order(d.draftId)).toMatchObject({ status: "READY", courierPending: true });
+  });
+
+  it("COURIER_REFUSED (a detail Uber does not take, such as a phone number) is one too", async () => {
+    const t = setup();
+    t.control.fails.book = "COURIER_REFUSED";
+    await ready(t);
+    expect(await triedAt(t, 6)).toEqual([1, 2, 4, 6]);
+    await sweeps(t, 1);
+    expect(t.alerts.map((a) => a.record["kind"])).toEqual(["courier_refused"]);
   });
 
   it("a refused quote is one too (no courier covers the address)", async () => {

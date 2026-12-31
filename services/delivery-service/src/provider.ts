@@ -88,21 +88,28 @@ export interface DeliveryProvider {
 }
 
 /**
- * `rejected`: any other definite "no" (the request was refused, so nothing was created or
- * cancelled); `not_sent`: the request never reached the provider (no token, rate limited, our
- * breaker open), so nothing was done either. As against an unknown outcome (a timeout, an
- * outage, a conflict), which throws.
+ * `request_refused`: the provider does not take something of this very request, named in `fields`,
+ * and booked nothing (D-241); only for an answer it documents as such, since order-booking may end
+ * the order on it. `rejected`: any other definite "no" (nothing was created or cancelled), a fault
+ * of ours or of our account included; `not_sent`: the request never reached the provider (no
+ * token, rate limited, our breaker open), so nothing was done either. As against an unknown
+ * outcome (a timeout, an outage, a conflict), which throws.
  */
 export type RefusalKind =
-  "no_coverage" | "quote_expired" | "not_cancellable" | "rejected" | "not_sent";
+  "no_coverage" | "quote_expired" | "request_refused" | "not_cancellable" | "rejected" | "not_sent";
+
+/** What of a request the provider does not take: our word for it, never its value. */
+export type RefusedField = "pickup_phone" | "dropoff_phone";
 
 /** A definite "no" from the provider. Carries no message from the provider (it can hold input). */
 export class ProviderRefusal extends Error {
   override readonly name = "ProviderRefusal";
   readonly kind: RefusalKind;
+  readonly fields: readonly RefusedField[];
 
-  constructor(kind: RefusalKind) {
+  constructor(kind: RefusalKind, fields: readonly RefusedField[] = []) {
     super(`provider refused: ${kind}`);
     this.kind = kind;
+    this.fields = fields;
   }
 }

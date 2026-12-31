@@ -3055,6 +3055,27 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
 
+### D-247 The staff portal's sign-in and empty shell (admin portal) (2026-12-31)
+
+- **Question:** the first part of the staff portal (step 19): how staff get in, before any page with data exists.
+- **Decision:** what was already decided is built, and nothing else: Google through Cloudflare Access, then email, password with the human check, and a 6-digit code (D-060, D-080, D-084; docs/AUTH.md §4). Behind `NEXT_PUBLIC_STAFF_PORTAL_ENABLED`, off. English only.
+- **Built (apps/admin-portal alone; no contract change, no migration, no new dependency):** the sign-in, the first set-up of an authenticator, the check that lets a person in, sign-out, 30 minutes without use, and a shell with Home and Sign out.
+- **Readings (Claude):**
+  1. (C) The browser never talks to Supabase or the gateway. The portal's Worker does, and keeps the tokens in HttpOnly `__Host-` cookies, as the store portal's does (D-167). A one-step token never becomes a session.
+  2. (C) Access's header goes unchanged to api-gateway, which decides (D-080). The portal never says why beyond the gateway's own code.
+  3. (C) The check asks `listBlocks` for a customer nobody has, a read all four roles may make, because the contract has no method that says who is signed in. So the page does not know the role, and the menu holds only what every role may open.
+  4. (C) No sign-up and no password reset, and no route for either: the owner makes the accounts. An account with a store cannot set up an authenticator here.
+  5. (C) A sign-out is shown only when the Worker confirmed it, and as one everywhere only when Supabase ended the session or said there is none. After it, a late answer cannot sign that browser in again.
+  6. (C) The page asks only when someone opened it or used it, never on a timer, because each check that lets a person in starts the server's 30 minutes again. The browser's tabs share those minutes.
+  7. (C) A banned account is told what a wrong password is told: Supabase says it is banned whatever the password was.
+  8. (C) A new sign-in ends the session it takes the place of at Supabase, and so does a gateway that says the session is over: after the answer, best effort.
+  9. (C) The staff check is limited per session and not per address, so an office behind one address can work. Every other call is limited per address as well.
+- **Tests:** unit; `e2e/` (the built Worker with the page's calls answered in the browser, 390 and 1440 px, axe, no blue, CSP); `e2e-real/` (Postgres with every migration, Supabase Auth, this portal, api-gateway and auth-security-service as real Workers; Access's published keys are a stand-in). Chromium only, and neither browser suite is in CI.
+- **Limits:** wrong codes are limited per Supabase session, with no count over an hour. Whoever has a new account's password can set up its authenticator first. Ten sign-in tries a minute that name a colleague block that colleague for the minute. With the flag off, the static files (code, words, pictures; no data) are still served, as the store portal's are.
+- **Review:** one independent Fable pass, general and security together: nothing Critical or High; three Medium, nine Low. Fixed: any 401 from Supabase counted as signed out; our own limit was told as Supabase's silence; the per-address limit could sign an office out; an idle tab dropped its page while another was in use; a banned account was told to try again in a minute; sessions left live at Supabase; six guards had no test; these documents were missing. Written down, not changed: the limits above.
+- **Files:** apps/admin-portal; docs/AUTH.md, docs/ENV.md and docs/THREAT_MODEL.md under D-052; docs/PENDING.md.
+- **Status:** built, off, not deployed. What staging needs and four questions for the owner: docs/PENDING.md, "The staff portal (D-247)".
+
 ### D-248 A store owner's bank set-up link works, behind a switch (wallet) (2026-12-24)
 
 - **Owner:** "We are using stripe connect" (2026-12-24); D-128 item 5 (vendor-service gives the wallet the owner's email); no duplicates first (2026-12-23).
@@ -3279,3 +3300,38 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: two Medium (a PIN sent long after its press when the phone slept; up to 31 minutes of waiting after paying) and five Low (narrow pages, the box's language, words for someone offline, the focus, a token given twice). Left open: docs/PENDING.md.
 - **Files:** apps/secure-pages and these docs. No contract, migration, dependency or protected doc.
 - **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
+
+### D-264 No courier to be had: the offer, its answers and its end (order-booking-service) (2026-12-31)
+
+- **Owner ("yes to all six open questions", 2026-12-24; item 30):** when no courier can be had and the customer does not answer the offer (pickup, or cancel with a full refund): keep looking for 2 more hours, then cancel, refund everything, and Hey Dovo pays the store. The contract is D-241, the customer's texts D-250, the wallet's part D-263. And D-112: any opt-out word cancels an order waiting for the customer's answer.
+- **Built, behind `NO_COURIER_OFFER_ENABLED` (off everywhere, staging too):** at the fifth refusal the customer is offered pickup or a full refund, once per order, while the courier is still looked for. The answer comes through `chooseOverCapOption`; no answer within two hours cancels the order, never while a booking's answer is unknown; staff may cancel the same way (`cause: "no_courier"`) while the offer is open.
+- **Built, not behind the flag:** Uber's refusal of the request itself (COURIER_REFUSED) counts as a refusal; an opt-out word cancels an order whose over-cap question is open.
+- **Readings (Claude):**
+  1. (C) A courier above the cap may turn up while the offer is open. If Hey Dovo would absorb it when nobody answers (up to `deliveryAbsorbMaxCents`, D-037), the over-cap question takes the offer's place, so the order is delivered instead of cancelled at Hey Dovo's cost. If that courier cannot be booked either, two hours are left again from the question's end. A dearer courier is not asked about: with no answer that question would end the order sooner than the offer said.
+  2. (C) An answer after the two hours still counts until the sweep has ended the order.
+  3. (C) Our automatic cancellation says "delivery failed", a reason the agent has words for, until the owner says whether it may name the driver.
+  4. (C) An opt-out counts only for a question already open when messaging-gateway took the word. When a provider refuses our own text because of an earlier STOP, nothing is cancelled: nobody answered anything, and the question's no-reply rule decides.
+  5. (C) The opt-out event carries only the number. order-booking-service compares it with `getCourierContact`'s for each customer with an open question, in memory, and keeps nothing. That is one more use of a method made for the courier (D-131 item 1), for the same customer and the same order; a lookup by number would be a wider door.
+  6. (C) A customer, staff or an opt-out may end the offer while a booking's answer is unknown: the money goes back first, then that courier is looked up and cancelled, as for any order (D-239). A courier already carrying the food can no longer be cancelled, and staff are told.
+- **Open, for the owner, before the flag goes on (docs/PENDING.md "Step 13"):** what the cancellation says; whether D-026's approval amounts apply to staff's cancel (built: no); the one-tap link, since a lone "Cancel" by SMS is an opt-out word.
+- **Order:** migration 0057, the wallet (D-263), then the flag on staging; delivery-service's COURIER_REFUSED and admin-service's `cause` after this change. Turning the flag off, or an older Worker, leaves open offers as they were before D-264: let them end first.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: an affordable courier ignored while the offer was open (1), and an old offer that could end an order just after the customer paid the extra. Written down: this entry, the threat below, the two owner questions. Already fixed on the default branch: the agent told a customer paid back by link twice (D-250). Accepted: 6 above; a rollback in the middle of a pickup whose extra was given back could give it back again if the wallet reported that payment under a new event.
+- **Tests:** 1,669 unit tests; the database suite on a real Postgres and real bindings (106 and 42 passed; 9 skipped for want of Uber and Stripe test keys, which CI has). 43 guards were broken on purpose, 41 caught; the other two repeat a check made elsewhere.
+- **Files:** services/order-booking-service, docs/ENV.md (D-052), docs/ALGORITHMS.md §19, docs/THREAT_MODEL.md, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** built; not yet on staging.
+
+### D-265 What Uber's "no" to a booking means (delivery-service) (2026-12-31)
+
+- **Owner:** "yes to all six open questions" (2026-12-24, item 30), whose contract (D-241) gives "the courier service refused this request" a code of its own, COURIER_REFUSED; and "prioritize dedup and loops" (2026-12-23).
+- **This change:** delivery-service only.
+  - `book` answers COURIER_REFUSED when Uber does not take the customer's phone number and complains of nothing else.
+  - Uber's `used_quote` and `request_timeout` to a booking are an unknown outcome, no longer a "no". They used to free the order, so the next try went out under a new delivery id and could book a second courier. Now the order stays reserved and is asked again with the same id.
+- **Readings (Claude):**
+  1. (C) COURIER_REFUSED is kept narrow: five of them offer the customer a cancellation, which may end in a full refund with the store paid by Hey Dovo (D-264). A fault of ours, of our Uber account or of Uber's (a missing field, a time, an address, billing, an outage), or wording we do not know, stays UNAVAILABLE.
+  2. (C) A store's phone number Uber does not take is not a refusal of the order: it would end every delivery of that store at Hey Dovo's cost, and the number can be put right. It answers UNAVAILABLE and is logged as an error for staff.
+  3. (C) An order whose outcome stays unknown for 50 minutes waits for staff, as before (D-232; the open question on the reconcile pass, docs/PENDING.md).
+- **Seen from Uber itself** (its test app, 2026-12-31): the words are those of its public specification; a refused booking does not spend the quote; `used_quote` comes only once a courier is booked on it. The real tests check this on every push.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the store's number (2), and a complaint named `__proto__` that went unseen. Answered by the test app: whether a refused booking spends its quote.
+- **Tests:** 154 unit tests; the real suites against Uber's test app and Postgres (15 passed, 1 skipped: a webhook sent by Uber itself). Every new guard broken on purpose, each caught.
+- **Files:** services/delivery-service, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** built; not yet on staging.

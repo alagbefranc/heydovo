@@ -141,7 +141,7 @@ describe("cancelled while the courier's answer is lost", () => {
     expect(courierSteps(t, d.draftId)).toMatchObject([{ done: true }]);
   });
 
-  for (const code of ["QUOTE_EXPIRED", "NO_COVERAGE", "NOT_FOUND"]) {
+  for (const code of ["QUOTE_EXPIRED", "NO_COVERAGE", "COURIER_REFUSED", "NOT_FOUND"]) {
     it(`${code}: no courier was ever booked, so there is none to cancel and nobody to tell`, async () => {
       const t = setup();
       t.control.fails.book = "UNAVAILABLE";

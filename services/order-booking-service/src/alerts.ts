@@ -138,7 +138,7 @@ const PAGE = 200;
 const MAX_PAGES = 25;
 
 /** Every row `read` has, a page at a time by id, as the sweep reads them (src/jobs.ts). */
-async function* paged<Row extends { id: string }>(
+export async function* paged<Row extends { id: string }>(
   read: (limit: number, after?: string) => Promise<Row[]>,
 ): AsyncGenerator<Row> {
   let after: string | undefined;

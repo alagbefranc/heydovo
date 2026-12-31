@@ -1,0 +1,1040 @@
+/*
+ * The staff portal's styles: the vendor portal's (its src/app/portal.css: D-065's theme, D-176,
+ * D-207, D-208), only the rules used here, with classes of its own (ap-). On the packages/ui tokens
+ * only: a white canvas, ink text, hairlines, flat cards; lime (--color-cta) only on the one next
+ * step (Astryx Button variant="primary"). No blue anywhere. No colour literal but the scrim.
+ */
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+/*
+ * No blue (D-167): every blue role of the theme (Astryx's accent, link and focus colours, its info
+ * status, and Hey Dovo's wayfinding, tint and message tokens) points at ink or the soft grey, for
+ * the whole page and every nested theme region. In hd-app, the last layer, so it wins over the
+ * theme's own values whatever their selector. Inside the dark (caution) region the same
+ * light-dark() tokens give the light-on-dark values.
+ */
+@layer hd-app {
+  [data-astryx-theme] {
+    --color-accent: var(--color-ink);
+    --color-text-accent: var(--color-ink);
+    --color-icon-accent: var(--color-ink);
+    --color-on-accent: var(--color-canvas);
+    --color-accent-muted: var(--color-soft);
+    --color-info: var(--color-ink);
+    --color-info-muted: var(--color-soft);
+    --focus-outline-color: var(--color-ink);
+    --color-wayfinding: var(--color-ink);
+    --color-wayfinding-strong: var(--color-ink);
+    --color-link-on-dark: var(--color-on-dark);
+    --color-tint: var(--color-soft);
+    --color-message: var(--color-message-reply);
+    --color-text-info: var(--color-ink);
+    --color-icon-info: var(--color-ink);
+    --color-border-info: var(--color-hairline);
+    --color-on-info: var(--color-canvas);
+    --color-on-info-muted: var(--color-ink);
+    /*
+     * Astryx's own neutrals are a blue-tinted grey (rgba(5, 54, 89, …)): the selected nav item and
+     * inset rings. Owner's greys only. The hover layer stays packages/ui's see-through black: it is
+     * laid over a button's own colour, so a solid grey here turned the lime button grey (D-207).
+     */
+    --color-neutral: var(--color-soft);
+    --color-overlay-pressed: var(--color-hairline);
+    --color-text-disabled: var(--color-text-echo);
+    /* The scrim behind a drawer or dialog: Astryx's is navy (#01122866); a warm ink instead. */
+    --color-overlay: rgb(23 21 19 / 40%);
+    --color-shadow: transparent;
+    --shadow-inset-hover: inset 0 0 0 2px var(--color-hairline);
+    /* The strong ease-out (CRAFT_RULES DT8): start fast, land soft. */
+    --ap-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  a {
+    color: var(--color-ink);
+    text-underline-offset: 3px;
+  }
+
+  /* The focus ring: ink, 2 px, 3 px out, on everything (WCAG 2.4.7, 2.4.11). */
+  :focus-visible {
+    outline: var(--focus-width) solid var(--color-ink);
+    outline-offset: var(--focus-offset);
+  }
+}
+
+@layer hd-app {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--color-soft);
+    color: var(--color-ink);
+  }
+
+  .ap-skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 10;
+    padding: 10px 16px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  .ap-skip:focus {
+    top: 12px;
+  }
+
+  .ap-home {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-touch);
+    color: var(--color-ink);
+    text-decoration: none;
+  }
+
+  /* The wordmark and "Staff" beside it, behind a hairline. */
+  .ap-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ap-mark__staff {
+    padding-inline-start: 10px;
+    border-inline-start: 1px solid var(--color-hairline);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 20px;
+  }
+
+  /*
+   * ---- Before the portal: sign-in, a page that is over, an address with no page ----
+   * White: the wordmark over one narrow column, near the top on a phone (above the keyboard),
+   * in the middle of a wide screen. Flat; motion on the strong ease-out, never a bounce.
+   */
+  .ap-auth {
+    /* White fields behind a 1 px grey line (3.5:1 on white); hover answers with a faint fill. */
+    --ap-line: var(--color-text-echo);
+    --ap-fill: var(--color-canvas);
+    --ap-fill-hover: color-mix(in srgb, var(--color-ink) 3%, var(--color-canvas));
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    background: var(--color-canvas);
+  }
+
+  .ap-auth__bar {
+    display: flex;
+    align-items: center;
+    min-height: 64px;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-inline: max(24px, env(safe-area-inset-left, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  .ap-auth__main {
+    padding: var(--space-8) max(24px, env(safe-area-inset-right, 0px))
+      max(var(--space-8), env(safe-area-inset-bottom, 0px))
+      max(24px, env(safe-area-inset-left, 0px));
+  }
+
+  .ap-auth__col {
+    width: 100%;
+    max-width: 25rem;
+    margin-inline: auto;
+  }
+
+  @media (min-width: 1024px) {
+    .ap-auth__bar {
+      min-height: 96px;
+      padding-inline: var(--space-16);
+    }
+
+    .ap-auth__main {
+      display: grid;
+      align-content: center;
+      padding-block: 0 96px;
+    }
+  }
+
+  /* A step's content arrives once, softly (the one authored moment; never on a keystroke). */
+  .ap-auth__col > * {
+    animation: ap-step 0.4s var(--ap-ease) both;
+  }
+
+  @keyframes ap-step {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  /* Who is signing in, with the way back to the email (step b). */
+  .ap-who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-3);
+    margin-top: calc(-1 * var(--space-2));
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .ap-who__email {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-ink);
+  }
+
+  /* "Change" is an action, not a link in running text: never underlined (D-178). */
+  .ap-who button {
+    text-decoration-line: none;
+    font-weight: 600;
+    color: var(--color-ink);
+    transition: color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ap-who button:hover:not(:disabled) {
+      color: var(--color-text-muted);
+    }
+  }
+
+  /* Only for password managers: they save the address with the password. */
+  .ap-hidden-user {
+    display: none;
+  }
+
+  /* The six code boxes, drawn over one transparent native input (CodeForm). */
+  .ap-otp {
+    position: relative;
+  }
+
+  .ap-otp__cells {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .ap-otp__cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 60px;
+    box-sizing: border-box;
+    border: 1px solid var(--ap-line, var(--color-text-echo));
+    border-radius: var(--radius-inner);
+    background: var(--ap-fill, var(--color-canvas));
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    font-size: 1.5rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  /* The box the next digit goes in: the ink ring, the portal's focus ring. */
+  .ap-otp__cell.is-active {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  .ap-otp.is-error .ap-otp__cell {
+    border-color: var(--color-border-error);
+  }
+
+  .ap-otp__input {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
+    /* 16 px or more: iOS never zooms into the field. */
+    font-size: 1rem;
+    letter-spacing: 0;
+    opacity: 0.001;
+    touch-action: manipulation;
+    cursor: text;
+  }
+
+  .ap-otp__input:focus-visible {
+    outline: none;
+  }
+
+  .ap-otp__input::selection {
+    background: transparent;
+  }
+
+  .ap-hint {
+    margin: calc(-1 * var(--space-2)) 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  .ap-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  /* The one headline per screen (Funnel Display): the step's one question. */
+  .ap-title {
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+
+  /* The way in: the first question is the page's headline. */
+  [data-step="email"] > .ap-title {
+    font-size: 1.9375rem;
+  }
+
+  @media (min-width: 1024px) {
+    .ap-auth .ap-title {
+      font-size: 2.25rem;
+    }
+
+    .ap-auth [data-step="email"] > .ap-title {
+      font-size: 2.75rem;
+    }
+  }
+
+  .ap-title:focus {
+    outline: none;
+  }
+
+  .ap-lede {
+    margin: 0;
+    font-size: 1.0625rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  /* The password and code fields: native inputs inside Astryx Field, drawn like Astryx's lg input. */
+  .ap-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--size-touch-main);
+    padding: 0 14px;
+    border: 1px solid var(--ap-line, transparent);
+    border-radius: var(--radius-inner);
+    background: var(--ap-fill, var(--color-canvas));
+    color: var(--color-ink);
+    caret-color: var(--color-ink);
+    font-family: var(--font-body);
+    /* 16 px or more: iOS never zooms into the field. */
+    font-size: 1rem;
+    touch-action: manipulation;
+  }
+
+  .ap-input:focus-visible {
+    outline: none;
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  .ap-input[aria-invalid="true"] {
+    border-color: var(--color-border-error);
+  }
+
+  .ap-input:disabled {
+    color: var(--color-text-muted);
+  }
+
+  /* The browser's autofill fill is blue: paint over it with the canvas, text in ink. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:autofill {
+    -webkit-box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    -webkit-text-fill-color: var(--color-ink);
+    caret-color: var(--color-ink);
+  }
+
+  /*
+   * "Are you a person?" (HumanCheck): Cloudflare's box, 65 px tall, and the line above it that says
+   * to tick it. Under the button, so it moves nothing there, and no room at all until it is asked
+   * for (in a form not even the column's gap).
+   */
+  .ap-check:not([data-asked]) {
+    height: 0;
+    overflow: hidden;
+  }
+
+  .ap-form > .ap-check:not([data-asked]) {
+    margin-top: calc(-1 * var(--space-4));
+  }
+
+  /* It takes the focus only to lead to the box, which shows its own. */
+  .ap-check:focus {
+    outline: none;
+  }
+
+  .ap-check[data-asked] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .ap-check__line {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .ap-check[data-asked] .ap-turnstile {
+    min-height: 65px;
+  }
+
+  /*
+   * On a wide screen the sign-in column is centred, so whatever opens in it moves the button up:
+   * there the box hangs below the column instead, out of its flow.
+   */
+  @media (min-width: 1024px) {
+    .ap-form:has(> .ap-check) {
+      position: relative;
+    }
+
+    .ap-form > .ap-check[data-asked] {
+      position: absolute;
+      top: calc(100% + var(--space-4));
+      inset-inline: 0;
+      padding-bottom: var(--space-6);
+    }
+  }
+
+  .ap-full,
+  .ap-main-action {
+    width: 100%;
+  }
+
+  .ap-main-action {
+    min-height: var(--size-touch-main);
+    touch-action: manipulation;
+    user-select: none;
+    transition: transform 160ms var(--ap-ease);
+  }
+
+  /* Pressed: a little smaller, with a faint top highlight (CRAFT_RULES D10). */
+  .ap-main-action:active {
+    transform: scale(0.97);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-canvas) 55%, transparent);
+  }
+
+  .ap-help {
+    margin: 4px 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  /* Right under the question. */
+  .ap-lede--tight {
+    margin-top: calc(-1 * var(--space-2));
+  }
+
+  /* The authenticator set-up: the QR code and the same key as text, on one quiet panel. */
+  .ap-enrol {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--color-soft) 50%, var(--color-canvas));
+  }
+
+  .ap-enrol__step,
+  .ap-enrol__lead,
+  .ap-enrol__open {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .ap-enrol__step {
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* The QR code on its own white tile, so its quiet zone is real on the grey panel. */
+  .ap-enrol__qr {
+    display: block;
+    width: 200px;
+    height: 200px;
+    align-self: center;
+    box-sizing: content-box;
+    padding: var(--space-2);
+    border-radius: var(--radius-inner);
+    background: var(--color-canvas);
+    image-rendering: pixelated;
+  }
+
+  .ap-enrol__key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .ap-enrol__secret {
+    min-width: 0;
+    /* Four groups of four to a line. */
+    max-width: 21ch;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 1rem;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .ap-enrol__open a {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+  }
+
+  /* The app link is for the phone in hand; a wide screen scans the code instead. */
+  @media (min-width: 768px) {
+    .ap-enrol__open {
+      display: none;
+    }
+  }
+
+  /* ---- Signed in: the page on the grey canvas (D-208) ---- */
+  .ap-page {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    box-sizing: border-box;
+    width: 100%;
+    /* 1080 px of content, plus the padding beside it. */
+    max-width: calc(67.5rem + 60px);
+    padding: 14px 16px calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 768px) {
+    .ap-page {
+      padding: 40px 32px 48px 28px;
+    }
+  }
+
+  .ap-page__title.ap-title {
+    margin: 0;
+    font-size: 1.9375rem;
+  }
+
+  @media (min-width: 768px) {
+    .ap-page__title.ap-title {
+      font-size: 2.25rem;
+    }
+  }
+
+  /* Astryx's largest text input is 36 px; the portal's fields are all 48 px (touch, one rhythm). */
+  .ap-field-lg :has(> input) {
+    min-height: var(--size-touch-main);
+  }
+
+  .ap-field-lg input {
+    font-size: 1rem;
+  }
+
+  /*
+   * The sign-in fields: one white box behind a grey line, drawn like the native .ap-input.
+   * Focus moves the ring from the inner input to the box: an ink 1 px border doubled inside, no
+   * glow. An invalid field keeps Astryx's error border.
+   */
+  .ap-auth .ap-field-lg :has(> input) {
+    /* The text starts where the password's does (14 px in, with the 1 px border). */
+    padding-inline: 13px;
+    border-radius: var(--radius-inner);
+    background: var(--ap-fill);
+    box-shadow: none;
+  }
+
+  .ap-auth .ap-field-lg :has(> input:not([aria-invalid="true"])) {
+    border-color: var(--ap-line);
+  }
+
+  .ap-auth .ap-field-lg :has(> input:focus) {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  .ap-auth .ap-field-lg input {
+    padding-inline: 0;
+  }
+
+  .ap-auth .ap-field-lg input:focus-visible {
+    outline: none;
+  }
+
+  .ap-input[aria-invalid="true"] {
+    background: var(--color-canvas);
+  }
+
+  /*
+   * Sign-in buttons in sentence case with normal tracking (CRAFT_RULES T8, the owner's
+   * correction of 2026-12-08), the label's 24 px line half the 48 px button (T2).
+   */
+  .ap-auth .astryx-button {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  /* Why the page shows (idle, ended, out-local): a quiet grey note, body weight (DT T3). */
+  .ap-notice,
+  .ap-notice * {
+    font-weight: 400;
+  }
+
+  /*
+   * Something that needs an answer (a sign-out that failed, the last two minutes): ink words on a
+   * white card, the status's colour on its sign alone. Astryx's own red on its red tint is under
+   * 4.5:1 on the grey page.
+   */
+  .ap-note .astryx-banner {
+    align-items: flex-start;
+    padding: 16px;
+    border: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+  }
+
+  .ap-note .astryx-banner-title,
+  .ap-note .astryx-banner-description {
+    color: var(--color-ink);
+  }
+
+  .ap-note .astryx-banner-title {
+    font-size: 1rem;
+    line-height: 24px;
+  }
+
+  .ap-note .astryx-banner-description {
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+
+  /* Its button: at the end of the line, or on a line of its own on a phone. */
+  .ap-note .astryx-banner-message + * {
+    align-self: center;
+    margin: 0;
+    margin-inline-start: 16px;
+  }
+
+  @media (max-width: 767px) {
+    .ap-note .astryx-banner {
+      flex-wrap: wrap;
+    }
+
+    .ap-note .astryx-banner-message {
+      flex-basis: calc(100% - 48px);
+    }
+
+    .ap-note .astryx-banner-message + * {
+      flex-basis: 100%;
+      margin: 4px 0 0;
+    }
+
+    .ap-note .astryx-banner-message + * .ap-btn {
+      flex: 1;
+    }
+  }
+
+  /* "Change" is small text: its hit area reaches 44 px without moving the line. */
+  .ap-who button {
+    position: relative;
+  }
+
+  .ap-who button::after {
+    content: "";
+    position: absolute;
+    inset: -12px -10px;
+  }
+
+  @media (min-width: 768px) {
+    .ap-auth .ap-title {
+      font-size: 2rem;
+    }
+  }
+
+  /* An error is plain words under its field (Intercom's and Uber's pattern), not a tinted box. */
+  .ap-auth .astryx-field-status {
+    margin-top: var(--space-2);
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-error);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  /* A page's whole state: why there is nothing to show, and the way on. */
+  .ap-state {
+    padding-block: 24px;
+  }
+
+  .ap-page > .ap-state {
+    padding-top: 48px;
+  }
+
+  .ap-state .astryx-empty-state-description {
+    margin-top: 8px;
+  }
+
+  /* The id a refusal is logged under, to read out: whole, on its own line. */
+  .ap-ref {
+    display: block;
+    margin: 8px 0 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+    text-align: center;
+  }
+
+  .ap-ref__id {
+    display: block;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .ap-checking {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 24px;
+  }
+
+  /* Pressed and hovered: every control answers (hover only where there is a pointer). */
+  .ap-full {
+    transition: transform 160ms var(--ap-ease);
+  }
+
+  .ap-full:active {
+    transform: scale(0.97);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ap-input:hover:not(:disabled, :focus),
+    .ap-field-lg :has(> input):hover:not(:focus-within) {
+      background: var(--ap-fill-hover, var(--color-soft));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ap-main-action:active,
+    .ap-full:active {
+      transform: none;
+    }
+
+    .ap-auth__col > * {
+      animation-name: ap-fade;
+    }
+
+    @keyframes ap-fade {
+      from {
+        opacity: 0;
+      }
+    }
+  }
+}
+
+/* ---- Signed in: the menu, the phone's bar, the controls (D-180, D-208) ---- */
+@layer hd-app {
+  /* ---- Controls: pills, not boxes ---- */
+  .ap-btn {
+    min-height: 48px;
+    padding-inline: 24px;
+    border-radius: var(--radius-pill);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+    letter-spacing: -0.1px;
+    text-transform: none;
+    touch-action: manipulation;
+    transition: transform 160ms var(--ap-ease);
+  }
+
+  .ap-btn:active {
+    transform: scale(0.97);
+  }
+
+  .ap-btn--secondary {
+    border: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  /* ---- The shell (D-208, Understory's): a white menu floating on the grey page ---- */
+  .ap-shell {
+    --color-background-body: var(--color-soft);
+    --ap-radius: 16px;
+    min-height: 100dvh;
+    background: var(--color-soft);
+  }
+
+  @media (min-width: 768px) {
+    .ap-side {
+      box-sizing: border-box;
+      width: 248px;
+      height: calc(100dvh - 32px);
+      margin: 16px 0 16px 16px;
+      padding: 8px 6px 6px;
+      border: 0;
+      border-radius: var(--ap-radius);
+      background: var(--color-canvas);
+    }
+  }
+
+  .ap-side__head {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 6px 0 10px;
+  }
+
+  /* On the phone the mark alone: the email needs the width. */
+  .ap-top .hd-wordmark__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .ap-side__head .ap-mark {
+    padding-inline: 10px;
+  }
+
+  /* In the phone's drawer: the X in the corner beside the mark, the email the drawer's width. */
+  .astryx-mobile-nav-drawer > :first-child {
+    position: relative;
+  }
+
+  .astryx-mobile-nav-drawer .ap-side__head {
+    flex: 1;
+  }
+
+  .astryx-mobile-nav-drawer > :first-child > .astryx-button {
+    position: absolute;
+    top: 4px;
+    inset-inline-end: 4px;
+    min-width: var(--size-touch);
+    min-height: var(--size-touch);
+  }
+
+  /* Who is signed in: at the head of the menu, and of the phone's page. */
+  .ap-account {
+    padding: 12px 14px;
+    border: 1px solid var(--color-hairline);
+    border-radius: 12px;
+  }
+
+  .ap-account__lead {
+    display: block;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .ap-account__email {
+    display: block;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    line-height: 22px;
+  }
+
+  .ap-top__account {
+    min-width: 0;
+  }
+
+  .ap-side .astryx-side-nav-item {
+    min-height: var(--size-touch);
+    padding-inline: 12px;
+    border-radius: 10px;
+    font-size: 1rem;
+    color: var(--color-text-muted);
+  }
+
+  .ap-side .astryx-side-nav-item[data-selected="selected"] {
+    background: var(--color-soft);
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  /* Signing out. */
+  .ap-side .astryx-side-nav-item[data-disabled="disabled"] {
+    color: var(--color-text-echo);
+  }
+
+  .ap-side__foot {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* The phone's top: who is signed in on the left, the mark on the right. */
+  .ap-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 56px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 18px 0;
+  }
+
+  @media (min-width: 768px) {
+    .ap-top {
+      display: none;
+    }
+  }
+
+  .ap-glyph {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  /* ---- White cards on the grey page ---- */
+  .ap-card {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 18px;
+    border: 0;
+    border-radius: var(--ap-radius);
+    background: var(--color-canvas);
+  }
+
+  @media (min-width: 768px) {
+    .ap-card {
+      padding: 24px;
+    }
+  }
+
+  /* Flat objects (transparent): only on large empty, failure and success surfaces. */
+  .ap-object {
+    flex: none;
+    width: 112px;
+    height: 112px;
+    object-fit: contain;
+  }
+
+  /* ---- The phone's bottom bar (the sidebar is a drawer there): Home and More ---- */
+  /* Astryx's TabList (a nav landmark), each Tab an icon over its label (Shopify's tab bar). */
+  .ap-bottom {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 5;
+    padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+  }
+
+  .ap-bottom__item {
+    flex-direction: column;
+    gap: 2px;
+    height: auto;
+    min-height: 56px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 16px;
+    text-transform: none;
+    letter-spacing: -0.1px;
+    color: var(--color-text-muted);
+  }
+
+  .ap-bottom__item[aria-current] {
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* Ink and weight mark the page showing; Astryx's line would sit on the phone's home bar. */
+  .ap-bottom__item .astryx-tab-indicator {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .ap-bottom {
+      display: none;
+    }
+  }
+
+  /*
+   * "Sign out" at the top of the phone's page while nobody is let in: a quiet text button on the
+   * page's left edge, never the screen's main action (D-206).
+   */
+  .ap-out {
+    min-height: 40px;
+    margin-inline-start: -12px;
+    padding-inline: 12px;
+    border-radius: var(--radius-pill);
+    color: var(--color-ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 20px;
+    text-transform: none;
+    touch-action: manipulation;
+  }
+
+  /* The last two minutes: over the page at its foot, wherever the page is scrolled to. */
+  .ap-toast {
+    position: fixed;
+    bottom: max(24px, env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    z-index: 10;
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    transform: translateX(-50%);
+    animation: ap-toast 0.4s var(--ap-ease) both;
+  }
+
+  /* On the phone it clears the bottom bar. */
+  @media (max-width: 767px) {
+    .ap-toast {
+      right: 16px;
+      bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+      left: 16px;
+      width: auto;
+      max-width: none;
+      transform: none;
+    }
+  }
+
+  @keyframes ap-toast {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ap-btn:active {
+      transform: none;
+    }
+
+    .ap-toast {
+      animation-name: ap-fade;
+    }
+  }
+}
