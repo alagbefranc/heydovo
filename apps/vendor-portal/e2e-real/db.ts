@@ -316,6 +316,12 @@ export function seedPayout(
          ${sent ? `'${status.sentAt}'` : "null"});`);
 }
 
+/** The store has begun at Stripe: an account of its own, which no key here can read. */
+export function seedStripeAccount(vendorId: string): void {
+  sql(`insert into wallet.connect_accounts (vendor_id, stripe_account_id)
+       values ('${vendorId}', 'acct_${randomBytes(8).toString("hex")}')`);
+}
+
 /** When the store applied: how far back its months go. */
 export function setStoreSince(vendorId: string, at: string): void {
   sql(`update vendors.vendors set created_at = '${at}' where id = '${vendorId}'`);

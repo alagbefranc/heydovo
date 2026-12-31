@@ -732,12 +732,15 @@ For Claude (before slice 2, the orders queue):
 
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).
-- [ ] Claude, apps/vendor-portal: the bank page and Get started's step 4 ask `getPayoutSetup` when they open and on the way back from Stripe, once, with "Check again" and no timer; `unknown` says Stripe could not tell us just now. Add it to the Worker's `API_ROUTES`. Until then the page only says "You're back from Stripe", and step 4 stays the next step after it is finished.
+- [x] The bank page and Get started's step 4 ask `getPayoutSetup` when they open, with "Check again" and no timer (D-259).
+- [ ] Claude, on staging once it is open: finish a test account at Stripe and see `in_review`, then `ready`, on the bank page, and step 4 marked on Get started. No suite here can: Stripe's key is made up in the real one.
+- [ ] Claude, vendor portal (Low): step 1's screen for the three parts still says of the bank "This part opens soon" (`part_3_body` in `src/lib/i18n.ts`). Change it in the pull request that turns the bank page on.
+- [ ] Claude, vendor portal (Low): from Get started, a store that has begun at Stripe is asked about twice, once by step 4 and once by the bank page it is sent to. Linking step 4 straight to the bank page once the state is known would save the first.
 - [ ] Claude, wallet: when the pinned Stripe v2 version moves (D-256), check in the sandbox that a closed and a rejected account read `blocked`.
 - [ ] Claude, wallet (Low): when the sandbox test of the bank link fails before the row is written, the test account Stripe made is not removed.
 - [ ] To open it on staging, in this order: the wallet can read the owner's email (vendor-service's Supabase key, pull requests 181 and 182), the wrong-codes question above, then one change with `PAYOUT_SETUP_ENABLED` `"true"` in the wallet's staging block and `NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true"` in deploy-staging.yml (`test/wrangler-config.test.ts` holds them equal).
 - [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
-- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp` in `src/lib/i18n.ts`).
+- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp`, and `payoutsNeedsTitle` to `payoutsSupport` from D-259, in `src/lib/i18n.ts`).
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

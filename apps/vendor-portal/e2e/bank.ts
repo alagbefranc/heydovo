@@ -1,7 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 
 import { type Lang, MESSAGES } from "../src/lib/i18n";
-import { STRIPE_LINK } from "../src/lib/payouts";
+import { SETUP_LINK, STRIPE_LINK } from "../src/lib/payouts";
 
 /** A page of Stripe's, answered here: what it would show, and its ways back to the wallet's addresses. */
 export const STRIPE_PAGE = "https://connect.stripe.com/setup/e/acct_made_up/link";
@@ -11,7 +11,7 @@ export const refuse =
   (route: Route): Promise<void> =>
     route.fulfill({ status, headers, json: { error: { code, requestId: "r-1" } } });
 
-/** The wallet's side of the bank page: each ask, by its key, and how it is answered. */
+/** The wallet's side of the bank page: each ask, by its key, where the set-up stands, and how each is answered. */
 export async function fakeBank(context: BrowserContext, origin: string) {
   const bank = {
     /** The idempotency key of each ask, in order. */
@@ -21,7 +21,16 @@ export async function fakeBank(context: BrowserContext, origin: string) {
     /** Anything but a page of Stripe's: a refusal, a late or a lost answer. */
     onAsk: undefined as ((route: Route) => Promise<void>) | undefined,
     url: STRIPE_PAGE as unknown,
+    /** Where the set-up stands (D-256), and how often it was asked. */
+    setup: { state: "not_started" } as unknown,
+    checks: 0,
+    onCheck: undefined as ((route: Route) => Promise<void>) | undefined,
   };
+  await context.route(`**${SETUP_LINK}`, async (route) => {
+    bank.checks += 1;
+    if (bank.onCheck !== undefined) return bank.onCheck(route);
+    return route.fulfill({ json: bank.setup });
+  });
   await context.route(`**${STRIPE_LINK}`, async (route) => {
     bank.keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
     if (bank.onAsk !== undefined) return bank.onAsk(route);
