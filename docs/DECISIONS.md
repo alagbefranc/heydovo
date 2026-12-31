@@ -3071,6 +3071,35 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
 
+### D-252 Catalogue: the brand in the products list, and nothing paid for twice or tried without end (2026-12-31)
+
+- **Owner (items 31 and 33, "yes to all six open questions", 2026-12-24; "Priotize dedup and loops", 2026-12-23).** The contract is D-241.
+- **Brand:** `listVendorProducts` returns each product's brand. The price-only half of item 33 needs nothing new: the store's import page works on drafts, which change only what the file says (D-242).
+- **Paid embedding calls:** a listing's job is taken just before its own call and its answer is saved only while the job is still there, so two runs never pay for the same one. After five tries it is given up with an error and its job removed. No embedder is connected yet.
+- **Quotes and imports past their time:** each in a transaction of its own. One that fails is logged as an error, by its id only, holds up no other, and is not tried again in the same hour.
+- **Readings (Claude):**
+  1. (C) One failed try an item and a clock hour (UTC), for as long as it fails: a passing fault costs an hour at most, a lasting one 24 tries a day and never one a minute.
+  2. (C) A failed try is the system's own row in `catalogue.idempotency`, under names no contract method has, kept 30 days with the rest. No migration.
+  3. (C) A run looks at 1,600 quotes and 1,600 imports at most, and tries 100 and 500.
+  4. (C) The minute job sends its events before the embeddings, which wait for another company. The daily clean-ups run one by one, and `retention_done` counts only those that ran.
+- **Review:** one independent pass, general and security (Fable): nothing Critical or High; three Medium (three tries used up in three minutes, no limit on the imports looked at, one query an item) and five Low, all fixed or in docs/PENDING.md (Step 11).
+- **Files:** services/catalogue-quotes-service, infra/db/tests/27_catalogue.sql; docs/RLS_POLICIES.md and docs/ALGORITHMS.md §22 (D-052). No contract, migration or dependency.
+- **Status:** built; not yet on staging.
+
+### D-253 The page the STOP reply links to (website) (2026-12-24)
+
+- **Owner:** D-111 item 3 (2026-12-03): `heydovo.com/stop`, a public page with how to come back and how to reach Dovo. The reply has linked to it since; the page did not exist.
+- **Built (apps/website alone):** `/stop` and `/fr/stop`: how to come back, what STOP and START do, a person's address, and a line for stores.
+- **Readings (Claude):**
+  1. (C) START is the only word shown, in French too (D-114 came after D-111 and leaves REPRENDRE to stores).
+  2. (C) The page says that a lone CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP (D-059). D-039's "only STOP / ARRÊT is ever shown" is about marketing messages; here it helps someone who stopped the texts without meaning to.
+  3. (C) On a phone, one button writes START to Dovo's number, which is printed on every device. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
+  4. (C) The page says what the owner decided STOP does (D-060, D-111), and the code does not do two parts of it yet: nothing cancels an order waiting for an answer, and off SMS and iMessage only low-priority messages are refused. Both are launch claims (`stop-is-everything`, `stop-cancels-waiting` in `src/config/launch.ts`), so a production build fails until they are true.
+- **Docs aligned (D-052):** docs/CONVERSATION.md §7 rule 10, with D-111 and D-114.
+- **Tests:** unit (the words of both languages, the number on every device, START alone behind the button, the two claims); the browser suite's legal and no-blue files with axe in Chromium at 390 and 1440 px. CI has no job for the website's browser suite yet (docs/PENDING.md, "Step 4"), so WebKit and Firefox did not run.
+- **Review:** one independent pass (Fable). Fixed: the two claims above, the number missing on a computer, three French wordings, the rule in CONVERSATION.md.
+- **Status:** built. The French waits for a native speaker, like the rest of the site.
+
 ### D-255 The bank page: to Stripe and back, in the vendor portal (2026-12-24)
 - **Who decided:** the owner asked for it ("We are using stripe connect", 2026-12-24); the page itself by Claude, by the owner's standing instruction of 2026-12-08 (best fit), on the look approved in D-207 and D-208.
 - **Decision:**
@@ -3137,6 +3166,25 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
+
+### D-260 The store portal says when Cloudflare wants a tick, and stops waiting for silence (vendor portal) (2026-12-26)
+
+- **Owner:** the store portal's sign-in "just keeps loading" on their iPhone (2026-12-26).
+- **Found:** Cloudflare's box ("Verify you are human") stood under a spinning button with no word that said to tick it, and the page waited 90 seconds. A content blocker that stops Cloudflare's frame gives the same spinner with no box: its script then answers nothing. Which of the two the owner met is not known.
+- **Decision:** sign-in, sign-up and setup's step 1 say in one plain line to tick the box, bring it into view and stop looking busy; ticked, they go on by themselves. Silence ends in a message instead of 90 seconds of spinning.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer; 90 only while the person is asked. The real check took 10 seconds in all at 400 kbps on a slowed phone.
+  2. (C) A content or ad blocker or a weak connection is named only when nothing answered, never when a box was not ticked or Cloudflare refused.
+  3. (C) A press after a failure starts from nothing. The script is then asked for as `&try=2`: a browser joins a second request for the same address to one that hangs.
+  4. (C) The box opens under the button and never moves it. On a wide screen it hangs below the sign-in column (under the help line), because that column is centred.
+  5. (C) The typed password stays in the field when the check fails, so "Try again" is one press.
+  6. (C) While asked, the focus is right before the box, so the next Tab lands in it; once over, it goes back to the button that was pressed.
+- **Unchanged:** what the Worker and Supabase check, the CSP, every limit, when a token is asked for. Whoever Cloudflare does not doubt still sees nothing.
+- **Tests:** unit `test/turnstile.test.ts`; `e2e/human-check.spec.ts` with Cloudflare stood in for; the real box looked at with Cloudflare's test site keys. Chromium only: no suite here runs an iPhone's browser.
+- **Limits:** the box is shown on Cloudflare's own word that it needs a person (`before-interactive-callback`); a box shown without it would stay hidden and end in the message for silence.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: a slow script that came after its wait was over is now used by the next press; the focus was lost when the button went quiet; the page scrolled though the box was in view. Left open: docs/PENDING.md.
+- **Files:** apps/vendor-portal and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.
 
 ### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
 

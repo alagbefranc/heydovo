@@ -43,7 +43,7 @@ async function blueIn(page: Page): Promise<string[]> {
   });
 }
 
-const PAGES = ["/", "/fr", "/start", "/fr/start", "/terms", "/security", "/no-such-page"];
+const PAGES = ["/", "/fr", "/start", "/fr/start", "/terms", "/security", "/stop", "/no-such-page"];
 
 test.describe("no blue (D-178)", () => {
   for (const path of PAGES) {
