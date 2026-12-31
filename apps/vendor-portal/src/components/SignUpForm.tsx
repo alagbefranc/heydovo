@@ -14,6 +14,7 @@ import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, signUpErrorText } from "../lib/i18n";
 import { claimDevice } from "../lib/steps";
 import { TurnstileSilent } from "../lib/turnstile";
+import { useTypedEarly } from "../lib/typed-early";
 import { CodeBoxes } from "./CodeBoxes";
 import { HumanCheck, useHumanCheck } from "./HumanCheck";
 
@@ -58,6 +59,7 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
   const proved = useRef(false);
   const sending = useRef(false);
   const human = useHumanCheck(lang);
+  useTypedEarly(emailInput, setEmail);
   const passwordId = useId();
   const hintId = useId();
   const errorId = useId();
