@@ -3248,6 +3248,7 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Readings (Claude):**
   1. (C) The store is paid once per order whichever reason comes first, over the cap or no courier; a second one is refused (CONFLICT), as the contract says.
   2. (C) Neither reason is the store's fault: after a charge, the money comes off every line of it in proportion, as for the over-cap pair.
-- **Order:** migration 0057 is on an environment before this code (docs/PENDING.md "Step 13"): the other way round, Stripe gives the money back and the wallet cannot write it down.
+- **Order:** agent-orchestrator's part (D-250) first, so a cancelled customer is not told of the refund a second time; then migration 0057 on the environment; then this code (docs/PENDING.md "Step 13"). Without the migration, Stripe gives the money back and the wallet cannot write it down.
 - **Nothing asks for it yet:** order-booking-service's half is not built, so nobody sees a change.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the order above named only the migration; a comment and docs/PENDING.md still told the old state. Open, older than this change: `compensateVendor` does not check that the customer got the money back, or that the order was never charged; only order-booking-service's own order of steps makes sure (docs/PENDING.md "Step 13").
 - **Status:** built; not yet on staging.
