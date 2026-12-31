@@ -70,6 +70,7 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
     if (step === "password") password.current?.focus();
   }, [step, moved]);
 
+  // A refused email or password: back into the field once the message is drawn, as SignInForm does.
   useEffect(() => {
     if (emailError !== undefined) emailInput.current?.focus();
   }, [emailError]);

@@ -52,10 +52,19 @@ const settled = (page: Page): Promise<void> =>
       }),
   );
 
+/** The page's first screen opens calm: its heading does not take the focus. */
+async function expectCalm(page: Page, heading: string): Promise<void> {
+  await settled(page);
+  await expect(page.locator(heading)).not.toBeFocused();
+}
+
 test("step 1 of the setup: what is typed at once on a new screen is kept", async ({ page }) => {
   await fakeStore(page.context());
   await page.goto("/en/setup/business");
-  await page.getByRole("button", { name: t.group_grocer }).click();
+  const grocer = page.getByRole("button", { name: t.group_grocer });
+  await expect(grocer).toBeVisible(LONG);
+  await expectCalm(page, "h1");
+  await grocer.click();
   const steps = await quickInto(page, "h1", "main input");
   const next = page.getByRole("button", { name: t.next });
 
@@ -84,9 +93,7 @@ test("step 2 of the setup: a field taken at once on a new screen is kept", async
   await fakeStore(page.context());
   await page.goto("/en/setup/where");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.waysTitle_order, LONG);
-  await settled(page);
-  // The page's first screen opens calm.
-  await expect(page.getByRole("heading", { level: 1 })).not.toBeFocused();
+  await expectCalm(page, "h1");
   const steps = await quickInto(page, "h1", "main input");
 
   await page.getByRole("button", { name: t.next }).click();
@@ -105,6 +112,7 @@ test("many at once: what is typed at once on a new step is kept", async ({ page,
   await fakeStore(context);
   await page.goto("/en/catalogue/import");
   await expect(page.getByRole("heading", { name: i.fileTitle })).toBeVisible(LONG);
+  await expectCalm(page, ".vp-imp__title");
   // The first question to answer: the tax on the columns' step, a price on the check's.
   const steps = await quickInto(page, ".vp-imp__title", "#vp-imp-tax input, .vp-imp-need input");
 
