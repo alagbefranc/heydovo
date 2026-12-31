@@ -664,7 +664,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Applied: cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
 - **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
-- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
+- **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws. Raised to 8.23.4 on 2026-12-31 (D-261).
 - **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
@@ -3137,3 +3137,11 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
+
+### D-261 ws pinned to 8.23.4 for four new CVEs (2026-12-31)
+
+- **Question:** on 2026-12-31, CI's Trivy scan began blocking every pull request on CVE-2026-162252 and CVE-2026-162253 (high) in ws 8.23.0, published the evening before. The OSV database lists two more for the same version, CVE-2026-162250 and CVE-2026-162251.
+- **Decision** (the D-069 / D-154 pattern, owner's standing instruction of 2026-12-03): raise the existing override from 8.23.0 to 8.23.4 instead of a waiver. 8.23.4 has no known finding (OSV, 2026-12-31) and passes the 7-day release-age rule (published 2026-12-18).
+- **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
+- **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
+- **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).
