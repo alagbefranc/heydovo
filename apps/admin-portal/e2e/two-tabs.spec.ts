@@ -49,7 +49,8 @@ test("a sign-out waits for the other tab's check, so its answer cannot come afte
     await letIn(route);
   };
   await other.goto("/");
-  await expect(other.getByText(WORDS.checking)).toBeVisible();
+  // The server's own page already says it is checking: only the call shows that it has asked.
+  await expect.poll(() => calls.sent).toEqual(["session", "session"]);
   await signOut(page);
   await expect(page.getByText(WORDS.signingOut).filter({ visible: true }).first()).toBeVisible();
   expect(calls.sent).not.toContain("sign-out");
