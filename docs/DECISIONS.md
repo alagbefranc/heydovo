@@ -3378,6 +3378,6 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Limits:** a button pressed that early does nothing, as before (the CSP's `form-action 'none'` stops the browser from sending the form itself); what was typed stays for the next press. The staff portal's sign-in has the same fault, and is not deployed (docs/PENDING.md).
 - **Unchanged:** what is sent, every limit, the CSP.
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry and the folder's notes were missing; a whole code typed early waited for the button and looked stuck; tests for letters among the digits, a reload and an early press. Not so, checked in the browser: that an early press reloads the page and loses the email.
-- **Tests:** TESTS_268
+- **Tests:** 1,275 unit tests. In the browser, with D-267: the early typing, check, step focus and refused field suites, 162 passed in Chromium and 162 in WebKit (iPhone and desktop size, over https); the whole stand-in suite, 510 passed; the real local backend, 271 passed (7 skipped, as before). Cloudflare's own box with its always-ask test key: two presses in a row, English at 390 px and French at 320 px, one token each. The new tests failed first. Not run: Firefox, a real phone.
 - **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
 - **Status:** built; not yet on staging.
