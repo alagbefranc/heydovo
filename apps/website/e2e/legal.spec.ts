@@ -178,6 +178,36 @@ for (const path of ["/security", "/fr/security"]) {
   });
 }
 
+for (const path of ["/stop", "/fr/stop"]) {
+  test(`${path}: where the reply to STOP sends people (D-111)`, async ({ page }) => {
+    const fromConsole = await watchCsp(page);
+    const response = await page.goto(path, { waitUntil: "load" });
+    expect(response?.status()).toBe(200);
+    expect(response?.headers()["cache-control"]).toBe("private, no-store");
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.locator('a[href="mailto:support@heydovo.com"]')).toBeVisible();
+    // On a phone, one button that writes START; on a computer, the words alone.
+    const agent = await page.evaluate(() => navigator.userAgent);
+    const texts = page.locator('main a[href^="sms:"]');
+    if (/iPhone|iPad|Android/.test(agent)) {
+      await expect(texts).toHaveCount(1);
+      await expect(texts).toHaveAttribute("href", /body=START$/);
+      expect((await texts.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    } else {
+      await expect(texts).toHaveCount(0);
+    }
+    // The page never scrolls sideways.
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    expect(await axe(page)).toEqual([]);
+    expect(await page.evaluate(() => window.__cspViolations ?? [])).toEqual([]);
+    expect(fromConsole).toEqual([]);
+  });
+}
+
 test.describe("the plain-text files", () => {
   test("security.txt is served, RFC 9116, not expired, with the locked-down CSP", async ({
     request,

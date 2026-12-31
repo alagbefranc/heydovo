@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { en } from "../src/content/en";
 import { fr } from "../src/content/fr";
 import { LEGAL_DOCUMENTS } from "../src/content/legal";
-import { LEGAL_UI, SECURITY, START } from "../src/content/pages";
+import { LEGAL_UI, SECURITY, START, STOP } from "../src/content/pages";
 import { OG_IMAGES } from "../src/lib/seo";
 
 /**
@@ -115,6 +115,7 @@ describe("the font files cover the copy", () => {
     START,
     LEGAL_UI,
     SECURITY,
+    STOP,
     OG_IMAGES,
     LEGAL_DOCUMENTS.map((d) => [d.meta, d.text]),
   ]).join("");

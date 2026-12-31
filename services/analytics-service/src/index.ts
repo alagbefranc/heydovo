@@ -39,6 +39,14 @@ function start(env: Env): { deps: Deps; log: Logger } {
   };
 }
 
+/**
+ * How long a message waits when the failure is not its own (the database, the configuration): 30 s,
+ * 2.5 min, 12.5 min, then an hour (as catalogue-quotes-service, D-211), so an outage of up to 75
+ * minutes sends nothing to the dead-letter queue. The number of tries is wrangler.jsonc's
+ * `max_retries`.
+ */
+const backOff = (attempts: number) => Math.min(30 * 5 ** (attempts - 1), 3600);
+
 export default {
   fetch(request, env): Response {
     const correlationId = correlationIdFrom(request);
@@ -62,15 +70,18 @@ export default {
 
   /**
    * Each message on its own: taken, seen before or not kept is acknowledged; anything else is
-   * retried, so after the queue's retries it ends in the dead-letter queue. A line names the event's
-   * type and the outcome only. No queue is bound yet (wrangler.jsonc, CLAUDE.md "Open items").
+   * retried, so after the queue's retries it ends in the dead-letter queue: within minutes when it
+   * can never be taken, later and later when it could (`backOff`). A line names the event's type and
+   * the outcome only.
    */
   async queue(batch, env): Promise<void> {
     let started: ReturnType<typeof start>;
     try {
       started = start(env);
     } catch {
-      batch.retryAll({ delaySeconds: 30 });
+      for (const message of batch.messages) {
+        message.retry({ delaySeconds: backOff(message.attempts) });
+      }
       return;
     }
     const { deps, log } = started;
@@ -84,11 +95,15 @@ export default {
           message.retry({ delaySeconds: 30 });
           continue;
         }
-        erased ||= type === "user.closed";
+        if (type === "user.closed") {
+          erased = true;
+          // Committed with the event: a repeat erases nothing and says nothing (docs/THREAT_MODEL.md).
+          if (outcome === "processed") log.info("erasure_done", { people: 1 });
+        }
         message.ack();
       } catch (error) {
         log.error("event_failed", { type, attempt: message.attempts, ...errorFields(error) });
-        message.retry({ delaySeconds: 30 });
+        message.retry({ delaySeconds: backOff(message.attempts) });
       }
     }
     // An answer that could not be sent stays in the outbox for the next run.

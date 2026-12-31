@@ -386,6 +386,8 @@ For Claude (before slice 2, the orders queue):
 ### Step 13 (order-booking-service)
 
 - [ ] **Claude: build "no courier can be had" (the owner's yes of 2026-12-24, item 30; the contract is D-241).** Service by service, in this order: `refund.issued`'s consumers take the two new reasons (agent-orchestrator texts `no_courier_pickup` and stays silent on `no_courier`, as for the over-cap pair in `src/updates.ts`; notification-service; analytics-service) and agent-orchestrator takes the event; the wallet takes both reasons on `refund` and `no_courier` on `compensateVendor` (a migration: `wallet.refunds`' check lists the reasons); order-booking offers, looks for 2 more hours, then cancels, refunds and pays the store, and takes staff's `cause`; delivery-service answers COURIER_REFUSED; admin-service sends `cause`. Until then such an order waits for staff and is ended at 6 days with everything given back and the store paid (D-165).
+- [ ] Claude (D-241, D-251): once their pull request is merged, start "Database (staging)" by hand; it applies 0056 and 0057 together. auth-security-service's part of D-251 merges only after that.
+- [ ] Claude (D-241): migration 0057 (the wallet takes `no_courier` and `no_courier_pickup` on a refund) is on staging **before** the wallet's change merges. A merge deploys the service by itself and a migration is started by hand; the other way round, Stripe gives the money back and the wallet cannot write it down.
 - [ ] **Owner, before order-booking builds it (D-241):** (1) what the customer reads when we cancel because no driver was found: a new reason "because we could not find a driver", in English and French (recommended; one more small contract addition), or today's "the delivery could not be completed"; (2) staff's "no courier" cancel gives everything back and pays the store: do D-026's approval amounts apply to it ($100 alone, two people above, $500 a day)? Recommended: no, because it is allowed only once the customer was sent the offer, and the same thing then happens by itself 2 hours later.
 - [ ] Owner: a native French speaker reads `delivery.no_courier`; its WhatsApp template goes to Meta with the others (D-241).
 - [ ] Claude, notification-service (D-241): what the store is told when an order ends for want of a courier; `vendor.order_cancelled` has no such reason and does not say the store is paid.
@@ -660,8 +662,12 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 20 (analytics-service; D-216, 2026-12-23)
 
-- [ ] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging, before the first deploy (32 or more random characters, used nowhere else; docs/ENV.md). Without it the service refuses to serve.
-- [ ] Claude, then: apply migration 0049, add the service to deploy-staging.yml, and bind its queues together: consumers of `heydovo-<env>-analytics-service` and `-analytics-service-from-wallet` (each `max_batch_size` 10, `max_retries` 4, dead-letter queue `heydovo-<env>-analytics-service-dlq`) and the producer `TO_USER_SERVICE`. Until then events expire in its inbox after 14 days and that history is lost.
+- [x] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging: set 2026-12-23.
+- [ ] Claude, on staging (D-245): built; **merge it only once `show max_connections` says 90** (item 29, above): the merge itself deploys it. Migration 0049 is applied and `PSEUDONYM_KEY_V1` is set. Then: the backlog of both queues falls to 0, `heydovo-staging-analytics-service-dlq` stays empty, and after the next 06:41 UTC the log has `retention_done`. Its inbox keeps an event 4 days, so older ones are lost; the wallet's lane keeps 14.
+- [ ] Claude, infra (D-245): nobody is told when an event ends in `heydovo-staging-analytics-service-dlq`, and it is gone after 4 days. The planned check of every dead-letter queue must include it.
+- [ ] Claude, catalogue-quotes-service, after that merge: the comment in `src/publisher.ts` and a line in its CLAUDE.md say analytics-service does not read its queue yet.
+- [ ] Production (D-245): analytics-service has no production block in wrangler.jsonc yet (its own secret, database and queues).
+- [ ] Claude, when admin-service gets analytics' read methods: they need database connections too, and its five are all counted (D-227, D-245). Lower `max_concurrency` or raise the cap then.
 - [x] The contract half of the reports and their events: D-221 ("The menu import and the reports" below has what is left).
 - [ ] Claude, later: handoff rate, requests completed without a person, PIN lockouts and every order over the cap need events it does not get (not asked for yet).
 - [ ] Owner: how often `PSEUDONYM_KEY` is rotated. Every 90 days (docs/ENV.md rule 7) uses its nine versions in 27 months; recommended: once a year, and at once on suspicion.
@@ -723,14 +729,24 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude (Low, from the review): a sign-out in another tab that waits past its 5 seconds, while Supabase is slow with a code, can be undone by the code's late answer. The other tab should hear of the sign-out and drop its call.
 - [ ] A native speaker's look at the dialog's French.
 
+**The sign-in check that needs a tick (D-260, 2026-12-26), what is left:**
+- [ ] Owner, once it is on staging: sign in to the store portal on the iPhone where it kept loading. Expected: straight on, or a line asking to tick a box, or within 20 seconds (at most 40 on a slow line) a message that names a blocker or a weak connection. If it is the message, turn off Safari's content blocker for the page and say so.
+- [ ] Claude, apps/secure-pages, **before production**: the same fix. Its `src/lib/turnstile.ts` was byte for byte the portal's old one, and it is wider there: the check runs before every call, the first one on opening the link and the PIN included, under one box with no words. About five files; the one-minute limits on the PIN and pay screens have to be checked against a 90-second tick.
+- [ ] Claude, vendor portal (Low, from the review; older than D-260): a check on its way when the person leaves the form by a link is not dropped. Its token may still send the form, and a sign-in then opens the code page.
+- [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
+- [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
+
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).
-- [ ] Claude, apps/vendor-portal: the bank page and Get started's step 4 ask `getPayoutSetup` when they open and on the way back from Stripe, once, with "Check again" and no timer; `unknown` says Stripe could not tell us just now. Add it to the Worker's `API_ROUTES`. Until then the page only says "You're back from Stripe", and step 4 stays the next step after it is finished.
+- [x] The bank page and Get started's step 4 ask `getPayoutSetup` when they open, with "Check again" and no timer (D-259).
+- [ ] Claude, on staging once it is open: finish a test account at Stripe and see `in_review`, then `ready`, on the bank page, and step 4 marked on Get started. No suite here can: Stripe's key is made up in the real one.
+- [ ] Claude, vendor portal (Low): step 1's screen for the three parts still says of the bank "This part opens soon" (`part_3_body` in `src/lib/i18n.ts`). Change it in the pull request that turns the bank page on.
+- [ ] Claude, vendor portal (Low): from Get started, a store that has begun at Stripe is asked about twice, once by step 4 and once by the bank page it is sent to. Linking step 4 straight to the bank page once the state is known would save the first.
 - [ ] Claude, wallet: when the pinned Stripe v2 version moves (D-256), check in the sandbox that a closed and a rejected account read `blocked`.
 - [ ] Claude, wallet (Low): when the sandbox test of the bank link fails before the row is written, the test account Stripe made is not removed.
 - [ ] To open it on staging, in this order: the wallet can read the owner's email (vendor-service's Supabase key, pull requests 181 and 182), the wrong-codes question above, then one change with `PAYOUT_SETUP_ENABLED` `"true"` in the wallet's staging block and `NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true"` in deploy-staging.yml (`test/wrangler-config.test.ts` holds them equal).
 - [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
-- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp` in `src/lib/i18n.ts`).
+- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp`, and `payoutsNeedsTitle` to `payoutsSupport` from D-259, in `src/lib/i18n.ts`).
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 
@@ -883,6 +899,9 @@ For Claude (before slice 2, the orders queue):
 - [ ] D-155 item 4, for the owner: the dark pill's 2 px lip (black, `--hd-lip`) was drawn for the warm palette's espresso pill and barely shows under the brand's near-black `#0F0F0F` (it still shows under the lime pill). Keep it, drop it, or give it a visible shade.
 - [ ] D-178, for the owner: (1) the website's example iPhone keeps iOS's own blue (`--ios-blue`: suggested replies and the back chevron), as it keeps iOS's green bubbles (D-155); the no-blue e2e skips `.phone-figure`. Ink, or keep iOS's look? The no-blue checks read computed colours, not image pixels.
 - [ ] D-155 item 4, for the owner (moot since D-178 turned the light blue tint into the soft grey: every well is now light grey): the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
+
+- [ ] Claude, agent-orchestrator and order-booking (D-253, D-060): STOP is meant to cancel an order waiting for an answer, and both `/stop` and Telnyx's STOP reply say it does, but no service reads `messaging.opted_out`. Until one does, the claim `stop-cancels-waiting` keeps a production build from passing.
+- [ ] For the owner (D-253): should a number that sent STOP get nothing more on any channel, order news included? Recommended: yes. Today messaging-gateway refuses only low-priority messages (and everything on iMessage) itself, and the phone companies block the rest on SMS alone. The claim `stop-is-everything` waits for it.
 
 ### At the production cut-over (step 23, not before)
 

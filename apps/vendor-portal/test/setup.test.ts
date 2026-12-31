@@ -42,27 +42,24 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["business"]);
   });
 
-  it("marks the business step done once an application exists, and payouts from getApplication", () => {
-    expect(
-      done(
-        setupSteps({
-          kind: "application",
-          status: "applied",
-          payoutAccountReady: false,
-          submittedAt: undefined,
-        }),
-      ),
-    ).toEqual(["business"]);
-    expect(
-      done(
-        setupSteps({
-          kind: "application",
-          status: "under_review",
-          payoutAccountReady: true,
-          submittedAt: undefined,
-        }),
-      ),
-    ).toEqual(["business", "payouts"]);
+  it("marks the business step done once an application exists", () => {
+    const applied = { kind: "application", status: "applied", submittedAt: undefined } as const;
+    expect(done(setupSteps(applied))).toEqual(["business"]);
+  });
+
+  it("marks getting paid done when Stripe has all it needs, and by nothing else (D-256)", () => {
+    // Everything else done or kept: getting paid is the one next step until the answer comes.
+    const source = { kind: "vendor", store: store({ hasHours: true }) } as const;
+    const kept = new Set(["catalogue"] as const);
+    const payouts = (stored: ReadonlySet<"payouts">) =>
+      setupSteps(source, "grocer", kept, stored).find((s) => s.id === "payouts");
+    expect(payouts(new Set())).toMatchObject({ done: false, next: true });
+    expect(payouts(new Set(["payouts"]))).toMatchObject({ done: true, next: false });
+    // getApplication's own word is not read: nothing has ever written it.
+    const answer = { status: "applied", payoutAccountReady: true, submittedAt: "" };
+    const application = readApplication(answer);
+    expect(application).toBeDefined();
+    if (application !== undefined) expect(done(setupSteps(application))).toEqual(["business"]);
   });
 
   it("marks where and when done from the store's own hours", () => {
@@ -82,7 +79,6 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
         {
           kind: "application",
           status: "applied",
-          payoutAccountReady: false,
           submittedAt: undefined,
         },
         "wellness",
@@ -102,7 +98,6 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
     const applied = setupSteps({
       kind: "application",
       status: "applied",
-      payoutAccountReady: false,
       submittedAt: undefined,
     });
     expect(applied.filter((s) => s.locked)).toEqual([]);
@@ -210,7 +205,6 @@ describe("isBeforeApproval: who sees Get started", () => {
         isBeforeApproval({
           kind: "application",
           status,
-          payoutAccountReady: false,
           submittedAt: undefined,
         }),
       ).toBe(true);
@@ -225,7 +219,7 @@ describe("isBeforeApproval: who sees Get started", () => {
 });
 
 describe("readApplication: getApplication's answer", () => {
-  it("keeps the status and whether payouts are ready", () => {
+  it("keeps the status and when it was sent", () => {
     expect(
       readApplication({
         vendorId: "0190a1b2-0000-7000-8000-000000000001",
@@ -238,7 +232,6 @@ describe("readApplication: getApplication's answer", () => {
     ).toEqual({
       kind: "application",
       status: "under_review",
-      payoutAccountReady: true,
       submittedAt: "2026-12-08T15:00:00.000Z",
     });
   });
@@ -246,7 +239,7 @@ describe("readApplication: getApplication's answer", () => {
   it("refuses an answer it cannot read", () => {
     expect(readApplication(null)).toBeUndefined();
     expect(readApplication({ status: "open", payoutAccountReady: false })).toBeUndefined();
-    expect(readApplication({ status: "applied" })).toBeUndefined();
+    expect(readApplication({ payoutAccountReady: false })).toBeUndefined();
   });
 });
 
@@ -403,7 +396,6 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
         {
           kind: "application",
           status: "applied",
-          payoutAccountReady: false,
           submittedAt: undefined,
         },
         group,
@@ -423,7 +415,6 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
     const source = {
       kind: "application",
       status: "applied",
-      payoutAccountReady: false,
       submittedAt: undefined,
     } as const;
     const sent = new Set(["licence"] as const);

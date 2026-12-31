@@ -551,8 +551,73 @@
     letter-spacing: 0.4em;
   }
 
-  .vp-turnstile:empty {
-    display: none;
+  /*
+   * "Are you a person?" (HumanCheck): Cloudflare's box, 65 px tall, and the line above it that says
+   * to tick it. Under the button, so it moves nothing there, and no room at all until it is asked
+   * for (in a form not even the column's gap).
+   */
+  .vp-check:not([data-asked]) {
+    height: 0;
+    overflow: hidden;
+  }
+
+  .vp-form > .vp-check:not([data-asked]) {
+    margin-top: calc(-1 * var(--space-4));
+  }
+
+  /* It takes the focus only to lead to the box, which shows its own. */
+  .vp-check:focus {
+    outline: none;
+  }
+
+  .vp-check[data-asked] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-check__line {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .vp-check[data-asked] .vp-turnstile {
+    min-height: 65px;
+  }
+
+  /*
+   * On a wide screen the sign-in column is centred, so whatever opens in it moves the button up:
+   * there the box hangs below the column instead, out of its flow.
+   */
+  @media (min-width: 1024px) {
+    .vp-form:has(> .vp-check) {
+      position: relative;
+    }
+
+    .vp-form > .vp-check[data-asked] {
+      position: absolute;
+      top: calc(100% + var(--space-4));
+      inset-inline: 0;
+      padding-bottom: var(--space-6);
+    }
+  }
+
+  /* In the setup it opens under the foot, on the side of its button. */
+  .vp-wiz > .vp-check[data-asked] {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 20px calc(32px + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz > .vp-check[data-asked] {
+      width: fit-content;
+      max-width: calc(300px + 80px);
+      margin-inline-start: auto;
+      padding: 4px 40px 40px;
+    }
   }
 
   .vp-full,
@@ -837,6 +902,20 @@
     gap: 8px;
   }
 
+  .vp-bank__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .vp-bank__head .vp-step__num {
+    flex: none;
+  }
+
+  .vp-bank .vp-card__title:focus {
+    outline: none;
+  }
+
   .vp-bank .vp-card__body {
     max-width: 30rem;
     text-wrap: pretty;
@@ -847,6 +926,12 @@
     flex-wrap: wrap;
     gap: 12px;
     margin-top: 12px;
+  }
+
+  /* No edge to see: on a line of its own its words start where the card's do. */
+  .vp-bank .vp-bank__quiet {
+    margin-inline-start: -12px;
+    padding-inline: 12px;
   }
 
   /* What went wrong, on the card's white (the page's grey is too dark under it) by its button. */
@@ -1281,7 +1366,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .vp-step.is-done .vp-step__num {
+  .vp-step.is-done .vp-step__num,
+  .vp-step__num.is-done {
     border-color: var(--color-ink);
     background: var(--color-ink);
     color: var(--color-on-dark);
@@ -1289,6 +1375,11 @@
 
   .vp-step.is-next {
     padding-block: 16px 20px;
+  }
+
+  /* Done since the page opened: its button's room stays, so that nothing moves. */
+  .vp-step.is-done .vp-btn {
+    visibility: hidden;
   }
 
   .vp-step .astryx-step-label {

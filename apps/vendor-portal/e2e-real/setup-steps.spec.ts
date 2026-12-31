@@ -8,6 +8,7 @@ import {
   watchCsp,
 } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
+import { SETUP_LINK } from "../src/lib/payouts";
 import { portalOf } from "../src/lib/setup";
 import { defaultWhere, earnsCents, priceLabel, rateLabel, wizardProgress } from "../src/lib/steps";
 import { seedVendorPerson, sql } from "./db";
@@ -319,10 +320,11 @@ for (const run of RUNS) {
     await expectAccessible(page);
     await expectNoBlue(page);
     await shot("home", true);
-    // One save; reads of getSetup only otherwise; nothing for the catalogue or payouts.
-    expect(sent.filter((p) => p !== "/api/vendor-service/getSetup")).toEqual([
-      "/api/vendor-service/saveSetup",
-    ]);
+    // One save, and nothing for the catalogue. The rest are reads: getSetup, and where the bank
+    // set-up stands, once each time Home or step 4 opened (D-256): never a link to Stripe.
+    const isRead = (p: string): boolean => p === "/api/vendor-service/getSetup" || p === SETUP_LINK;
+    expect(sent.filter((p) => !isRead(p))).toEqual(["/api/vendor-service/saveSetup"]);
+    expect(sent.filter((p) => p === SETUP_LINK)).toHaveLength(3);
     await expectNoCspViolations(page, csp);
   });
 }
