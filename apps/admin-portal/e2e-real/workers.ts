@@ -36,7 +36,7 @@ const {
   Miniflare,
   convertV4MiniflareOptions,
   Response: Answer,
-} = createRequire(require.resolve("wrangler"))("miniflare") as MiniflareModule;
+} = createRequire(require.resolve("wrangler/package.json"))("miniflare") as MiniflareModule;
 
 const LIMIT_MS = 600_000;
 
@@ -119,7 +119,7 @@ export async function startWorkers(stack: Stack): Promise<() => Promise<void>> {
     auth: join(services, "auth-security-service"),
   };
 
-  /** The Worker as `wrangler deploy` would send it, and as its wrangler.jsonc sets it up. */
+  /** The Worker as Wrangler packs it (nothing is sent), and as its wrangler.jsonc sets it up. */
   const worker = (
     folder: string,
     name: string,
