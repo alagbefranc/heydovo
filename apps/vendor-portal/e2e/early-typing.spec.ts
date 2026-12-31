@@ -53,6 +53,20 @@ for (const lang of ["en", "fr"] as const) {
       await expect(page.getByText(EMAIL)).toBeVisible();
     });
 
+    test(`${path}: Continue pressed before the page was ready loses nothing (${lang})`, async ({
+      page,
+    }) => {
+      const wake = await asleep(page, `/${lang}/${path}`);
+      await page.getByLabel(t.emailLabel).fill(EMAIL);
+      const go = page.getByRole("button", { name: t.continueButton });
+      // The browser would send the form itself and load the page again: the CSP forbids it.
+      await go.click({ noWaitAfter: true });
+      await wake();
+      await expect(page.getByLabel(t.emailLabel)).toHaveValue(EMAIL);
+      await go.click();
+      await expect(page.getByLabel(t.passwordLabel, { exact: true })).toBeFocused();
+    });
+
     test(`${path}: typing goes on as the page gets ready (${lang})`, async ({ page }) => {
       const wake = await asleep(page, `/${lang}/${path}`);
       const email = page.getByLabel(t.emailLabel);
@@ -86,22 +100,34 @@ for (const lang of ["en", "fr"] as const) {
     const sent = await codeStep(page);
     const wake = await asleep(page, `/${lang}/sign-in/2fa`);
     await page.getByLabel(t.codeLabel).click();
-    await page.keyboard.type("123");
+    await page.keyboard.type("1a2 3");
     await wake();
     await expect(page.locator(".vp-otp__cell")).toHaveText(["1", "2", "3", "", "", ""]);
     await page.keyboard.type("456");
     await expect.poll(() => sent).toEqual(["123456"]);
   });
 
-  test(`the code: a whole one found there waits for the button (${lang})`, async ({ page }) => {
+  test(`the code: a whole one typed before the page was ready is sent, once (${lang})`, async ({
+    page,
+  }) => {
     const sent = await codeStep(page);
     const wake = await asleep(page, `/${lang}/sign-in/2fa`);
     await page.getByLabel(t.codeLabel).click();
     await page.keyboard.type("123456");
     await wake();
-    await expect(page.locator(".vp-otp__cell")).toHaveText(["1", "2", "3", "4", "5", "6"]);
+    // The answer empties the boxes for another try, as after any refused code.
+    await expect(page.locator(".vp-otp__cell")).toHaveText(["", "", "", "", "", ""]);
+    expect(sent).toEqual(["123456"]);
+  });
+
+  // Or a page loaded again would send an old code by itself, and use up a try.
+  test(`the code: the browser puts none back on a reload (${lang})`, async ({ page }) => {
+    const sent = await codeStep(page);
+    await asleep(page, `/${lang}/sign-in/2fa`);
+    await page.getByLabel(t.codeLabel).click();
+    await page.keyboard.type("123456");
+    await page.reload({ waitUntil: "commit" });
+    await expect(page.getByLabel(t.codeLabel)).toHaveValue("");
     expect(sent).toEqual([]);
-    await page.getByRole("button", { name: t.verifyButton }).click();
-    await expect.poll(() => sent).toEqual(["123456"]);
   });
 }

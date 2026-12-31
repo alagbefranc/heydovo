@@ -9,7 +9,7 @@ import { type RefObject, useLayoutEffect } from "react";
  */
 export function useTypedEarly(
   box: RefObject<HTMLInputElement | null>,
-  take: (typed: string) => unknown,
+  take: (typed: string) => void,
 ): void {
   useLayoutEffect(() => {
     const typed = box.current?.value ?? "";

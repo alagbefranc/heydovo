@@ -77,25 +77,18 @@ export function CodeBoxes({
   }, [resetKey]);
 
   /** Keeps digits only, at most six; the caret always at the end, so the boxes fill in order. */
-  const show = (raw: string): string => {
+  const take = (raw: string): void => {
     const el = input.current;
-    if (el === null) return "";
+    if (el === null) return;
     const next = raw.replace(/\D/g, "").slice(0, LENGTH);
     if (el.value !== next) el.value = next;
     el.setSelectionRange(next.length, next.length);
     setDigits(next);
     onChange(next);
-    return next;
-  };
-
-  const take = (raw: string): void => {
-    const next = show(raw);
     if (next.length === LENGTH) onComplete(next);
   };
 
-  // Shown and counted, never sent by itself: a browser that reloads the page may put back a code
-  // that is no longer good, and each wrong one uses up a try. The button sends it.
-  useTypedEarly(input, show);
+  useTypedEarly(input, take);
 
   const active = Math.min(digits.length, LENGTH - 1);
   const describedBy = error !== undefined ? errorId : hint !== undefined ? hintId : describedByProp;

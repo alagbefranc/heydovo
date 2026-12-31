@@ -3367,3 +3367,16 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Tests:** TESTS_LINE
 - **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
 - **Status:** built; not yet on staging.
+
+### D-268 The store portal keeps what is typed before the page is ready (2026-12-31)
+
+- **Owner:** the store sign-in has to work on their iPhone (D-260; "Go", 2026-12-31).
+- **Found:** while confirming D-266 on staging. A slow phone shows the email box before the page's scripts have come: about 4 seconds on a slow 4G connection, 14 on 3G (measured on staging with a slowed browser). React leaves the letters typed meanwhile in the box, but does not tell the form, and the form's first redraw emptied it. Continue then said "Enter your email address". In Safari's engine it happened even when the box was filled right after the page had loaded.
+- **This change:** apps/vendor-portal only. As it wakes, before that redraw, the form reads what is in the box (`src/lib/typed-early.ts`): the email on sign-in and on sign-up, and the six code boxes. No other text box is drawn before the page is ready.
+- **Reading (Claude):** (C) six digits typed that early are sent by themselves, as always. They cannot be an old code the browser put back: the pages are `no-store`, and a test reloads the page in both engines to check it.
+- **Limits:** a button pressed that early does nothing, as before (the CSP's `form-action 'none'` stops the browser from sending the form itself); what was typed stays for the next press. The staff portal's sign-in has the same fault, and is not deployed (docs/PENDING.md).
+- **Unchanged:** what is sent, every limit, the CSP.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry and the folder's notes were missing; a whole code typed early waited for the button and looked stuck; tests for letters among the digits, a reload and an early press. Not so, checked in the browser: that an early press reloads the page and loses the email.
+- **Tests:** TESTS_268
+- **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** built; not yet on staging.

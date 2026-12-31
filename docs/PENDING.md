@@ -776,6 +776,7 @@ The sign-in and an empty shell are built (apps/admin-portal), off and not deploy
 
 For the owner, before it can go on staging:
 
+- [ ] Claude, before it is deployed: `useTypedEarly` in its sign-in form and `CodeBoxes`, and `fieldStatus`, as in the vendor portal (D-266, D-268): the email typed before the page is ready is lost.
 - [ ] The Google account with 2-Step Verification, and Google as a login method in Cloudflare Zero Trust: "Admin sign-in" at the top of this file.
 - [ ] The staff accounts in staging Supabase with confirmed emails, `STAFF_ROLES`, and the staff-records workflow (plan, then apply): "Staging logins and staff" at the top of this file. The same email in all three places, and in the `ADMIN_EMAILS` secret.
 - [ ] **Set up the authenticator in the same sitting as you make each account.** Until it is set up, whoever has the password can set up their own first, and the person is then locked out.
