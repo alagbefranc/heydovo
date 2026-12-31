@@ -346,7 +346,7 @@ For Claude (before slice 2, the orders queue):
 
 ### Decisions still open
 
-- [ ] **A bigger staging database (D-227), recommended: yes.** Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. Without it the database can refuse connections again when most services are busy at once, and analytics-service is not deployed.
+- [x] (Done: 90 connections, 2026-12-31.) **A bigger staging database (D-227), recommended: yes.** Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. Without it the database can refuse connections again when most services are busy at once, and analytics-service is not deployed.
 - [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
 - [ ] A light-background version of the Hey Dovo logo (D-065).
 - [ ] Real photographs of partner stores (D-070). Since D-155 the landing page shows no photographs; real ones could come back on later pages once there are partner stores.
@@ -667,7 +667,7 @@ For Claude (before slice 2, the orders queue):
 ### Step 20 (analytics-service; D-216, 2026-12-23)
 
 - [x] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging: set 2026-12-23.
-- [ ] Claude, on staging (D-245): built; **merge it only once `show max_connections` says 90** (item 29, above): the merge itself deploys it. Migration 0049 is applied and `PSEUDONYM_KEY_V1` is set. Then: the backlog of both queues falls to 0, `heydovo-staging-analytics-service-dlq` stays empty, and after the next 06:41 UTC the log has `retention_done`. Its inbox keeps an event 4 days, so older ones are lost; the wallet's lane keeps 14.
+- [ ] Claude, on staging (D-245): live (PR 236). Checked 2026-12-31 11:19 UTC: the wallet's 4 events were read and removed, nothing waits in either queue. Left: `retention_done`, and a first order counted (none placed since). As planned: merge it only once `show max_connections` says 90 (item 29, above): the merge itself deploys it. Migration 0049 is applied and `PSEUDONYM_KEY_V1` is set. Then: the backlog of both queues falls to 0, `heydovo-staging-analytics-service-dlq` stays empty, and after the next 06:41 UTC the log has `retention_done`. Its inbox keeps an event 4 days, so older ones are lost; the wallet's lane keeps 14.
 - [ ] Claude, infra (D-245): nobody is told when an event ends in `heydovo-staging-analytics-service-dlq`, and it is gone after 4 days. The planned check of every dead-letter queue must include it.
 - [ ] Claude, catalogue-quotes-service, after that merge: the comment in `src/publisher.ts` and a line in its CLAUDE.md say analytics-service does not read its queue yet.
 - [ ] Production (D-245): analytics-service has no production block in wrangler.jsonc yet (its own secret, database and queues).
@@ -785,6 +785,7 @@ For the owner, before it can go on staging:
 For Claude, after those:
 
 - [ ] The Access application in Terraform (`access_google_idp_id`), and its team domain and audience in api-gateway's staging configuration (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`).
+- [ ] `useTypedEarly` in its sign-in form and `CodeBoxes`, and `fieldStatus`, as in the vendor portal (D-266, D-268): the email typed before the page is ready is lost.
 - [ ] The three limits (`AP_AUTH_IP_LIMIT` 30, `AP_AUTH_ACCOUNT_LIMIT` 10, `AP_AUTH_CODE_LIMIT` 5, each a minute) and the admin host in infra/bindings/allow-list.json, and a staging block in apps/admin-portal/wrangler.jsonc.
 - [ ] `ALLOWED_ORIGINS`: api-gateway's staging value already names the admin portal's address. Check that it is the one used.
 - [ ] A deploy job with the flag on and a smoke check that a request without Access is refused. The address is added only once Access stands in front of it.

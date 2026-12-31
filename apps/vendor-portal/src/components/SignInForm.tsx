@@ -13,6 +13,7 @@ import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, errorText } from "../lib/i18n";
 import { claimDevice } from "../lib/steps";
 import { TurnstileSilent } from "../lib/turnstile";
+import { useTypedEarly } from "../lib/typed-early";
 import { HumanCheck, useHumanCheck } from "./HumanCheck";
 
 /** Enough of an address to be worth sending; the server decides the rest. */
@@ -50,6 +51,7 @@ export function SignInForm({
   const emailInput = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
   const human = useHumanCheck(lang);
+  useTypedEarly(emailInput, setEmail);
   const passwordId = useId();
   const errorId = useId();
 

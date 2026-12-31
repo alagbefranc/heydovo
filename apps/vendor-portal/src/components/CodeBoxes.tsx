@@ -4,6 +4,8 @@ import { Field } from "@astryxdesign/core/Field";
 import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { useTypedEarly } from "../lib/typed-early";
+
 const LENGTH = 6;
 const BOXES = Array.from({ length: LENGTH }, (_, i) => i);
 
@@ -85,6 +87,8 @@ export function CodeBoxes({
     onChange(next);
     if (next.length === LENGTH) onComplete(next);
   };
+
+  useTypedEarly(input, take);
 
   const active = Math.min(digits.length, LENGTH - 1);
   const describedBy = error !== undefined ? errorId : hint !== undefined ? hintId : describedByProp;
