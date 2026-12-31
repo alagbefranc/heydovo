@@ -3347,7 +3347,7 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the source check missed `error ? fieldStatus(error) : {}` and failed on harmless lines; the card's error icon and border kept the old red; the first screen's calm was tested for one page only. Left: a refused field may be read out twice (its own message, then the focus), as the password field already was; not tried with a screen reader.
 - **Tests:** 1,254 unit tests; the browser suites, 432 on the stand-in and 271 on the real local backend (7 skipped, as before); the new ones also in WebKit at iPhone and desktop size (28), over https, since WebKit keeps no Secure cookie on http://localhost. Each fix's tests failed first. Not run: Firefox, a real phone.
 - **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
-- **Status:** built; not yet on staging.
+- **Status:** on staging (PR 258, 2026-12-31).
 
 ### D-267 The store portal's "Verify you are human": an old press sends nothing (2026-12-31)
 
@@ -3358,6 +3358,7 @@ each service's name, how many events wait and since when, and emails staff when 
   2. Each check has a widget of its own, as on the payment pages.
   3. Where Cloudflare's usual box (300 px) does not fit, its small one is used: the sign-in column is 272 px wide on a 320 px phone. The setup's box now has its side margins before it shows, since the width is measured then.
   4. Leaving the form ends its check.
+  5. The focus goes to the box as its line is drawn. It went a moment later, and a quick Tab went past the box (found in Safari's engine).
 - **Readings (Claude):**
   1. (C) The person has their 90 seconds from the moment the box shows, not from the press as on the payment pages: no PIN waits here. One check takes 150 seconds at most, also when Cloudflare asks twice.
   2. (C) A sleep is not blamed on a content blocker: the line says to check the connection and try again.

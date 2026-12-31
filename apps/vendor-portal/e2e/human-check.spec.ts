@@ -249,6 +249,27 @@ for (const lang of ["en", "fr"] as const) {
       await expect(inPage(page, t.errRateLimited)).toBeVisible();
     });
 
+    test(`${form.name}: the focus is with the box as the line is drawn (${lang})`, async ({
+      page,
+    }) => {
+      await form.open(page, lang);
+      const cloudflare = await fakeTurnstile(page, "ask");
+      // Seen before the browser does anything else: a quick Tab must not go past the box.
+      await page.evaluate(() => {
+        const seen: (string | undefined)[] = [];
+        Object.assign(window, { __focus: seen });
+        new MutationObserver(() => {
+          seen.push(document.activeElement?.className);
+        }).observe(document, { attributeFilter: ["data-asked"], subtree: true });
+      });
+      const button = page.getByRole("button", { name: t[form.button] });
+      await button.press("Enter");
+      await expect(cloudflare.box).toBeVisible();
+      expect(
+        await page.evaluate(() => (window as { __focus?: (string | undefined)[] }).__focus),
+      ).toEqual(["vp-check"]);
+    });
+
     test(`${form.name}: silence ends in 20 seconds, and the next press starts afresh (${lang})`, async ({
       page,
     }) => {
