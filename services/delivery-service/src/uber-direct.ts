@@ -5,7 +5,13 @@ import { z } from "zod";
 import { readTextCapped } from "./lib/bytes";
 import { firstName, ProviderRefusal } from "./provider";
 import type { CachedToken, TokenSource } from "./token-cache";
-import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
+import type {
+  DeliveryProvider,
+  ProviderDelivery,
+  RefusalKind,
+  RefusedField,
+  Status,
+} from "./provider";
 
 /**
  * The Uber Direct adapter (D-003; https://developer.uber.com/docs/deliveries/overview). Plain fetch,
@@ -13,11 +19,11 @@ import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./
  * a minute before it expires; Get Delivery Quote, Create Delivery and Cancel Delivery under our
  * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
  * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
- * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, any other is
- * `rejected`) except 408 and 409, whose outcome is unknown; a request that never reached Uber (no
- * token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the service
- * answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
- * put in an error. Money must be CAD in whole cents.
+ * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, a phone number Uber
+ * does not take is `request_refused`, any other is `rejected`) except 408 and 409, whose outcome is
+ * unknown; a request that never reached Uber (no token, a 429, the breaker open) is a `not_sent`
+ * refusal; anything else throws and the service answers UNAVAILABLE. The token, the secret and
+ * Uber's error messages are never logged or put in an error. Money must be CAD in whole cents.
  * Quote, Create, Get, Cancel and a retried Create (409 `duplicate_delivery`) are checked against
  * Uber's test app (test/integration, D-126). shortcut: the refusal codes below follow Uber's
  * OpenAPI (Direct API 1.0.1) and are not produced in the test app.
@@ -35,6 +41,17 @@ const REFUSALS: Record<string, RefusalKind> = {
   unknown_location: "no_coverage",
   expired_quote: "quote_expired",
   noncancelable_delivery: "not_cancellable",
+};
+
+/**
+ * The one refusal of a request itself (D-241): a phone number, first sent at Create, that Uber does
+ * not take. Its OpenAPI answers 400 `invalid_params` with the field and this sentence in `metadata`.
+ * `invalid_params` alone is not enough: the same code is a field we forgot, a time or an address
+ * that changed since the quote, or Uber's geocoder failing. Other words: `rejected`, as before.
+ */
+const REFUSED_PHONES: Record<string, { says: RegExp; field: RefusedField }> = {
+  pickup_phone_number: { says: /^pickup phone number is not valid\.?$/i, field: "pickup_phone" },
+  dropoff_phone_number: { says: /^dropoff phone number is not valid\.?$/i, field: "dropoff_phone" },
 };
 
 const STATUSES: Record<string, Status> = {
@@ -84,6 +101,10 @@ const DeliveryAnswer = z.looseObject({
     .catch(undefined),
 });
 const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
+const InvalidParams = z.looseObject({
+  code: z.literal("invalid_params"),
+  metadata: z.record(z.string(), z.string()),
+});
 const Duplicate = z.looseObject({
   code: z.literal("duplicate_delivery"),
   metadata: z.looseObject({ delivery_id: z.string().regex(DELIVERY_ID) }),
@@ -92,6 +113,18 @@ const TokenAnswer = z.looseObject({
   access_token: z.string().min(1).max(4096),
   expires_in: z.int().min(60),
 });
+
+/** The phone numbers a 400 refuses, when it complains of nothing else; else none. */
+function refusedPhones(status: number, body: unknown): RefusedField[] {
+  const parsed = InvalidParams.safeParse(body);
+  if (status !== 400 || !parsed.success) return [];
+  const named = Object.entries(parsed.data.metadata).map(([name, says]) => {
+    const phone = Object.hasOwn(REFUSED_PHONES, name) ? REFUSED_PHONES[name] : undefined;
+    return phone?.says.test(says) === true ? phone.field : undefined;
+  });
+  const phones = named.filter((field) => field !== undefined);
+  return phones.length === named.length ? phones : [];
+}
 
 /** Uber wants an address as a JSON string. */
 function uberAddress(address: Address): string {
@@ -322,7 +355,10 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
       throw new UberFailed(`status ${String(response.status)}`);
     }
     if (response.status >= 400 && response.status < 500) {
-      const parsed = ErrorAnswer.safeParse(await readCapped(response).catch(() => undefined));
+      const refusal = await readCapped(response).catch(() => undefined);
+      const phones = refusedPhones(response.status, refusal);
+      if (phones.length > 0) throw new ProviderRefusal("request_refused", phones);
+      const parsed = ErrorAnswer.safeParse(refusal);
       const code = parsed.success ? parsed.data.code : "";
       const kind = Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined;
       throw new ProviderRefusal(kind ?? "rejected");
