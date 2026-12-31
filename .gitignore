@@ -45,3 +45,6 @@ infra/db/.runner-selftest-*
 
 # Python bytecode (scripts/check-db-roles.py imports scripts/db-roles.py)
 __pycache__/
+
+# Claude Code's working copies (git worktrees): full checkouts, each on its own branch
+.claude/worktrees/
