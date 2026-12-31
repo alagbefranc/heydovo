@@ -4,13 +4,14 @@
 -- file is one transaction, so now() is the same throughout and older rows are given their times.
 \ir helpers.psql
 
-select plan(8);
+select plan(9);
 
 \set u1 00000000-0000-4000-8000-00000000f661
 \set u2 00000000-0000-4000-8000-00000000f662
 \set l1 00000000-0000-7000-8000-00000000f671
 \set l2 00000000-0000-7000-8000-00000000f672
 \set l3 00000000-0000-7000-8000-00000000f673
+\set l4 00000000-0000-7000-8000-00000000f674
 \set c1 00000000-0000-7000-8000-00000000f681
 \set c2 00000000-0000-7000-8000-00000000f682
 \set c3 00000000-0000-7000-8000-00000000f683
@@ -68,13 +69,30 @@ language sql as $$
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz, $6::text)$sql$,
     array[p_id, p_user, p_link, repeat('a', 64), (now() + interval '10 minutes')::text, p_key], false)
 $$;
--- Which time a code is taken to be handed over: 1, 2, 3, or 'none'.
+-- Which time a code is taken to be handed over: 1, 2, 3, or 'none' (3 times at most, 15 s apart).
 create function pg_temp.claim56(p_id text) returns text language sql as $$
   select coalesce(pg_temp.q56($sql$update authsec.email_challenges
     set handovers = handovers + 1
     where id = $1::uuid and idempotency_key is not null and handed_over_at is null
       and ended_at is null and expires_at > now() and handovers < $2::int
-    returning code_hash, expires_at, handovers$sql$, array[p_id, '3'])::jsonb -> 0 ->> 'handovers', 'none')
+      and now() >= created_at + make_interval(secs => handovers * $3::int)
+    returning code_hash, expires_at, handovers$sql$, array[p_id, '3', '15'])::jsonb -> 0 ->> 'handovers', 'none')
+$$;
+-- The same for a code of link l4 started `p_age` ago and taken `p_taken` times.
+create function pg_temp.aged56(p_age text, p_taken int) returns text language plpgsql as $$
+declare
+  v_id text := gen_random_uuid()::text;
+  added text;
+begin
+  added := pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+    $q$ insert into authsec.email_challenges
+          (id, user_id, link_id, code_hash, created_at, expires_at, idempotency_key, handovers)
+        values (%L, '00000000-0000-4000-8000-00000000f661', '00000000-0000-7000-8000-00000000f674',
+          repeat('e', 64), now() - %L::interval, now() + interval '5 minutes', %L, %s) $q$,
+    v_id, p_age, 'tap-' || v_id, p_taken));
+  if added <> 'ok:1' then return added; end if;
+  return pg_temp.claim56(v_id);
+end
 $$;
 create function pg_temp.done56(p_id text) returns text language sql as $$
   select pg_temp.q56($sql$update authsec.email_challenges set handed_over_at = now()
@@ -90,9 +108,10 @@ select is(
     $q$ insert into authsec.secure_links (id, token_hash, user_id, purpose, expires_at) values
         (%L, repeat('c', 62) || '61', %L, 'pin_reset', now() + interval '30 minutes'),
         (%L, repeat('c', 62) || '62', %L, 'unfreeze', now() + interval '30 minutes'),
-        (%L, repeat('c', 62) || '63', %L, 'pin_reset', now() + interval '30 minutes') $q$,
-    :'l1', :'u1', :'l2', :'u1', :'l3', :'u2')),
-  'ok:3', 'two links of one person and one of another');
+        (%L, repeat('c', 62) || '63', %L, 'pin_reset', now() + interval '30 minutes'),
+        (%L, repeat('c', 62) || '64', %L, 'factor', now() + interval '10 minutes') $q$,
+    :'l1', :'u1', :'l2', :'u1', :'l3', :'u2', :'l4', :'u1')),
+  'ok:4', 'three links of one person and one of another');
 
 select is(
   array[pg_temp.repeat56(:'l1', :'u1', 'tap-0001'), pg_temp.start56(:'c1', :'u1', :'l1', 'tap-0001'),
@@ -108,10 +127,17 @@ select is(
   'a key is its own link''s and person''s: on another link, or for another person, it finds nothing');
 
 select is(
-  array[pg_temp.claim56(:'c1'), pg_temp.claim56(:'c1'), pg_temp.claim56(:'c1'),
-    pg_temp.claim56(:'c1')],
-  array['1', '2', '3', 'none'],
-  'a code is taken to be handed over 3 times, counted, and then no more');
+  array[pg_temp.claim56(:'c1'), pg_temp.claim56(:'c1'), pg_temp.claim56(:'c1')],
+  array['1', 'none', 'none'],
+  'taps at once take a code to be handed over once: the next try waits');
+
+select is(
+  array[pg_temp.aged56('0 seconds', 0), pg_temp.aged56('9 minutes', 0),
+    pg_temp.aged56('14.999 seconds', 1), pg_temp.aged56('15 seconds', 1),
+    pg_temp.aged56('29.999 seconds', 2), pg_temp.aged56('30 seconds', 2),
+    pg_temp.aged56('9 minutes', 3)],
+  array['1', '1', 'none', '2', 'none', '3', 'none'],
+  'the first try at once, the second from 15 seconds after the code''s start, the third from 30, then no more');
 
 select is(
   array[pg_temp.start56(:'c2', :'u1', :'l2', 'tap-0003'), pg_temp.claim56(:'c2'),

@@ -39,11 +39,12 @@ import { base64Url, sameBytes as sameHex } from "./lib/bytes";
  * - one code per tap (D-241 item 31 (d), D-251): a page may name each tap (`idempotencyKey`). The
  *   same key on the same link, while the link has a live code, answers that code's `expiresAt` and
  *   makes and counts nothing. Its email goes out again only if it was never handed over to
- *   notification-service, always the same code under the same key there (one email at most) and
- *   `EMAIL_CODE_HANDOVERS` times at most; that is looked up after the answer, like the send, so a
- *   repeat tells no more than the first tap did. Once no code is live on the link, the tap is a new
- *   one, within every limit: never a refusal, so the person always goes on. Without a key every tap
- *   sends, as before.
+ *   notification-service, always the same code under the same key there (one email at most). It is
+ *   tried `EMAIL_CODE_HANDOVERS` times at most, spaced from the code's start (at once, from 15
+ *   seconds, from 30), so taps at once cannot use the tries up while the first is on its way. That is
+ *   looked up after the answer, like the send, so a repeat tells no more than the first tap did.
+ *   Once no code is live on the link, the tap is a new one, within every limit: never a refusal, so
+ *   the person always goes on. Without a key every tap sends, as before.
  * Fails closed: without the sender, the code pepper or the relying party (which says whether a
  * passkey decides), UNAVAILABLE.
  */
@@ -55,6 +56,8 @@ export const EMAIL_CODE_SEND_WINDOW_MINUTES = 15;
 export const EMAIL_PASS_MINUTES = 5;
 /** How many times one code is taken to notification-service: the first tap's and two repeats'. */
 export const EMAIL_CODE_HANDOVERS = 3;
+/** The second not before this long after the code's start, the third not before twice this. */
+export const EMAIL_CODE_HANDOVER_GAP_SECONDS = 15;
 export { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG };
 
 // `factor`: a counting email approves a change on the factor page (D-096 item 4).
@@ -171,7 +174,7 @@ async function deliver(
   correlationId: string,
 ): Promise<void> {
   try {
-    await send(deps, link, challenge, correlationId);
+    await send(deps, link, { ...challenge, senderKey: challenge.id }, correlationId);
   } catch (error) {
     deps.logger(correlationId).error("email_code_send_failed", { error: nameOf(error) });
   }
@@ -179,15 +182,16 @@ async function deliver(
 
 /**
  * The same for a code asked for with a key (D-251), by its first tap and by every repeat. The code
- * is taken first, in one statement that counts it: a code handed over already, ended, expired or
- * taken `EMAIL_CODE_HANDOVERS` times is left alone. notification-service sends once per challenge
- * (`idempotencyKey`), so two of these at once, or one after an answer that was lost, are one email.
- * Never rejects.
+ * is taken first, in one statement that counts it: a code handed over already, ended, expired, taken
+ * `EMAIL_CODE_HANDOVERS` times or taken too short a while ago is left alone. notification-service
+ * sends once per key, so two of these at once, or one after an answer that was lost, are one email.
+ * Its key is a hash of the challenge's id, never the id: it keeps the key in its own log, and the id
+ * with OTP_PEPPER is the code. Never rejects.
  */
 async function handOver(
   deps: EmailCodeDeps,
   hasher: OtpHasher,
-  link: Pick<LinkRow, "userId" | "purpose">,
+  link: Pick<LinkRow, "id" | "userId" | "purpose">,
   id: string,
   correlationId: string,
 ): Promise<void> {
@@ -195,13 +199,24 @@ async function handOver(
   let repeat = false;
   let sent = false;
   try {
-    const claim = await deps.emails.claimHandover(id, EMAIL_CODE_HANDOVERS);
+    const claim = await deps.emails.claimHandover(
+      id,
+      EMAIL_CODE_HANDOVERS,
+      EMAIL_CODE_HANDOVER_GAP_SECONDS,
+    );
     if (claim === undefined) return;
     repeat = claim.handovers > 1;
     const code = await hasher.codeFor(id);
     // OTP_PEPPER changed since: this code could never pass, so it is not sent.
     if (!sameHex(await hasher.hash(id, code), claim.codeHash)) throw new Error("code not ours");
-    sent = await send(deps, link, { id, code, expiresAt: claim.expiresAt }, correlationId);
+    sent = await send(
+      deps,
+      link,
+      { senderKey: await sha256Hex(id), code, expiresAt: claim.expiresAt },
+      correlationId,
+      // Used, replaced, voided or expired since it was taken: it can never pass, so it is not sent.
+      async () => (await deps.emails.liveChallenge(link.id))?.id === id,
+    );
     if (sent) await deps.emails.markHandedOver(id);
   } catch (error) {
     // Sent, but not recorded: a repeat asks again under the same key, and nothing more goes out.
@@ -213,12 +228,16 @@ async function handOver(
 
 const nameOf = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
 
-/** Whether an email went out: false when nobody's counts, or a passkey decides. */
+/**
+ * Whether an email went out: false when nobody's counts, a passkey decides, or the code is no longer
+ * live (`stillLive`, asked last, for a code with a key).
+ */
 async function send(
   deps: EmailCodeDeps,
   link: Pick<LinkRow, "userId" | "purpose">,
-  challenge: { id: string; code: string; expiresAt: Date },
+  challenge: { senderKey: string; code: string; expiresAt: Date },
   correlationId: string,
+  stillLive?: () => Promise<boolean>,
 ): Promise<boolean> {
   const sender = deps.emailSender;
   if (sender === undefined) return false;
@@ -235,6 +254,7 @@ async function send(
   const email = await eligibleEmail(deps, link.userId);
   if (email === undefined) return false;
   const profile = await deps.profiles.get(link.userId, correlationId);
+  if (stillLive !== undefined && !(await stillLive())) return false;
   await sender.send(
     {
       userId: link.userId,
@@ -244,7 +264,7 @@ async function send(
       code: challenge.code,
       expiresAt: challenge.expiresAt.toISOString(),
       locale: profile?.locale ?? "en",
-      idempotencyKey: `email-code:${challenge.id}`,
+      idempotencyKey: `email-code:${challenge.senderKey}`,
     },
     correlationId,
   );

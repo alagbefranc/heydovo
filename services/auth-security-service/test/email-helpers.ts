@@ -195,13 +195,14 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
       });
       return Promise.resolve("started" as const);
     },
-    claimHandover: (id, max) => {
+    claimHandover: (id, max, gapSeconds) => {
       const row = challenges.find((c) => c.id === id);
       if (
         row?.idempotencyKey === undefined ||
         row.handedOverAt !== undefined ||
         !live(row) ||
-        row.handovers >= max
+        row.handovers >= max ||
+        now() < row.createdAt.getTime() + row.handovers * gapSeconds * 1000
       ) {
         return Promise.resolve(undefined);
       }

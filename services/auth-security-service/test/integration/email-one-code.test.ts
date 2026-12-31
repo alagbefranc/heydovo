@@ -155,25 +155,48 @@ describe.skipIf(setup.skip !== undefined)(
       expect(printed).toContain("auth-security-service");
       expect(new RegExp(`(?<!\\d)${code}(?!\\d)`).test(printed)).toBe(false);
       expect(JSON.stringify(rows)).not.toContain(`"${code}"`);
+      // And notification-service's record of the send does not hold the id the code is made from.
+      const log = await sql<{ idempotency_key: string }>(
+        "select idempotency_key from notify.notification_log where recipient_id = $1",
+        [userId],
+      );
+      expect(log).toHaveLength(1);
+      expect(log[0]?.idempotency_key).toMatch(/^sendSecurityCode:email-code:[0-9a-f]{64}$/);
+      expect(printed).not.toContain(rows[0]?.id);
     });
 
-    it("an email Email Service refused goes out with the same key's next tap: the same code, once", async () => {
+    it("five taps at once whose one email is refused: a tap 15 seconds on sends the same code, once", async () => {
       const { userId, address, token } = await person();
       const key = newKey();
       await capture({ method: "PUT", body: address });
-      const m = meta();
-      const first = await start(token, key, m);
-      // This tap's own handover has given up (its line, by its correlation id).
-      await until(async () =>
+      const metas = Array.from({ length: 5 }, meta);
+      const answers = await Promise.all(metas.map((m) => start(token, key, m)));
+      const first = answers[0];
+      expect(new Set(answers.map((a) => a.expiresAt)).size).toBe(1);
+      // The burst's handover has given up (its line, by its correlation id), and the others' work
+      // has had its time.
+      const gaveUp = async () =>
         (await capture()).printed
           .split("\n")
-          .some((l) => l.includes("email_code_send_failed") && l.includes(m.correlationId)),
-      );
+          .filter((l) => l.includes("email_code_send_failed"))
+          .filter((l) => metas.some((m) => l.includes(m.correlationId))).length;
+      await until(async () => (await gaveUp()) > 0);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
       await expect(emailsTo(address)).resolves.toEqual([]);
       const [before] = await codes(userId);
       expect(before).toMatchObject({ handovers: 1, handed_over: false, live: true });
+      await expect(gaveUp()).resolves.toBe(1);
 
       await capture({ method: "DELETE", body: address });
+      // The database's own clock says when the second try may be.
+      await until(async () => {
+        const [row] = await sql<{ due: boolean }>(
+          `select now() >= created_at + interval '15 seconds' as due
+            from authsec.email_challenges where id = $1`,
+          [before?.id],
+        );
+        return row?.due === true;
+      });
       await expect(start(token, key)).resolves.toEqual(first);
       await until(async () => (await codes(userId))[0]?.handed_over === true);
       await expect(start(token, key)).resolves.toEqual(first);
@@ -207,7 +230,7 @@ describe.skipIf(setup.skip !== undefined)(
       const key = newKey();
       const first = await start(token, key);
       await expect(start(token, key)).resolves.toEqual(first);
-      await until(async () => (await codes(userId))[0]?.handovers === 2);
+      await until(async () => (await codes(userId))[0]?.handovers === 1);
       await expect(codes(userId)).resolves.toMatchObject([{ handed_over: false, live: true }]);
       await expect(emailsTo(address)).resolves.toEqual([]);
     });

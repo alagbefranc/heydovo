@@ -323,7 +323,7 @@ describe("postgresEmailStore: one code per tap (D-251, migration 0056)", () => {
       [EMAIL_HANDOVER_CLAIM_SQL]: [{ code_hash: HASH, expires_at: expiresAt, handovers: 2 }],
     });
     const store = postgresEmailStore(db.connect);
-    await expect(store.claimHandover(CHALLENGE, 3)).resolves.toEqual({
+    await expect(store.claimHandover(CHALLENGE, 3, 15)).resolves.toEqual({
       codeHash: HASH,
       expiresAt,
       handovers: 2,
@@ -333,11 +333,12 @@ describe("postgresEmailStore: one code per tap (D-251, migration 0056)", () => {
     expect(db.queries.find((q) => q.text === EMAIL_HANDOVER_CLAIM_SQL)?.values).toEqual([
       CHALLENGE,
       3,
+      15,
     ]);
     expect(db.queries.find((q) => q.text === EMAIL_HANDED_OVER_SQL)?.values).toEqual([CHALLENGE]);
     expect(begins(db)).toEqual(["begin transaction read write", "begin transaction read write"]);
     await expect(
-      postgresEmailStore(recorder().connect).claimHandover(CHALLENGE, 3),
+      postgresEmailStore(recorder().connect).claimHandover(CHALLENGE, 3, 15),
     ).resolves.toBeUndefined();
   });
 

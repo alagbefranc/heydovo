@@ -21,8 +21,9 @@ import { BaseEnv } from "./lib/env";
  *   answer UNAVAILABLE (logged at error), as slice 1b did for the publishable key (src/index.ts).
  * - OTP_PEPPER (slice 3): the key one-time codes are hashed with (HMAC-SHA256 over the challenge id
  *   and the code, src/otp.ts), a Worker secret, the same shape as a PIN pepper. Without it the
- *   Worker serves everything else and only `startOtp` / `verifyOtp` answer UNAVAILABLE. Not
- *   versioned: a code lives 5 minutes, so a rotation only ends the codes in flight.
+ *   Worker serves everything else and only `startOtp`, `verifyOtp`, `startEmailCode` and
+ *   `finishEmailCode` answer UNAVAILABLE. Not versioned: a texted code lives 5 minutes and an
+ *   emailed one 10, so a rotation only ends the codes in flight.
  * - EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 (slice 6 parts 2 and 3, D-094 item 1, D-095 item 2): the
  *   keys of the email address's keyed hash (src/email-hash.ts), Worker secrets held only by this
  *   service and notification-service, the same shape as a pepper, versioned like the PIN peppers:

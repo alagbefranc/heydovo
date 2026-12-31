@@ -81,10 +81,11 @@ export interface EmailStore {
   ): Promise<"started" | "limit" | { id: string; expiresAt: Date }>;
   /**
    * Takes a challenge with a key to be handed over, and counts it, in one statement: undefined when
-   * there is nothing to hand over (no key, handed over already, ended, expired) or it was taken
-   * `max` times.
+   * there is nothing to hand over (no key, handed over already, ended, expired), it was taken `max`
+   * times, or it is too early: the first time at once, the next not before `gapSeconds` from the
+   * challenge's start, the one after not before twice that.
    */
-  claimHandover(id: string, max: number): Promise<HandoverClaim | undefined>;
+  claimHandover(id: string, max: number, gapSeconds: number): Promise<HandoverClaim | undefined>;
   /** notification-service said it sent it: it is never handed over again. */
   markHandedOver(id: string): Promise<void>;
   /** Ends a challenge whose email could not be sent: it can never pass. */

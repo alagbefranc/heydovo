@@ -4,7 +4,11 @@ import type { RpcStub } from "@heydovo/sdk";
 import { createFake, fakeError } from "@heydovo/sdk/testing";
 import { describe, expect, it } from "vitest";
 
-import { EMAIL_CODE_HANDOVERS, EMAIL_CODE_MINUTES } from "../src/email-codes";
+import {
+  EMAIL_CODE_HANDOVER_GAP_SECONDS,
+  EMAIL_CODE_HANDOVERS,
+  EMAIL_CODE_MINUTES,
+} from "../src/email-codes";
 import type { EmailCodeMessage } from "../src/email-codes";
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
@@ -25,6 +29,8 @@ import { enrol, softwarePasskey } from "./passkey-helpers";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+/** A code's second try waits this long from its start, its third twice this (the review's burst). */
+const GAP = 15_000;
 const method = authSecurityMethods.startEmailCode;
 const noRef = { refType: undefined, refId: undefined, amountCents: undefined };
 
@@ -359,8 +365,11 @@ describe("a code that was never handed over goes out with the next tap (review f
     d.box.mode = "lose";
     await tap(d, token, key);
     d.box.mode = "send";
+    d.clock.advance(GAP);
     await tap(d, token, key);
+    d.clock.advance(GAP);
     await tap(d, token, key);
+    expect(d.box.asked).toHaveLength(2);
     expect(d.box.emails).toHaveLength(1);
     expect(new Set(d.box.asked.map((m) => JSON.stringify(m))).size).toBe(1);
   });
@@ -375,7 +384,11 @@ describe("a code that was never handed over goes out with the next tap (review f
     expect(d.logs.join("\n")).toContain("email_code_handover_unrecorded");
     expect(d.logs.join("\n")).not.toContain("email_code_send_failed");
     d.emails.markHandedOver = mark;
+    d.clock.advance(GAP);
     await tap(d, token, key);
+    // Asked again under the same key (the sender's fake replays its first answer, as the real one).
+    expect(d.emails.challenges[0]).toMatchObject({ handovers: 2 });
+    expect(d.emails.challenges[0]?.handedOverAt).toBeDefined();
     expect(d.box.emails).toHaveLength(1);
   });
 
@@ -385,13 +398,141 @@ describe("a code that was never handed over goes out with the next tap (review f
     const key = newKey();
     d.box.mode = "refuse";
     const first = await tap(d, token, key);
-    for (let i = 0; i < 10; i += 1) await expect(tap(d, token, key)).resolves.toEqual(first);
+    for (let i = 0; i < 10; i += 1) {
+      d.clock.advance(GAP);
+      await expect(tap(d, token, key)).resolves.toEqual(first);
+    }
     expect(EMAIL_CODE_HANDOVERS).toBe(3);
+    expect(EMAIL_CODE_HANDOVER_GAP_SECONDS).toBe(15);
     expect(d.box.asked).toHaveLength(3);
     // A new key is a new code, as ever.
     d.box.mode = "send";
     await tap(d, token, newKey());
     expect(d.box.emails).toHaveLength(1);
+  });
+
+  it("five taps while the first send is on its way take one try: refused, the code still goes out", async () => {
+    const d = await deps();
+    const { token } = await person(d);
+    const key = newKey();
+    d.box.mode = "refuse";
+    let open: () => void = () => undefined;
+    d.box.gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const burst = Promise.all(Array.from({ length: 5 }, () => tap(d, token, key)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    const answers = await burst;
+    expect(d.box.asked).toHaveLength(1);
+    expect(d.emails.challenges.map((c) => c.handovers)).toEqual([1]);
+
+    d.box.gate = undefined;
+    d.box.mode = "send";
+    d.clock.advance(GAP);
+    await expect(tap(d, token, key)).resolves.toEqual(answers[0]);
+    expect(d.box.emails).toHaveLength(1);
+    expect(d.box.asked[1]).toEqual(d.box.asked[0]);
+    await expect(finish(d, token, d.box.emails[0]?.code ?? "")).resolves.toHaveProperty(
+      "emailPass",
+    );
+  });
+
+  it("the tries are spaced from the code's start: at once, from 15 seconds, from 30", async () => {
+    const d = await deps();
+    const { token } = await person(d);
+    const key = newKey();
+    d.box.mode = "refuse";
+    const asked: number[] = [];
+    // Milliseconds since the code's start.
+    for (const at of [0, 1, GAP - 1, GAP, GAP + 1, 2 * GAP - 1, 2 * GAP, 4 * GAP]) {
+      d.clock.advance(NOW + at - d.clock.now());
+      await tap(d, token, key);
+      asked.push(d.box.asked.length);
+    }
+    expect(asked).toEqual([1, 1, 1, 2, 2, 2, 3, 3]);
+  });
+
+  it("a first try that comes late is not made to wait", async () => {
+    const d = await deps();
+    const { token } = await person(d);
+    const key = newKey();
+    const claim = d.emails.claimHandover.bind(d.emails);
+    d.emails.claimHandover = () => Promise.reject(new Error("db down"));
+    await tap(d, token, key);
+    d.emails.claimHandover = claim;
+    d.clock.advance(1);
+    await tap(d, token, key);
+    expect(d.box.emails).toHaveLength(1);
+  });
+
+  /** What can end a code while its email is being prepared (after it was taken to be sent). */
+  const dies: Record<string, (d: Deps, s: { userId: string; token: string }) => Promise<unknown>> =
+    {
+      used: async (d) => {
+        await d.emails.endChallenge(d.emails.challenges[0]?.id ?? "");
+      },
+      "replaced by a newer code": (d, s) =>
+        d.emails.startChallenge(
+          {
+            id: uuidv7(),
+            userId: s.userId,
+            linkId: d.emails.challenges[0]?.linkId ?? "",
+            codeHash: "0".repeat(64),
+            expiresAt: new Date(d.clock.now() + 10 * MIN),
+          },
+          3,
+          new Date(0),
+        ),
+      "voided by a freeze": (d, s) => {
+        voidEmailCodes(d.emails, s.userId, d.clock.now());
+        return Promise.resolve();
+      },
+      expired: (d) => {
+        d.clock.advance(EMAIL_CODE_MINUTES * MIN);
+        return Promise.resolve();
+      },
+    };
+  for (const [name, die] of Object.entries(dies)) {
+    it(`a code ${name} while its email was being prepared is not sent, and that is no error`, async () => {
+      const d = await deps();
+      const s = await person(d);
+      const get = d.profiles.get.bind(d.profiles);
+      // The last thing read before the send.
+      d.profiles.get = async (...args) => {
+        const profile = await get(...args);
+        await die(d, s);
+        return profile;
+      };
+      await tap(d, s.token, newKey());
+      expect(d.box.asked).toEqual([]);
+      expect(d.emails.challenges[0]?.handedOverAt).toBeUndefined();
+      expect(d.logs.join("\n")).not.toContain("email_code");
+    });
+  }
+
+  it("the sender's key never holds the id a code with a key is made from; without a key it is as it was", async () => {
+    const d = await deps();
+    const { token } = await person(d);
+    const key = newKey();
+    d.box.mode = "refuse";
+    await tap(d, token, key);
+    d.clock.advance(GAP);
+    d.box.mode = "send";
+    await tap(d, token, key);
+    const id = d.emails.challenges[0]?.id ?? "";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+    const hashed = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(d.box.asked.map((m) => m.idempotencyKey)).toEqual([
+      `email-code:${hashed}`,
+      `email-code:${hashed}`,
+    ]);
+    expect(JSON.stringify(d.box.asked)).not.toContain(id);
+
+    await tap(d, token);
+    expect(d.box.asked.at(-1)?.idempotencyKey).toBe(
+      `email-code:${d.emails.challenges.at(-1)?.id ?? ""}`,
+    );
   });
 
   it("a code is kept as handed over only when its email went out", async () => {
@@ -416,6 +557,7 @@ describe("a code that was never handed over goes out with the next tap (review f
     await tap(d, token, key);
     d.box.mode = "send";
     enrol(d.passkeys, userId, await softwarePasskey());
+    d.clock.advance(GAP);
     await tap(d, token, key);
     expect(d.box.asked).toHaveLength(1);
   });
@@ -427,11 +569,12 @@ describe("a code that was never handed over goes out with the next tap (review f
     d.box.mode = "refuse";
     await tap(d, token, key);
     d.box.mode = "send";
+    d.clock.advance(GAP);
     // Used up between the repeat's answer and the work after it.
     const claim = d.emails.claimHandover.bind(d.emails);
-    d.emails.claimHandover = async (id, max) => {
+    d.emails.claimHandover = async (id, ...limits) => {
       await d.emails.endChallenge(id);
-      return claim(id, max);
+      return claim(id, ...limits);
     };
     await tap(d, token, key);
     expect(d.box.asked).toHaveLength(1);
@@ -441,6 +584,7 @@ describe("a code that was never handed over goes out with the next tap (review f
     d.box.mode = "refuse";
     await tap(d, token, second);
     d.box.mode = "send";
+    d.clock.advance(GAP);
     d.otpHasher = otpHasherFrom("another-otp-pepper-not-real-0123456789ab");
     await tap(d, token, second);
     expect(d.box.emails).toEqual([]);
@@ -465,6 +609,7 @@ describe("a repeat tells nothing: not an email, not a failed send (no oracle)", 
       );
       works.push(later.length);
       await Promise.all(later);
+      d.clock.advance(GAP);
     }
     const code = d.box.asked[0]?.code ?? "123456";
     const wrong = await finish(d, token, wrongOf(code)).catch(
@@ -504,10 +649,11 @@ describe("a repeat tells nothing: not an email, not a failed send (no oracle)", 
     d.box.mode = "refuse";
     await tap(d, token, key);
     d.box.mode = "send";
+    d.clock.advance(GAP);
     const order: string[] = [];
     const claim = d.emails.claimHandover.bind(d.emails);
-    d.emails.claimHandover = async (id, max) => {
-      const claimed = await claim(id, max);
+    d.emails.claimHandover = async (id, ...limits) => {
+      const claimed = await claim(id, ...limits);
       order.push("claimed");
       return claimed;
     };

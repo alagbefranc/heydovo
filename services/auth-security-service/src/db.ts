@@ -2026,11 +2026,15 @@ export const EMAIL_CHALLENGE_INSERT_KEY_SQL = `insert into authsec.email_challen
       (id, user_id, link_id, code_hash, expires_at, idempotency_key)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz, $6::text)`;
 
-/** Takes a live code with a key to be handed over, counted, `$2` times at most (0056). */
+/**
+ * Takes a live code with a key to be handed over, counted, `$2` times at most (0056): the first at
+ * once, each later one `$3` seconds further from the code's start, so taps at once take one.
+ */
 export const EMAIL_HANDOVER_CLAIM_SQL = `update authsec.email_challenges
     set handovers = handovers + 1
     where id = $1::uuid and idempotency_key is not null and handed_over_at is null
       and ended_at is null and expires_at > now() and handovers < $2::int
+      and now() >= created_at + make_interval(secs => handovers * $3::int)
     returning code_hash, expires_at, handovers`;
 
 /** Handed over, once; also when the code ended while it was being sent (never a voided one). */
@@ -2175,11 +2179,11 @@ export function postgresEmailStore(connect: Connect): EmailStore {
         },
         "write",
       ),
-    claimHandover: (id, max) =>
+    claimHandover: (id, max, gapSeconds) =>
       withSystemActor(
         connect,
         async (db) => {
-          const { rows } = await db.query(EMAIL_HANDOVER_CLAIM_SQL, [id, max]);
+          const { rows } = await db.query(EMAIL_HANDOVER_CLAIM_SQL, [id, max, gapSeconds]);
           if (rows[0] === undefined) return undefined;
           const r = HandoverRecord.parse(rows[0]);
           return { codeHash: r.code_hash, expiresAt: r.expires_at, handovers: r.handovers };
