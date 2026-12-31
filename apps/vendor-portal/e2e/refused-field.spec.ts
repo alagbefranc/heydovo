@@ -23,21 +23,16 @@ const press = (at: Page | Locator, name: string): Promise<void> =>
   at.getByRole("button", { name, exact: true }).click();
 
 /** The refusal is under the field, which says it is wrong and points at it. */
-async function expectRefused(field: Locator, refusal: string, isFaint = false): Promise<void> {
+async function expectRefused(field: Locator, refusal: string): Promise<void> {
   const page = field.page();
   const said = page.locator(".astryx-field-status").filter({ hasText: refusal }).first();
   await expectErrorUnder(field, said);
-  if (!isFaint) await expectAccessible(page);
+  await expectAccessible(page);
 }
 /** The first refused field of its form, in which a person then types. */
-async function retype(
-  field: Locator,
-  refusal: string,
-  word: string,
-  isFaint = false,
-): Promise<void> {
+async function retype(field: Locator, refusal: string, word: string): Promise<void> {
   const page = field.page();
-  await expectRefused(field, refusal, isFaint);
+  await expectRefused(field, refusal);
   await field.click();
   await field.selectText();
   await page.keyboard.type(word);
@@ -182,7 +177,5 @@ test("many at once: the name a row is without", async ({ page, context }) => {
   await name.click(LONG);
   await page.keyboard.press("Enter");
   await expectTaken(name);
-  // Without axe, only here: on this card's grey the message has 4.09:1, under AA's 4.5:1. That is
-  // older than this test, and a colour to decide on.
-  await retype(name, c.errName, "Zobo", true);
+  await retype(name, c.errName, "Zobo");
 });

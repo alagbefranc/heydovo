@@ -265,6 +265,8 @@
     padding: 16px;
     border-radius: var(--radius-card);
     background: var(--color-soft);
+    /* On this grey the usual error red has 4.09:1, under AA's 4.5:1: the theme's darker one. */
+    --color-text-error: var(--color-on-error-muted);
   }
 
   .vp-imp-need__name,
