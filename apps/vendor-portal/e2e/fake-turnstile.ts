@@ -48,7 +48,8 @@ export async function fakeTurnstile(page: Page, first: Does) {
 
 /** Runs in the page, in place of Cloudflare's script: it can use nothing from this file. */
 function standIn(first: string): void {
-  type Options = Record<string, ((token?: string) => void) | undefined>;
+  type Call = "callback" | "before-interactive-callback" | "after-interactive-callback";
+  type Options = Record<Call, (token?: string) => void> & { size: string };
   const state = { does: first, checks: 0 };
   window.__standIn = state;
   const widgets = new Map<string, { host: HTMLElement; options: Options }>();
@@ -61,9 +62,6 @@ function standIn(first: string): void {
       made += 1;
       widgets.set(`w${String(made)}`, { host, options });
       return `w${String(made)}`;
-    },
-    reset(id: string): void {
-      widgets.get(id)?.host.shadowRoot?.replaceChildren();
     },
     remove(id: string): void {
       widgets.get(id)?.host.remove();
@@ -79,25 +77,27 @@ function standIn(first: string): void {
       window.setTimeout(() => {
         if (!widgets.has(id) || does === "silent") return;
         if (does === "pass") {
-          options["callback"]?.(token);
+          options.callback(token);
           return;
         }
-        options["before-interactive-callback"]?.();
+        options["before-interactive-callback"]();
         const box = document.createElement("button");
         box.type = "button";
         box.setAttribute("role", "checkbox");
         box.setAttribute("aria-checked", "false");
         box.textContent = "Verify you are human";
+        const small = options.size === "compact";
         Object.assign(box.style, {
-          ...{ display: "block", boxSizing: "border-box", width: "300px", height: "65px" },
+          ...{ display: "block", boxSizing: "border-box" },
+          ...{ width: small ? "150px" : "300px", height: small ? "140px" : "65px" },
           ...{ border: "1px solid #d9d9d9", background: "#fafafa", color: "#232323" },
           ...{ padding: "0 12px", textAlign: "left", font: "14px sans-serif" },
           ...{ outlineColor: "#000", borderRadius: "0" },
         });
         box.addEventListener("click", () => {
           box.setAttribute("aria-checked", "true");
-          options["after-interactive-callback"]?.();
-          options["callback"]?.(token);
+          options["after-interactive-callback"]();
+          options.callback(token);
         });
         host.shadowRoot?.append(box);
       }, 200);

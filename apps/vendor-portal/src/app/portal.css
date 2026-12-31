@@ -604,11 +604,18 @@
     }
   }
 
-  /* In the setup it opens under the foot, on the side of its button. */
-  .vp-wiz > .vp-check[data-asked] {
+  /*
+   * In the setup it opens under the foot, on the side of its button. Its sides are there before it
+   * is asked for: the box is chosen by the room there is then (lib/turnstile.ts).
+   */
+  .vp-wiz > .vp-check {
     box-sizing: border-box;
     width: 100%;
-    padding: 4px 20px calc(32px + env(safe-area-inset-bottom, 0px));
+    padding-inline: 20px;
+  }
+
+  .vp-wiz > .vp-check[data-asked] {
+    padding-block: 4px calc(32px + env(safe-area-inset-bottom, 0px));
   }
 
   @media (min-width: 768px) {
