@@ -27,6 +27,7 @@ export { ConversationDO } from "./conversation";
  *   dead-letter queue and never acted on;
  * - `message.received` → the sender's ConversationDO;
  * - `user.closed` → erasure (src/privacy.ts), whatever the flag;
+ * - `messaging.opted_out` → the answer "cancel" to any "no courier" offer open then (src/offers.ts);
  * - order.*, booking.*, delivery.*, refund.issued and payment.failed → a templated update
  *   (src/updates.ts); pin.locked and pin.reset → a notice to the person (src/notices.ts);
  * - `user.verified` → the Vault offer after sign-up (src/vault.ts; D-158 item 1, behind
@@ -37,6 +38,7 @@ export { ConversationDO } from "./conversation";
  */
 
 const MessageReceived = envelopeFor(EVENTS["message.received"]);
+const OptedOut = envelopeFor(EVENTS["messaging.opted_out"]);
 
 export default {
   fetch(request, env): Response {
@@ -122,6 +124,10 @@ export default {
             await handleReceived(message, env, config, logFor, log);
             return;
           }
+          if (type === "messaging.opted_out") {
+            await handleOptedOut(message, env, config, logFor, log);
+            return;
+          }
           // Not ours to act on yet (PLAN-step16.md: the events still to handle): never retried.
           log.info("event_ignored", {
             type: typeof type === "string" ? type.slice(0, 60) : "none",
@@ -197,7 +203,7 @@ async function handleReceived(
     message.ack();
     return;
   }
-  const { data, correlationId } = parsed.data;
+  const { data, correlationId, occurredAt } = parsed.data;
   const mlog = logFor(correlationId);
   if (config.AGENT_ENABLED !== "true") {
     mlog.info("agent_disabled");
@@ -219,9 +225,38 @@ async function handleReceived(
       type: data.type,
       textRedacted: data.textRedacted,
       redactions: data.redactions,
+      at: Date.parse(occurredAt),
       ...(data.buttonId === undefined ? {} : { buttonId: data.buttonId }),
     },
   });
+  message.ack();
+}
+
+/**
+ * An opt-out (STOP, a lone CANCEL and the rest, src/keywords.ts in messaging-gateway) reaches us only
+ * as this event, never as a message. Telnyx's one reply tells the customer that any order waiting
+ * for their answer is cancelled (D-060, D-111), so it is: the ConversationDO answers its open offers
+ * "cancel". Nothing is texted. The flag off, or an event that breaks its contract: acked.
+ */
+async function handleOptedOut(
+  message: QueueMessage,
+  env: Env,
+  config: Config,
+  logFor: (correlationId: string) => Logger,
+  log: Logger,
+): Promise<void> {
+  const parsed = OptedOut.safeParse(message.body);
+  if (!parsed.success) {
+    log.warn("event_invalid", { fields: parsed.error.issues.map((i) => i.path.join(".")) });
+    message.ack();
+    return;
+  }
+  const { id: eventId, correlationId, occurredAt, data } = parsed.data;
+  if (config.AGENT_ENABLED === "true") {
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(data.phoneE164));
+    const out = await stub.optedOut({ eventId, correlationId, occurredAt });
+    logFor(correlationId).info("opted_out", { outcome: out });
+  }
   message.ack();
 }
 
@@ -263,10 +298,12 @@ async function handleUpdate(
     }
   }
   if (
-    event.type === "order.ready" &&
-    (config.PICKUP_READY_ENABLED !== "true" || event.data["fulfilment"] !== "pickup")
+    (event.type === "order.ready" &&
+      (config.PICKUP_READY_ENABLED !== "true" || event.data["fulfilment"] !== "pickup")) ||
+    (event.type === "delivery.no_courier" && config.PICKUP_READY_ENABLED !== "true")
   ) {
-    // A delivery order's customer hears of its driver's pick-up instead (delivery.picked_up).
+    // A delivery order's customer hears of its driver's pick-up instead (delivery.picked_up). The
+    // "no courier" offer needs the ready text: whoever answers "pickup" gets their code in it.
     log.info("update_not_told", { type: event.type });
     message.ack();
     return;

@@ -4,10 +4,11 @@ import {
   walletPaymentsEvents,
 } from "@heydovo/contracts";
 import { ProductOrderRef, SETTINGS_DEFAULTS } from "@heydovo/contracts";
-import type { Locale, TemplateKey } from "@heydovo/contracts";
+import type { ButtonKind, Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
 import { clock, dayWord, expiresMinutes, linkUsable } from "./notices";
+import { offerIds, offerVars } from "./offers";
 import { slotLabel } from "./tools";
 
 /**
@@ -31,6 +32,7 @@ export const UPDATE_EVENTS = {
   "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
   "booking.final_quote_sent": orderBookingEvents["booking.final_quote_sent"],
   "booking.final_quote_answered": orderBookingEvents["booking.final_quote_answered"],
+  "delivery.no_courier": orderBookingEvents["delivery.no_courier"],
   "delivery.picked_up": deliveryServiceEvents["delivery.picked_up"],
   "refund.issued": walletPaymentsEvents["refund.issued"],
   "payment.failed": walletPaymentsEvents["payment.failed"],
@@ -110,6 +112,8 @@ export interface StatusFacts {
 export interface Update {
   key: TemplateKey;
   vars: Record<string, unknown>;
+  /** The ids of its buttons, where our code reads their taps. */
+  buttons?: Partial<Record<ButtonKind, string>>;
 }
 
 const minutesUntil = (at: string | undefined, now: number): number | undefined => {
@@ -365,6 +369,25 @@ export function updateFor(
         },
       };
     }
+    case "delivery.no_courier": {
+      // Only while the order still waits for a driver, and never once its `replyBy` has passed.
+      const replyBy = Date.parse(d["replyBy"] as string);
+      if (facts?.status !== "READY" || replyBy <= now) return undefined;
+      return {
+        key: "delivery.no_courier",
+        vars: offerVars(
+          {
+            ref,
+            vendorName: facts.vendorName,
+            pickupRefundCents: d["pickupRefundCents"] as number,
+            cancelRefundCents: d["cancelRefundCents"] as number,
+            replyBy,
+          },
+          now,
+        ),
+        buttons: offerIds(ref),
+      };
+    }
     case "delivery.picked_up": {
       // D-153: only our `track` link; the courier's own URL (event or getStatus) is never texted.
       const eta = relativeWhen(pickupEta(event, facts), now, locale);
@@ -379,7 +402,8 @@ export function updateFor(
       if (!ProductOrderRef.safeParse(ref).success) return undefined;
       return { key: "payment.failed", vars: { ref } };
     case "refund.issued": {
-      // A cancellation's refund is already in order.cancelled; only the other refunds are told.
+      // A cancellation's refund is already in order.cancelled; only the other refunds are told
+      // (`no_courier_pickup`, the delivery given back on a pickup, as `over_cap_pickup`).
       const kind = d["reasonKind"];
       if (
         [
@@ -388,6 +412,7 @@ export function updateFor(
           "auto_cancelled",
           "delivery_failed",
           "over_cap_cancel",
+          "no_courier",
         ].includes(String(kind))
       )
         return undefined;

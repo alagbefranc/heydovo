@@ -8,6 +8,8 @@ import { HELP_PAST_LIMIT_EVERY_MS, isDue, pastLimit, safetyDue } from "./limits"
 import type { LimitWindow, Replies } from "./limits";
 import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
+import { askAgain, choose, dropOverdue, makeUnsure, readReply, saidSince } from "./offers";
+import type { OfferChoice } from "./offers";
 import {
   asksForDovo,
   detectLocale,
@@ -31,8 +33,10 @@ import type { RedactionKind, RelayMessage, UserProfile } from "./types";
  *    (src/limits.ts: past it the turn is silent and asks nothing of anyone, unless the message is
  *    an explicit yes), the `secret.*` templates, a human takeover (silent, unless the whole message
  *    asks for Dovo back, D-150). While a person has the conversation, what the customer writes is
- *    kept in the history for that person, whichever of these answers it (`staffTurn`, D-246);
- * 2. a summary approved by its button or an obvious word: our code texts the link, no model;
+ *    kept in the history for that person, whichever of these answers it (`staffTurn`, D-246). A
+ *    clear answer to an open "no courier" offer (src/offers.ts, D-250) is taken then too;
+ * 2. a summary approved by its button or an obvious word: our code texts the link, no model. Then
+ *    the answer to an open "no courier" offer, or the one repeat of its question;
  * 3. the model through the relay; a refusal (the kill switch, a budget) gets the fixed reply and
  *    a failure `error.generic` (D-075, D-078 rule 8), with no model text;
  * 4. tool calls through the registry (at most 12 a turn, 4 model calls, the consent classifier's
@@ -46,6 +50,8 @@ export interface Inbound {
   textRedacted: string;
   redactions: readonly RedactionKind[];
   buttonId?: string;
+  /** When it came in (ms, `message.received`'s own time); none: now. */
+  at?: number;
 }
 
 export interface TurnDeps {
@@ -78,6 +84,9 @@ export interface TurnOutcome {
     | "handoff_ended"
     | "unsupported"
     | "consent_fast_path"
+    | "offer_answered"
+    | "offer_asked_again"
+    | "offer_repeated"
     | "fixed_reply"
     | "model_failed"
     | "model"
@@ -152,24 +161,50 @@ export async function runTurn(
   };
   const now = deps.now();
   const message = messageOf(inbound, seq);
-  const yes =
+  const approves =
     message !== undefined &&
     (cancelApproved(offer, message, now) ||
       decideConsent({ pending: state.pending, message, latestCustomerSeq: seq, now }).result ===
         "approved");
-  const done = (path: TurnOutcome["path"], outgoing: Outgoing[], modelCalls = 0): TurnOutcome => {
+  // What the message is to an open "no courier" offer. Read here, before a turn past the limit ends:
+  // a clear answer has the room of an explicit yes.
+  dropOverdue(state, now);
+  const toOffer =
+    message === undefined || approves
+      ? ({ kind: "none" } as const)
+      : readReply(state, {
+          text,
+          ...(inbound.buttonId === undefined ? {} : { buttonId: inbound.buttonId }),
+          at: inbound.at ?? now,
+          seq,
+          now,
+        });
+  const yes = approves || toOffer.kind === "answer";
+  const done = (
+    path: TurnOutcome["path"],
+    outgoing: Outgoing[],
+    modelCalls = 0,
+    about?: string,
+  ): TurnOutcome => {
     state.seq += outgoing.length;
+    // Dovo's own words may be what the next "pickup" or "cancel it" is about.
+    saidSince(state, outgoing, about);
     return { outgoing, path, modelCalls, ...(yes ? { approved: true } : {}), log: facts };
   };
   // A person has the conversation: handed over, and not yet given back by the timeout below.
   const withPerson = () => state.handoff && now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS;
   // How the checks before the model end. A person has the conversation: the message is kept for them
   // (D-246), marked so that Dovo, once back, reads it only as background.
-  const checked = (path: TurnOutcome["path"], outgoing: Outgoing[]): TurnOutcome => {
+  const checked = (
+    path: TurnOutcome["path"],
+    outgoing: Outgoing[],
+    note = "",
+    about?: string,
+  ): TurnOutcome => {
     if (withPerson()) {
-      commitHistory(state, [...state.history, staffTurn(wordsOf(inbound))], now);
+      commitHistory(state, [...state.history, staffTurn(`${wordsOf(inbound)}${note}`)], now);
     }
-    return done(path, outgoing);
+    return done(path, outgoing, 0, about);
   };
   const generic = () => fromTemplate("error.generic", locale, {});
   // The sender's account, loaded once per turn: user-service's profile, or a pending user created
@@ -190,6 +225,42 @@ export async function runTurn(
       return found;
     });
     return cachedAccount;
+  };
+  // The answer to an offer, carried out; undefined: not one, or the offer is no longer open (a new
+  // person has the number, a courier was booked meanwhile), and the message goes on normally.
+  const answered = async (): Promise<
+    { outgoing: Outgoing[]; note: string; refId: string } | undefined
+  > => {
+    if (toOffer.kind !== "answer") return undefined;
+    const { offer: about, choice } = toOffer;
+    const failed = { outgoing: [generic()], note: "", refId: about.refId };
+    const profile = (await account()).profile;
+    if (state.offers?.includes(about) !== true) return undefined;
+    const orders = deps.services.orders;
+    if (profile === undefined || orders === undefined) return failed;
+    try {
+      const out = await choose(orders, state, about, choice, deps.keyBase, deps.correlationId, now);
+      if (out === "over") return undefined;
+      return choice === "pickup"
+        ? { ...failed, outgoing: [], note: ` (order ${about.ref}: now a pickup, already done)` }
+        : {
+            ...failed,
+            outgoing: [
+              fromTemplate("order.cancelled", locale, {
+                ref: about.ref,
+                reason: "customer",
+                refundCents: out.refundCents,
+                refundTo: "card",
+              }),
+            ],
+            note: ` (order ${about.ref}: cancelled, already done)`,
+          };
+    } catch (error) {
+      deps.log.warn("offer_answer_failed", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+      return failed;
+    }
   };
 
   // 1. No model: an emergency, the limit, then a hidden secret, then a person in charge.
@@ -256,6 +327,13 @@ export async function runTurn(
       // Written to the person: a change, a no, or a yes to something they asked. A summary shown
       // before it can no longer be approved, as past the limit above (D-246).
       delete state.pending;
+      // An offer texted meanwhile is still answered (D-250): its buttons, or clear words straight
+      // after it. What the person writes is not seen here, so once the customer has written
+      // anything else, their words must name the order.
+      const out = await answered();
+      if (out !== undefined) return checked("offer_answered", out.outgoing, out.note, out.refId);
+      if (toOffer.kind === "repeated") return checked("offer_repeated", []);
+      makeUnsure(state);
       return checked("handoff_active", []);
     }
     // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
@@ -382,11 +460,34 @@ export async function runTurn(
     }
   }
 
+  // 2c. An open "no courier" offer (src/offers.ts): its answer, or its question once more.
+  let said = text || "(tapped a button)";
+  const keep = (note: string) => {
+    commitHistory(state, [...state.history, customerTurn(`${said}${note}`)], now);
+  };
+  const taken = await answered();
+  if (taken !== undefined) {
+    keep(taken.note);
+    return done("offer_answered", taken.outgoing, 0, taken.refId);
+  }
+  if (toOffer.kind === "repeated") {
+    keep(" (already done)");
+    return done("offer_repeated", []);
+  }
+  if (toOffer.kind === "ask" && state.offers?.includes(toOffer.offer) === true) {
+    const question = askAgain(toOffer.offer, locale, seq, now);
+    keep(` (we asked again: pick up order ${toOffer.offer.ref}, or cancel it)`);
+    return done("offer_asked_again", [question], 0, toOffer.offer.refId);
+  }
+  // A button of an offer that is over is not a word about anything else: our own words, its order.
+  if (toOffer.kind === "closed") said = tappedLate(toOffer.choice, toOffer.ref);
+  if (toOffer.kind === "answer" && inbound.buttonId !== undefined) {
+    said = tappedLate(toOffer.choice, toOffer.offer.ref);
+  }
+
   // 3–5. The model.
   const history: RelayMessage[] =
-    fastStep === undefined
-      ? [...state.history, customerTurn(text || "(tapped a button)")]
-      : [...state.history];
+    fastStep === undefined ? [...state.history, customerTurn(said)] : [...state.history];
   const allowTexts = history.filter((m) => m.role === "user").map((m) => m.content);
   // This turn's tool results count, as the model path's own (below).
   const fastResult = fastStep?.at(-1)?.content;
@@ -529,6 +630,10 @@ const NO_WORDS: Record<Inbound["type"], string> = {
 function wordsOf({ type, textRedacted: text }: Inbound): string {
   return type === "media" ? `${NO_WORDS.media} ${text}`.trimEnd() : text || NO_WORDS[type];
 }
+
+/** What the model reads for a tap on a "no courier" button after that offer closed. */
+const tappedLate = (choice: OfferChoice, ref: string) =>
+  `(tapped "${choice === "pickup" ? "Pick it up" : "Cancel order"}" for order ${ref}: that offer is no longer open)`;
 
 /** The customer's message as the consent guards read it; nothing for a photo, a place or a form. */
 function messageOf(inbound: Inbound, seq: number): IncomingMessage | undefined {

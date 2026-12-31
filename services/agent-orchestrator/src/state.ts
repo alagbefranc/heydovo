@@ -1,4 +1,5 @@
 import type { Locale } from "@heydovo/contracts";
+import type { OpenOffer } from "./offers";
 import type { RelayMessage } from "./types";
 
 /**
@@ -68,6 +69,8 @@ export interface ConversationState {
   historyAt?: number[];
   pending?: PendingSummary;
   pendingCancel?: PendingCancel;
+  /** "No courier" offers still open, oldest first, until their `replyBy` (src/offers.ts, D-250). */
+  offers?: OpenOffer[];
   /** The latest orders and bookings whose link our code texted, newest last (at most 10). */
   refs?: RefNote[];
   /** handle → id, and the reverse, so the model never sees an id. */
