@@ -837,6 +837,20 @@
     gap: 8px;
   }
 
+  .vp-bank__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .vp-bank__head .vp-step__num {
+    flex: none;
+  }
+
+  .vp-bank .vp-card__title:focus {
+    outline: none;
+  }
+
   .vp-bank .vp-card__body {
     max-width: 30rem;
     text-wrap: pretty;
@@ -847,6 +861,12 @@
     flex-wrap: wrap;
     gap: 12px;
     margin-top: 12px;
+  }
+
+  /* No edge to see: on a line of its own its words start where the card's do. */
+  .vp-bank .vp-bank__quiet {
+    margin-inline-start: -12px;
+    padding-inline: 12px;
   }
 
   /* What went wrong, on the card's white (the page's grey is too dark under it) by its button. */
@@ -1281,7 +1301,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .vp-step.is-done .vp-step__num {
+  .vp-step.is-done .vp-step__num,
+  .vp-step__num.is-done {
     border-color: var(--color-ink);
     background: var(--color-ink);
     color: var(--color-on-dark);
@@ -1289,6 +1310,11 @@
 
   .vp-step.is-next {
     padding-block: 16px 20px;
+  }
+
+  /* Done since the page opened: its button's room stays, so that nothing moves. */
+  .vp-step.is-done .vp-btn {
+    visibility: hidden;
   }
 
   .vp-step .astryx-step-label {

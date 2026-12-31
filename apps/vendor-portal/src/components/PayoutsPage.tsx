@@ -1,18 +1,29 @@
 "use client";
 
 import { Banner } from "@astryxdesign/core/Banner";
-import { Button } from "@astryxdesign/core/Button";
+import { Button, type ButtonProps } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { Icon } from "@astryxdesign/core/Icon";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
 import { earningsHref } from "../lib/earnings";
 import { newOrders } from "../lib/home";
-import { type Lang, MESSAGES } from "../lib/i18n";
+import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
 import { justApplied } from "../lib/just-applied";
 import { ordersHref } from "../lib/orders";
-import { type Access, type Arrival, accessOf, arrivalOf, noAccessText } from "../lib/payouts";
+import {
+  type Access,
+  type Arrival,
+  type BankAct,
+  type BankCard,
+  type Problem,
+  accessOf,
+  arrivalOf,
+  bankCard,
+  noAccessText,
+} from "../lib/payouts";
 import {
   type Group,
   groupOf,
@@ -27,6 +38,7 @@ import { Notice } from "./Notice";
 import { StudioObject } from "./PhotoSlot";
 import { PortalShell, accountOf, catalogueItem } from "./PortalShell";
 import { useOrders } from "./useOrders";
+import { usePayoutSetup } from "./usePayoutSetup";
 import { useStripe } from "./useStripe";
 
 type View =
@@ -37,9 +49,9 @@ type View =
 
 /**
  * The bank page (D-255): where the owner goes to Stripe to say where the store is paid, and where
- * Stripe sends them back. It says that they are back and never that the account is set up: only
- * Stripe knows, and nothing tells the portal yet (docs/PENDING.md). It reads the store once and asks
- * Stripe for nothing until the button is pressed.
+ * Stripe sends them back. It reads the store once, then where the set-up stands at Stripe
+ * (usePayoutSetup, D-256), and says that; coming back proves nothing. Stripe's own page is asked for
+ * only when the button is pressed.
  */
 export function PayoutsPage({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
@@ -72,6 +84,8 @@ export function PayoutsPage({ lang }: { lang: Lang }): ReactNode {
   });
   const live = useOrders(ordersAt !== undefined, ended);
   const earnings = earningsHref(lang, store);
+  const isOpen = view.kind === "ready" && view.access === "open";
+  const { setup, isChecking, check } = usePayoutSetup(lang, isOpen);
 
   return (
     <PortalShell
@@ -95,7 +109,9 @@ export function PayoutsPage({ lang }: { lang: Lang }): ReactNode {
             </Text>
           </div>
         </header>
-        {view.kind === "loading" ? <LoadingStore label={t.payoutsOpening} /> : null}
+        {view.kind === "loading" || (isOpen && setup === undefined) ? (
+          <LoadingStore label={t.payoutsOpening} />
+        ) : null}
         {view.kind === "failed" ? (
           <Notice
             object="clock"
@@ -116,8 +132,17 @@ export function PayoutsPage({ lang }: { lang: Lang }): ReactNode {
             action={{ label: t.navHome, href: `/${lang}` }}
           />
         ) : null}
-        {view.kind === "ready" && view.access === "open" ? (
-          <StripeCard lang={lang} arrival={arrival} isNotOpenYet={isNotOpenYet(view.store)} />
+        {isOpen && setup !== undefined ? (
+          <StripeCard
+            lang={lang}
+            card={bankCard(lang, setup, {
+              arrival,
+              isNotOpenYet: isNotOpenYet(store),
+              timezone: store?.place?.timezone,
+            })}
+            isChecking={isChecking}
+            onCheck={check}
+          />
         ) : null}
       </div>
     </PortalShell>
@@ -148,32 +173,73 @@ function viewOf(
 const isNotOpenYet = (store: StoreSummary | undefined): boolean =>
   store === undefined || store.status === "applied" || store.status === "under_review";
 
-/** The one thing to do here, in the words of how the person came. */
+/** Where the set-up stands, and what to do about it: the next step first, in lime. */
 function StripeCard({
   lang,
-  arrival,
-  isNotOpenYet,
+  card: { title, body, isDone, next, quiet },
+  isChecking,
+  onCheck,
 }: {
   lang: Lang;
-  arrival: Arrival;
-  isNotOpenYet: boolean;
+  card: BankCard;
+  isChecking: boolean;
+  onCheck: () => void;
 }): ReactNode {
   const t = MESSAGES[lang];
-  const { open, isOpening, problem, dialog } = useStripe(lang);
-  const [title, body] =
-    arrival === "done"
-      ? [t.payoutsBackTitle, t.payoutsBackBody]
-      : arrival === "refresh"
-        ? [t.payoutsExpiredTitle, t.payoutsExpiredBody]
-        : [t.payoutsSetUp, `${t.payoutsBody} ${t.payoutsNeed} ${t.payoutsStripeOnly}`];
-  const isBack = arrival === "done";
+  const { open, isOpening, problem: refusal, dialog } = useStripe(lang);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const isPressed = useRef(false);
+  /** What went wrong at Stripe before "Check again" is not said about the answer after it. */
+  const [past, setPast] = useState<Problem | undefined>(undefined);
+  const problem = refusal === past ? undefined : refusal;
+
+  // The answer to a press may take the pressed button away: its words are where the person goes on.
+  useEffect(() => {
+    if (!isPressed.current) return;
+    isPressed.current = false;
+    heading.current?.focus();
+  }, [title, body]);
+
+  const toStripe = (): void => {
+    // The person has gone on: a late answer to "Check again" leaves the focus where it is.
+    isPressed.current = false;
+    open();
+  };
+  const acts: Record<BankAct, Pick<ButtonProps, "label" | "href" | "isLoading" | "onClick">> = {
+    open: { label: t.payoutsButton, isLoading: isOpening, onClick: toStripe },
+    again: { label: t.payoutsAgain, isLoading: isOpening, onClick: toStripe },
+    check: {
+      label: t.payoutsCheck,
+      isLoading: isChecking,
+      onClick: () => {
+        isPressed.current = true;
+        setPast(refusal);
+        onCheck();
+      },
+    },
+    home: { label: t.doneButton, href: `/${lang}` },
+    support: { label: t.payoutsSupport, href: `mailto:${SUPPORT_EMAIL}` },
+  };
   return (
     <>
       <Card className="vp-card vp-bank" role="region" aria-labelledby="vp-bank-title">
         <div className="vp-bank__say">
-          <Heading level={2} id="vp-bank-title" className="vp-card__title">
-            {title}
-          </Heading>
+          <div className="vp-bank__head">
+            {isDone ? (
+              <span className="vp-step__num is-done">
+                <Icon icon="check" size="sm" aria-hidden />
+              </span>
+            ) : null}
+            <Heading
+              level={2}
+              id="vp-bank-title"
+              ref={heading}
+              tabIndex={-1}
+              className="vp-card__title"
+            >
+              {title}
+            </Heading>
+          </div>
           <Text as="p" color="secondary" className="vp-card__body">
             {body}
           </Text>
@@ -195,23 +261,18 @@ function StripeCard({
             />
           )}
           <div className="vp-bank__acts">
-            {isBack && isNotOpenYet ? (
+            {next === undefined ? null : (
+              <Button key={next} className="vp-btn" variant="primary" size="lg" {...acts[next]} />
+            )}
+            {quiet.map((act, i) => (
               <Button
-                className="vp-btn"
-                label={t.doneButton}
-                variant="primary"
+                key={act}
+                className={i === 0 ? "vp-btn vp-btn--secondary" : "vp-btn vp-bank__quiet"}
+                variant={i === 0 ? "secondary" : "ghost"}
                 size="lg"
-                href={`/${lang}`}
+                {...acts[act]}
               />
-            ) : null}
-            <Button
-              className={isBack ? "vp-btn vp-btn--secondary" : "vp-btn"}
-              label={isBack ? t.payoutsAgain : t.payoutsButton}
-              variant={isBack ? "secondary" : "primary"}
-              size="lg"
-              isLoading={isOpening}
-              onClick={open}
-            />
+            ))}
           </div>
         </div>
         <StudioObject name="jar" />

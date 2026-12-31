@@ -5,7 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Step, Stepper } from "@astryxdesign/core/Stepper";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { sentText } from "../lib/home";
 import { type Lang, MESSAGES, type Messages, SUPPORT_EMAIL, fill } from "../lib/i18n";
@@ -42,7 +42,7 @@ export function GetStarted({
   group: Group | undefined;
   /** Steps kept on this device until their routes open (D-189). */
   saved: ReadonlySet<StepId>;
-  /** Steps the store has (step 2 from getSetup, D-191). */
+  /** Steps the store has (step 2 from getSetup, D-191; step 4 from getPayoutSetup, D-256). */
   stored?: ReadonlySet<StepId>;
 }): ReactNode {
   const t = MESSAGES[lang];
@@ -96,7 +96,9 @@ export function GetStarted({
 
 /**
  * One step on Astryx's Stepper: a done one is checked wherever it stands (step 4 can be done before
- * step 2), and Astryx says "completed" and which one is current to a screen reader.
+ * step 2), and Astryx says "completed" and which one is current to a screen reader. A step that turns
+ * out done while the page shows (step 4, once Stripe has answered) keeps its line and the room its
+ * button had, so that nothing moves.
  */
 function SetupStepRow({
   lang,
@@ -111,28 +113,32 @@ function SetupStepRow({
 }): ReactNode {
   const t = MESSAGES[lang];
   const copy = portal.copy[step.id];
-  const main = step.next && step.href !== undefined;
+  const [toDo, setToDo] = useState<SetupStep | undefined>(undefined);
+  if (!step.done && toDo !== step) setToDo(step);
+  /** The row's shape: the step as it was still to do; undefined when it came done. */
+  const shape = step.done ? toDo : step;
+  const main = shape?.next === true && shape.href !== undefined;
   // The next step says what it is; the rest say only what keeps them waiting.
-  const note = step.next
+  const note = shape?.next
     ? t[copy.body]
-    : step.locked
+    : shape?.locked
       ? t.lockedCard
-      : step.saved
+      : shape?.saved
         ? t.savedCard
         : undefined;
   const go =
-    step.done || step.href === undefined ? null : (
+    shape?.href === undefined ? null : (
       <Button
         className={main ? "vp-btn vp-step__go" : "vp-btn vp-btn--secondary vp-btn--small"}
-        label={step.saved ? t.cta_edit : t[copy.cta]}
+        label={shape.saved ? t.cta_edit : t[copy.cta]}
         variant={main ? "primary" : "secondary"}
         size="lg"
-        href={`/${lang}${step.href}`}
+        href={`/${lang}${shape.href}`}
       />
     );
   return (
     <Step
-      className={step.done ? "vp-step is-done" : step.next ? "vp-step is-next" : "vp-step"}
+      className={`vp-step${step.done ? " is-done" : ""}${shape?.next ? " is-next" : ""}`}
       step={index}
       label={t[copy.title]}
       {...(step.done ? { status: "success" as const } : {})}
