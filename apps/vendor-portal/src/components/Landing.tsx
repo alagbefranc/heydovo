@@ -24,6 +24,8 @@ import {
 } from "../lib/setup";
 import { readDocuments } from "../lib/documents";
 import { ordersHref } from "../lib/orders";
+import { askPayoutSetup, bankHref } from "../lib/payouts";
+import { renewSession } from "../lib/step-up";
 import { savedSteps, whereFromSetup } from "../lib/steps";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
@@ -76,9 +78,19 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       const store = readVendor(answer.body, answer.isOwner);
       // The licence card is done once the store has a document (D-195).
       const sent: StepId[] = readDocuments(answer.body).length > 0 ? ["licence"] : [];
+      const isApplying = store?.status === "applied" || store?.status === "under_review";
+      // Whether Stripe has all it needs for step 4 (D-256): the owner's to ask, once, and the list
+      // below does not wait for it.
+      const payouts =
+        isApplying && bankHref(lang, store) !== undefined
+          ? askPayoutSetup({
+              post: (path) => post(path, {}, { background: true }),
+              renew: renewSession,
+            })
+          : undefined;
       // Step 2 from the store itself (D-191): applied and under review only; any failure leaves
       // the card to what this device kept.
-      if (store?.status === "applied" || store?.status === "under_review") {
+      if (isApplying) {
         const setup = await post("/api/vendor-service/getSetup", {}, { background: true });
         const has =
           setup.ok && whereFromSetup(setup.body, portalOf(groupOf(store.categories))) !== undefined;
@@ -90,6 +102,9 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
           ? { kind: "failed" }
           : { kind: "ready", source: { kind: "vendor", store } },
       );
+      const setup = await payouts;
+      if (setup === "ended") ended();
+      else if (setup?.state === "ready") setStored(new Set<StepId>([...sent, "payouts"]));
       return;
     }
     if (answer.status === 401) {
@@ -122,7 +137,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     // not from a tab that applied within the hour, whose store is only slow to be known: try again.
     const noStore = application.status === 403 && !appliedLately(window.sessionStorage);
     setView({ kind: noStore ? "no-store" : "failed" });
-  }, [ended]);
+  }, [lang, ended]);
 
   useEffect(() => {
     void load();

@@ -24,7 +24,10 @@ export const NOINDEX_HEADER = ["X-Robots-Tag", "noindex, nofollow"] as const;
 /** `/start` in each language: its layout depends on the device, so no cache may share it. */
 export const START_PATHS: readonly string[] = ["/start", "/fr/start"];
 
-/** The request headers `/start` reads to choose its layout (src/lib/start-page.ts). */
+/** Every page laid out by device: `/start`, and `/stop` (its button is for phones only). */
+export const DEVICE_PATHS: readonly string[] = [...START_PATHS, "/stop", "/fr/stop"];
+
+/** The request headers those pages read to choose their layout (src/lib/start-page.ts). */
 export const START_VARY = ["User-Agent", "Sec-CH-UA-Mobile", "Sec-CH-UA-Platform"] as const;
 
 /** Adds names to a Vary header, once each (case-insensitive), keeping what is there. */
@@ -123,7 +126,7 @@ export function secureWorker<Env extends WebsiteEnv, Ctx>(
         return secureResponse(notFound(), check.environment);
       }
       const response = await inner.fetch(request, env, ctx);
-      const devicePage = START_PATHS.includes(new URL(request.url).pathname);
+      const devicePage = DEVICE_PATHS.includes(new URL(request.url).pathname);
       const event = startEventFor(request, response);
       if (
         event !== null &&

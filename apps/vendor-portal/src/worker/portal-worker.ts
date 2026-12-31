@@ -114,6 +114,8 @@ const OWNER_HEADER = "x-vp-owner";
 const ROWS_ROUTE = "/api/catalogue-quotes-service/addImportRows";
 /** A page of Stripe's where the owner gives the store's bank account (D-255): the bank page's own. */
 const BANK_ROUTE = "/api/wallet-payments-service/createConnectOnboardingLink";
+/** Where that set-up stands at Stripe (D-256): the bank page's and Get started's step 4. */
+const BANK_STATE_ROUTE = "/api/wallet-payments-service/getPayoutSetup";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -134,6 +136,7 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
   BANK_ROUTE,
+  BANK_STATE_ROUTE,
   // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
   // (the owner's, or an applicant's), and read back to be offered as a download only.
   "/api/vendor-service/uploadDocument",
@@ -167,7 +170,9 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/publishImport",
   "/api/catalogue-quotes-service/discardImport",
 ]);
-/** The Earnings page's own routes, refused while its flag is off (as BANK_ROUTE is by its own). */
+/** Refused while the bank page's flag is off. */
+const BANK_ROUTES: ReadonlySet<string> = new Set([BANK_ROUTE, BANK_STATE_ROUTE]);
+/** The Earnings page's own routes, refused while its flag is off. */
 const EARNINGS_ROUTES: ReadonlySet<string> = new Set([
   "/api/wallet-payments-service/getVendorStatement",
   "/api/wallet-payments-service/listVendorPayouts",
@@ -178,7 +183,7 @@ const EARNINGS_ROUTES: ReadonlySet<string> = new Set([
  * nothing else answers: the page can tell it from any other 403. A changed token gets nowhere: the
  * gateway checks its signature, and auth-security that its role is the one the store's team has.
  */
-const OWNER_ROUTES: ReadonlySet<string> = new Set([...EARNINGS_ROUTES, BANK_ROUTE]);
+const OWNER_ROUTES: ReadonlySet<string> = new Set([...EARNINGS_ROUTES, ...BANK_ROUTES]);
 /** The pages with a flag, as the build has them (scripts/build-stamp.mjs). */
 interface PagesOn {
   earnings: boolean;
@@ -880,7 +885,7 @@ async function api(
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
   if (!on.earnings && EARNINGS_ROUTES.has(path)) return errorResponse("NOT_FOUND");
-  if (!on.payouts && path === BANK_ROUTE) return errorResponse("NOT_FOUND");
+  if (!on.payouts && BANK_ROUTES.has(path)) return errorResponse("NOT_FOUND");
   if (path === "/api/vendor-service/apply" || UPLOAD_ROUTES.has(path)) {
     // The gateway sees no client IP through the binding, so apply's and the uploads' per-IP limit
     // is here (the same budget as /auth/*); the gateway still limits them per subject. Fails closed.

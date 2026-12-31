@@ -6,6 +6,7 @@ import { START } from "../content/pages";
 import { twinsOf } from "./paths";
 import { pageMetadata } from "./seo";
 import {
+  type Device,
   type QueryValue,
   type StartLinks,
   buildStartLinks,
@@ -17,6 +18,14 @@ import {
 /** `/start` canonicalises to itself without the query (research.md §8.1). */
 export function startMetadata(lang: Language): Metadata {
   return pageMetadata({ lang, ...START[lang].meta, twins: twinsOf("start") });
+}
+
+/** The device class from the request's own headers, for the pages laid out by device. */
+export function deviceOf(requestHeaders: Headers): Device {
+  return detectDevice(requestHeaders.get("user-agent"), {
+    mobile: requestHeaders.get("sec-ch-ua-mobile"),
+    platform: requestHeaders.get("sec-ch-ua-platform"),
+  });
 }
 
 /**
@@ -31,10 +40,7 @@ export function startView(
 ): { links: StartLinks; qrUrl: string } {
   const src = parseSrc(query["src"]);
   const channel = parseChannel(query["ch"]);
-  const device = detectDevice(requestHeaders.get("user-agent"), {
-    mobile: requestHeaders.get("sec-ch-ua-mobile"),
-    platform: requestHeaders.get("sec-ch-ua-platform"),
-  });
+  const device = deviceOf(requestHeaders);
   const links = buildStartLinks({ lang, device, src, channel });
   const path = lang === "fr" ? "/fr/start" : "/start";
   return { links, qrUrl: `${visitorOrigin(buildEnvironment())}${path}${links.query}` };

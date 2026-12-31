@@ -6,7 +6,7 @@ import { placeholdersInUse } from "./site";
 export { BUILD_ENVIRONMENTS } from "./environment";
 
 /**
- * The honesty gate. Every product claim the pages make (the landing page and the security note),
+ * The honesty gate. Every product claim the pages make (the landing page, `/start`, `/stop` and the security note),
  * with the build step (docs/BUILD_PLAN.md) that makes it true. Staging may show a claim before it is true; production
  * may not: `assertLaunchReady("production")` throws while any claim is not `ready` (except the two
  * kinds below) or any placeholder (src/config/site.ts) is left, and next.config.ts calls it, so
@@ -166,6 +166,25 @@ export const CLAIMS: readonly LaunchClaim[] = [
     steps: [8],
     ready: false,
     evidence: { en: /Text STOP/, fr: /Textez STOP/ },
+  },
+  {
+    id: "stop-is-everything",
+    claim:
+      "After STOP nothing is sent to that number on any channel, order news included (messaging-gateway refuses only low-priority messages itself, and everything on iMessage; the phone companies block the rest on SMS alone; D-253)",
+    steps: [8],
+    ready: false,
+    evidence: { en: /sends nothing more to your number/, fr: /n’envoie plus rien à votre numéro/ },
+  },
+  {
+    id: "stop-cancels-waiting",
+    claim:
+      "STOP cancels an order waiting for an answer (D-060, D-111; no service reads `messaging.opted_out` yet; D-253)",
+    steps: [13, 16],
+    ready: false,
+    evidence: {
+      en: /waiting for your answer is cancelled/,
+      fr: /attend votre réponse est annulée/,
+    },
   },
   {
     id: "security-contact",

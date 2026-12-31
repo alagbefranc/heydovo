@@ -12,7 +12,6 @@ export type SetupSource =
   | {
       kind: "application";
       status: VendorStatus;
-      payoutAccountReady: boolean;
       /** When it was sent (Home's review timeline, D-208). */
       submittedAt: string | undefined;
     }
@@ -47,7 +46,10 @@ export function setupSteps(
   source: SetupSource,
   group?: Group,
   saved: ReadonlySet<StepId> = new Set(),
-  /** Steps the store has (step 2 from vendor-service getSetup, D-191; the licence from its documents, D-195). */
+  /**
+   * Steps the store has: step 2 from vendor-service getSetup (D-191), the licence from its documents
+   * (D-195), getting paid from the wallet's word that Stripe has all it needs (D-256).
+   */
   stored: ReadonlySet<StepId> = new Set(),
 ): SetupStep[] {
   const applied = source.kind !== "none";
@@ -60,9 +62,7 @@ export function setupSteps(
     // shortcut: no catalogue read is routed to the portal yet, so this is never done; read
     // catalogue-quotes' product count once the portal can call it (docs/PENDING.md).
     catalogue: false,
-    // shortcut: getVendor does not say whether payouts are ready, only getApplication does (and
-    // only while the token has no vendor); read it from the vendor once a method gives it.
-    payouts: source.kind === "application" && source.payoutAccountReady,
+    payouts: stored.has("payouts"),
   };
   const ids = portalOf(group).cards;
   // The one next step (lime) is the first open one, built or not: it still shows the way.
@@ -147,13 +147,11 @@ const STATUSES: readonly VendorStatus[] = [
 /** getApplication's answer, field by field (no zod in the browser), or undefined. */
 export function readApplication(answer: unknown): SetupSource | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
-  const { status, payoutAccountReady, submittedAt } = answer as Record<string, unknown>;
+  const { status, submittedAt } = answer as Record<string, unknown>;
   if (!STATUSES.includes(status as VendorStatus)) return undefined;
-  if (typeof payoutAccountReady !== "boolean") return undefined;
   return {
     kind: "application",
     status: status as VendorStatus,
-    payoutAccountReady,
     submittedAt: isoOf(submittedAt),
   };
 }

@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(270);
+select plan(274);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -868,6 +868,29 @@ select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_t
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
   array[:'refund_2', :'hold_1', :'user_a', 'order', :'order_1', null, 'wallet_close', '500', '0', now()::text, null]),
   '"23514"'::jsonb, 'only the contract''s reason kinds');
+-- In a transaction of their own, undone: the refunds counted below stay as they are.
+savepoint no_courier;
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'no_courier', '400', '0', now()::text, null]),
+  '1'::jsonb, 'no courier could be had and the order is cancelled (0057, D-241)');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'no_courier_pickup', '400', '0', now()::text, null]),
+  '1'::jsonb, 'no courier could be had and the customer collects it');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'no_courier', '400', '0', now()::text, null]),
+  '"23505"'::jsonb, 'and that too is given back once');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at, part)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
+  array[gen_random_uuid()::text, :'hold_1', :'user_a', 'order', :'order_1', null, 'no_courier_pickup', '400', '0', now()::text, null]),
+  '"23505"'::jsonb, 'as is the delivery fee');
+rollback to savepoint no_courier;
 select is(pg_temp.w($sql$select count(*)::int as count,
   coalesce(sum(amount_cents), 0)::bigint as cents from wallet.refunds
   where user_id = $1 and reason_kind = 'item_issue' and created_at >= $2$sql$, :'sys', array[:'user_a', (now() - interval '30 days')::text]),

@@ -69,6 +69,7 @@ describe("robots.txt and the sitemap", () => {
       "refunds",
       "vendorTerms",
       "security",
+      "stop",
     ];
     const paths: string[] = [
       ...(["en", "fr"] as const).flatMap((lang) => keys.map((key) => PATHS[lang][key])),
@@ -113,15 +114,24 @@ describe("robots.txt and the sitemap", () => {
   it("lists both languages with hreflang alternates, and no draft or pending page", () => {
     const xml = sitemapXml();
     const paths = sitemapPages().map((p) => p.path);
-    expect(paths).toEqual(["/", "/fr", "/start", "/fr/start", "/security", "/fr/security"]);
+    expect(paths).toEqual([
+      "/",
+      "/fr",
+      "/start",
+      "/fr/start",
+      "/security",
+      "/fr/security",
+      "/stop",
+      "/fr/stop",
+    ]);
     for (const legal of ["/terms", "/privacy", "/refunds", "/vendor-terms"]) {
       expect(xml).not.toContain(`https://www.heydovo.com${legal}<`);
       expect(xml).not.toContain(`https://www.heydovo.com/fr${legal}<`);
     }
-    expect(xml.match(/<url>/g)).toHaveLength(6);
-    expect(xml.match(/hreflang="en-CA"/g)).toHaveLength(6);
-    expect(xml.match(/hreflang="fr-CA"/g)).toHaveLength(6);
-    expect(xml.match(/hreflang="x-default"/g)).toHaveLength(6);
+    expect(xml.match(/<url>/g)).toHaveLength(8);
+    expect(xml.match(/hreflang="en-CA"/g)).toHaveLength(8);
+    expect(xml.match(/hreflang="fr-CA"/g)).toHaveLength(8);
+    expect(xml.match(/hreflang="x-default"/g)).toHaveLength(8);
     expect(xml).toContain(
       '<loc>https://www.heydovo.com/fr/start</loc>\n    <xhtml:link rel="alternate" hreflang="en-CA" href="https://www.heydovo.com/start"/>',
     );
