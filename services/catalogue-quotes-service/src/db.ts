@@ -41,7 +41,11 @@ import type {
  */
 
 export interface Queryable {
-  query(text: string, values: readonly unknown[]): Promise<{ rows: readonly unknown[] }>;
+  /** `rowCount`: how many rows the statement changed, for one that returns none. */
+  query(
+    text: string,
+    values: readonly unknown[],
+  ): Promise<{ rows: readonly unknown[]; rowCount?: number | null }>;
 }
 
 export interface Connection extends Queryable {
@@ -972,9 +976,8 @@ export function postgresTx(db: Queryable): Tx {
     async putEmbedding(entity, id, model, vector) {
       await rows(EMBEDDING_PUT_SQL, [entity, id, model, JSON.stringify(vector)]);
     },
-    async finishEmbeddingJobs(entity, id, requestedAt) {
-      await rows(JOBS_FINISH_SQL, [entity, id, iso(requestedAt)]);
-    },
+    finishEmbeddingJobs: async (entity, id, requestedAt) =>
+      (await db.query(JOBS_FINISH_SQL, [entity, id, iso(requestedAt)])).rowCount ?? 0,
 
     async lockKey(method, key) {
       await rows(KEY_LOCK_SQL, [`${method}:${key}`]);

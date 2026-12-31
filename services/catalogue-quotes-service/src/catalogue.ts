@@ -531,6 +531,7 @@ export async function listVendorProducts(
       locationId: p.locationId,
       name: p.name,
       category: p.category,
+      ...optional("brand", p.brand),
       ...optional("sizeLabel", p.sizeLabel),
       ...optional("unit", p.unit),
       priceCents: p.priceCents,

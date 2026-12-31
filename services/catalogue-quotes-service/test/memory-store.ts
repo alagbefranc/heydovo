@@ -473,10 +473,12 @@ export function createMemoryStore(now: () => number) {
       s.embeddings.set(`${entity}:${id}`, { model, vector: [...vector] });
     },
     finishEmbeddingJobs: (entity, id, requestedAt) => {
+      const before = s.jobs.length;
       s.jobs = s.jobs.filter(
         (j) =>
           !(j.entity === entity && j.entityId === id && j.requestedAt <= requestedAt.getTime()),
       );
+      return before - s.jobs.length;
     },
 
     lockKey: () => undefined,

@@ -363,14 +363,16 @@ export interface Tx {
   dropSupersededJobs(): Promise<number>;
   /**
    * Takes up to `limit` listings whose job is due and was taken fewer than `tries` times, the
-   * longest waiting first; each one's next try is further away (src/db.ts JOBS_CLAIM_SQL).
+   * longest waiting first; each one's next try is further away (src/db.ts JOBS_CLAIM_SQL). A
+   * listing another transaction takes at that moment is left out, not replaced by the next one
+   * (src/jobs.ts `withJobs`).
    */
   claimEmbeddingJobs(now: Date, tries: number, limit: number): Promise<JobClaim[]>;
   /** The listing's text to embed; undefined when it is gone or inactive. */
   embeddingText(entity: Entity, id: string): Promise<string | undefined>;
   putEmbedding(entity: Entity, id: string, model: string, vector: readonly number[]): Promise<void>;
-  /** Removes the entity's jobs requested up to `requestedAt`. */
-  finishEmbeddingJobs(entity: Entity, id: string, requestedAt: Date): Promise<void>;
+  /** Removes the entity's jobs requested up to `requestedAt`; how many there still were. */
+  finishEmbeddingJobs(entity: Entity, id: string, requestedAt: Date): Promise<number>;
 
   /** Serialises writes under one key (an advisory lock for the transaction). */
   lockKey(method: string, key: string): Promise<void>;
