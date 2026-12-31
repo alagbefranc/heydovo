@@ -12,10 +12,11 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 
 import { type FormError, type Location, TAXES, centsText } from "../lib/catalogue";
 import { CATALOGUE_TEXT } from "../lib/catalogue-i18n";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, fill } from "../lib/i18n";
 import { type DraftItem, type Input, corrected } from "../lib/import-draft";
 import {
@@ -121,9 +122,12 @@ export function CheckStep({
   /** The one ready item being typed over. */
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [said, setSaid] = useState("");
-  /** Where the focus goes once the row it was in is drawn anew: before that, it would be lost. */
+  /**
+   * Where the focus goes as the row it was in is drawn anew: before that it would be lost, and a
+   * moment later it would be taken from someone who has gone on to another row.
+   */
   const [toFocus, setToFocus] = useState<readonly string[]>([]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     focusFirst(toFocus);
   }, [toFocus]);
   const focusOn = (...selectors: string[]): void => {
@@ -843,12 +847,7 @@ function ItemForm({
   };
   const status = (field: Input) => {
     const error = errorOf(field);
-    return error === undefined
-      ? {}
-      : {
-          status: { type: "error" as const, message: c[error] },
-          statusVariant: "detached" as const,
-        };
+    return fieldStatus(error === undefined ? undefined : c[error]);
   };
   const text = (field: "name" | "size" | "brand", label: string): ReactNode => (
     <TextInput

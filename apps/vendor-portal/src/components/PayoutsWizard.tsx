@@ -2,7 +2,7 @@
 
 import { Button } from "@astryxdesign/core/Button";
 import { Text } from "@astryxdesign/core/Text";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import { type Lang, MESSAGES } from "../lib/i18n";
 import { PAYOUTS_ENABLED, accessOf, bankHref, noAccessText } from "../lib/payouts";
@@ -26,7 +26,6 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
   const { ready, failed, group, isOwner, status } = useGroup(lang);
   const { open, isOpening, problem, dialog } = useStripe(lang);
-  const title = useRef<HTMLHeadingElement>(null);
   const access = accessOf({ status, isOwner });
   const bankAt = ready ? bankHref(lang, { status, isOwner }) : undefined;
   const { setup } = usePayoutSetup(lang, bankAt !== undefined);
@@ -44,7 +43,6 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
       <WizardFrame
         lang={lang}
         title={t.payoutsTitle}
-        titleRef={title}
         progress={wizardProgress(group, "payouts", 0)}
         photo={groupPhoto(group)}
         refusal={problem?.title}

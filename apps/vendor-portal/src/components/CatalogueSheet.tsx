@@ -59,6 +59,7 @@ import {
 } from "../lib/catalogue-i18n";
 import { type PhotoToSend, productSaver, serviceSaver } from "../lib/catalogue-save";
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { readyPhoto } from "../lib/pictures";
 import { earnsCents, minutesLabel, priceLabel, rateLabel } from "../lib/steps";
@@ -296,12 +297,7 @@ function SheetForm({
 
 /** Field props for an error, or none. */
 const status = (lang: Lang, error: FormError | undefined) =>
-  error === undefined
-    ? {}
-    : {
-        status: { type: "error" as const, message: CATALOGUE_TEXT[lang][error] },
-        statusVariant: "detached" as const,
-      };
+  fieldStatus(error === undefined ? undefined : CATALOGUE_TEXT[lang][error]);
 
 /** Dollars, with the sign where the language writes it: "$12.50", « 12,50 $ ». */
 export function PriceField({

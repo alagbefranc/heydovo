@@ -9,6 +9,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, errorText } from "../lib/i18n";
 import { claimDevice } from "../lib/steps";
 import { TurnstileSilent } from "../lib/turnstile";
@@ -69,8 +70,8 @@ export function SignInForm({
     if (step === "password") password.current?.focus();
   }, [step, moved]);
 
-  // A refused email or password: back into the field, after Astryx has drawn the message under
-  // it (the field's input is drawn anew with its status, so a focus made before is lost).
+  // A refused email or password: back into the field once the message is drawn (the password's is
+  // disabled while it is sent, and a disabled field takes no focus).
   useEffect(() => {
     if (emailError !== undefined) emailInput.current?.focus();
   }, [emailError]);
@@ -206,9 +207,7 @@ export function SignInForm({
               hasAutoCorrect={false}
               hasSpellCheck={false}
               size="lg"
-              {...(emailError === undefined
-                ? {}
-                : { status: { type: "error", message: emailError }, statusVariant: "detached" })}
+              {...fieldStatus(emailError)}
             />
           </div>
           <Button

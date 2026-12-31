@@ -8,6 +8,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
 import { markApplied } from "../lib/just-applied";
 import {
@@ -65,7 +66,6 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [screen, setScreen] = useState<BusinessScreen>("what");
-  const title = useRef<HTMLHeadingElement>(null);
   const key = useRef(`apply-${crypto.randomUUID()}`);
   const human = useHumanCheck(lang);
 
@@ -87,19 +87,13 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     if (first !== undefined) document.getElementById(`vp-f-${first}`)?.focus();
   };
 
-  const go = (next: BusinessScreen): void => {
-    setScreen(next);
-    // The new screen's question gets the focus, so a screen reader hears where it is.
-    window.setTimeout(() => title.current?.focus(), 0);
-  };
-
   const submit = async (): Promise<void> => {
     const at = SCREENS.indexOf(screen);
     const next = SCREENS[at + 1];
     if (next !== undefined) {
       const found = screenErrors(form, screen);
       if (Object.keys(found).length > 0) showErrors(found);
-      else go(next);
+      else setScreen(next);
       return;
     }
     const checked = applyBody(form, key.current);
@@ -177,9 +171,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
         {...(extra.tip === undefined ? {} : { labelTooltip: extra.tip })}
         {...(extra.optional === true ? { isOptional: true } : {})}
         {...(extra.auto === undefined ? {} : { autoComplete: extra.auto })}
-        {...(error === undefined
-          ? {}
-          : { status: { type: "error", message: t[error] }, statusVariant: "detached" })}
+        {...fieldStatus(error === undefined ? undefined : t[error])}
       />
     );
   };
@@ -190,7 +182,6 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     <WizardFrame
       lang={lang}
       title={screen === "what" ? t.groupLabel : screen === "names" ? t.wizTitle : t.wizWhereTitle}
-      titleRef={title}
       progress={wizardProgress(form.group, "business", at)}
       photo={screen === "what" ? undefined : groupPhoto(form.group)}
       save={() => {
@@ -204,7 +195,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
           ? { href: `/${lang}/setup` }
           : {
               onClick: () => {
-                go(previous);
+                setScreen(previous);
               },
               isDisabled: busy,
             }
@@ -254,12 +245,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
             }}
             size="lg"
             isDisabled={busy}
-            {...(errors.province === undefined
-              ? {}
-              : {
-                  status: { type: "error", message: t[errors.province] },
-                  statusVariant: "detached",
-                })}
+            {...fieldStatus(errors.province === undefined ? undefined : t[errors.province])}
           />
         </>
       )}

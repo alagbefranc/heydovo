@@ -740,6 +740,8 @@ For Claude (before slice 2, the orders queue):
 - [ ] Owner to decide (D-262): someone Cloudflare doubts may be asked up to three times while an approve link opens, since every call has its own check. Asking once per visit would change when tokens are asked for. Recommended: leave it, and look again if customers meet it.
 - [ ] Claude, secure pages with order-booking-service and agent-orchestrator (D-262, older than it): "We'll text you. We couldn't confirm this payment from here" promises a text that nothing sends for an expired link, a payment sent back, or a booking's or an extra's link. Send one, or soften the words.
 - [ ] Claude, vendor portal (from D-262's review; its file is a copy of the portal's): a tick long after the press still signs in when the phone slept, because the 90 seconds are only a timer there, and one widget serves every check. Take `src/lib/turnstile.ts` from the secure pages, keeping the portal's 90 seconds from the box.
+- [x] Claude, vendor portal: letters lost after an error and between set-up steps (D-266, 2026-12-31).
+- [ ] Claude, vendor portal (D-266, older than it): a licence date refused because it expired while the form was open does not get the focus.
 - [ ] Claude, vendor portal (Low, from the review; older than D-260): a check on its way when the person leaves the form by a link is not dropped. Its token may still send the form, and a sign-in then opens the code page.
 - [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
 - [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).

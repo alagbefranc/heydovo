@@ -3318,7 +3318,7 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: an affordable courier ignored while the offer was open (1), and an old offer that could end an order just after the customer paid the extra. Written down: this entry, the threat below, the two owner questions. Already fixed on the default branch: the agent told a customer paid back by link twice (D-250). Accepted: 6 above; a rollback in the middle of a pickup whose extra was given back could give it back again if the wallet reported that payment under a new event.
 - **Tests:** 1,669 unit tests; the database suite on a real Postgres and real bindings (106 and 42 passed; 9 skipped for want of Uber and Stripe test keys, which CI has). 43 guards were broken on purpose, 41 caught; the other two repeat a check made elsewhere.
 - **Files:** services/order-booking-service, docs/ENV.md (D-052), docs/ALGORITHMS.md §19, docs/THREAT_MODEL.md, docs/PENDING.md. No contract, migration or dependency.
-- **Status:** built; not yet on staging.
+- **Status:** on staging since 2026-12-31, flag off.
 
 ### D-265 What Uber's "no" to a booking means (delivery-service) (2026-12-31)
 
@@ -3334,4 +3334,17 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the store's number (2), and a complaint named `__proto__` that went unseen. Answered by the test app: whether a refused booking spends its quote.
 - **Tests:** 154 unit tests; the real suites against Uber's test app and Postgres (15 passed, 1 skipped: a webhook sent by Uber itself). Every new guard broken on purpose, each caught.
 - **Files:** services/delivery-service, docs/PENDING.md. No contract, migration or dependency.
+- **Status:** on staging since 2026-12-31.
+
+### D-266 The store portal keeps what is typed after an error and on a new step (2026-12-31)
+
+- **Owner:** the store portal's sign-in and set-up have to work (2026-12-26, 2026-12-31 "Go"). Found while following up D-262's review, whose reading 8 was the same fault in secure-pages.
+- **This change:** apps/vendor-portal only.
+  - **After an error:** a refused field kept the first key typed and lost the rest. Astryx puts the input in another element for each `statusVariant`, and the portal set it only while there was a message, so the input was drawn anew when the message went. It is now the same with or without a message (`src/lib/field-status.ts`), in all eleven places that had it: sign-in, sign-up, the setup's steps, the catalogue's sheet and the import's rows. `test/field-status.test.ts` reads the source and fails if a condition on it comes back.
+  - **On a new step:** the heading took the focus a moment after the step was drawn, and with it what someone quick was typing. It now takes it as the step is drawn. The first screen still takes none.
+  - **An import row's error text** had 4.09:1 on its grey card, under WCAG AA's 4.5:1. That card uses the theme's darker error red (5.52:1 in light, 6.01:1 in dark).
+- **Reading (Claude):** `WizardFrame` takes a new title for a new screen. Every step's titles differ in both languages, and none arrives late. A step whose title could change by itself would need to name its screen.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the source check missed `error ? fieldStatus(error) : {}` and failed on harmless lines; the card's error icon and border kept the old red; the first screen's calm was tested for one page only. Left: a refused field may be read out twice (its own message, then the focus), as the password field already was; not tried with a screen reader.
+- **Tests:** 1,254 unit tests; the browser suites, 432 on the stand-in and 271 on the real local backend (7 skipped, as before); the new ones also in WebKit at iPhone and desktop size (28), over https, since WebKit keeps no Secure cookie on http://localhost. Each fix's tests failed first. Not run: Firefox, a real phone.
+- **Files:** apps/vendor-portal, docs/PENDING.md. No contract, migration or dependency.
 - **Status:** built; not yet on staging.

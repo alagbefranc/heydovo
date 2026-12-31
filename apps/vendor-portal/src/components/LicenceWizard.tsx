@@ -29,6 +29,7 @@ import {
   toBase64,
   uploadErrorKey,
 } from "../lib/documents";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, type Messages, MESSAGES, fill } from "../lib/i18n";
 import { justApplied } from "../lib/just-applied";
 import { groupPhoto } from "../lib/photos";
@@ -118,7 +119,6 @@ const BADGE: Record<DocumentStatus, BadgeVariant> = {
 
 function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
   const t = MESSAGES[lang];
-  const title = useRef<HTMLHeadingElement>(null);
   const [choice, setChoice] = useState<DocumentChoice | undefined>(undefined);
   const [expiresAt, setExpiresAt] = useState<ISODateString | undefined>(undefined);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -281,7 +281,6 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
     <WizardFrame
       lang={lang}
       title={t.licenceTitle}
-      titleRef={title}
       progress={wizardProgress(group, "licence", 0)}
       photo={groupPhoto(group)}
       refusal={refusal === undefined ? undefined : t[refusal]}
@@ -331,9 +330,7 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
           setErrors((e) => ({ ...e, expiry: undefined }));
           key.current = newKey();
         }}
-        {...(errors.expiry === undefined
-          ? {}
-          : { status: { type: "error", message: t[errors.expiry] }, statusVariant: "detached" })}
+        {...fieldStatus(errors.expiry === undefined ? undefined : t[errors.expiry])}
       />
       <FileInput
         id="vp-f-file"
@@ -348,9 +345,7 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
         onChange={(value) => {
           void pick(value);
         }}
-        {...(errors.file === undefined
-          ? {}
-          : { status: { type: "error", message: t[errors.file] }, statusVariant: "detached" })}
+        {...fieldStatus(errors.file === undefined ? undefined : t[errors.file])}
       />
       <VisuallyHidden role="status">{announce}</VisuallyHidden>
       {sent.length === 0 ? null : (

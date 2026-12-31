@@ -12,6 +12,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
+import { fieldStatus } from "../lib/field-status";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { groupPhoto } from "../lib/photos";
 import { type Group, type Way, portalOf } from "../lib/setup";
@@ -131,7 +132,6 @@ function Where({
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   // "Save and exit" keeps a copy only of a changed form: the store's own answer needs none.
   const touched = useRef(false);
-  const title = useRef<HTMLHeadingElement>(null);
   // One key per answer: a retry of the same form repeats it, a changed form gets a new one.
   const key = useRef(newKey());
 
@@ -149,10 +149,6 @@ function Where({
     setErrors({});
     touched.current = true;
     key.current = newKey();
-  };
-  const go = (next: 0 | 1): void => {
-    setScreen(next);
-    window.setTimeout(() => title.current?.focus(), 0);
   };
 
   const submit = async (): Promise<void> => {
@@ -174,7 +170,7 @@ function Where({
       return;
     }
     if (screen === 0) {
-      go(1);
+      setScreen(1);
       return;
     }
     setBusy(true);
@@ -224,19 +220,13 @@ function Where({
   };
   const status = (key: keyof StepErrors) => {
     const message = errors[key];
-    return message === undefined
-      ? {}
-      : {
-          status: { type: "error" as const, message: t[message] },
-          statusVariant: "detached" as const,
-        };
+    return fieldStatus(message === undefined ? undefined : t[message]);
   };
 
   return (
     <WizardFrame
       lang={lang}
       title={screen === 0 ? t[portal.waysTitle] : t[portal.hoursTitle]}
-      titleRef={title}
       progress={wizardProgress(group, "where", screen)}
       photo={groupPhoto(group)}
       save={() => {
@@ -255,7 +245,7 @@ function Where({
           ? { href: `/${lang}` }
           : {
               onClick: () => {
-                go(0);
+                setScreen(0);
               },
               isDisabled: busy,
             }
@@ -398,12 +388,7 @@ function Where({
                       onChange={(closes) => {
                         if (closes !== undefined) setDay(h.weekday, { closes: asClosing(closes) });
                       }}
-                      {...(wrong === undefined
-                        ? {}
-                        : {
-                            status: { type: "error", message: t[wrong] },
-                            statusVariant: "detached",
-                          })}
+                      {...fieldStatus(wrong === undefined ? undefined : t[wrong])}
                     />
                   </>
                 ) : (

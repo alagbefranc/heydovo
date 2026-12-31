@@ -22,6 +22,7 @@ export async function fakeStore(
     isOwner = false,
     status = "approved",
     kind = "product",
+    category = "groceries",
     locations = [{ locationId: AT, address: { line1: "12 Main St", city: "Toronto" } }],
   }: {
     rows?: Partial<Held>[];
@@ -34,6 +35,7 @@ export async function fakeStore(
     isOwner?: boolean;
     status?: string;
     kind?: "product" | "service";
+    category?: string;
     locations?: { locationId: string; address: { line1: string; city: string } }[];
   } = {},
 ): Promise<Service> {
@@ -57,7 +59,7 @@ export async function fakeStore(
         ...(isOwner ? { headers: { "x-vp-owner": "1" } } : {}),
         json: {
           ...{ displayName: "Corner Market", status, kind },
-          categories: ["groceries"],
+          categories: [category],
           createdAt: "2026-12-01T15:00:00Z",
           locations: locations.map((place) => ({
             ...place,
