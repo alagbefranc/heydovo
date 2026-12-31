@@ -6,10 +6,11 @@ import type { JobClaim, Tx } from "./store";
 
 /**
  * The scheduled work (wrangler.jsonc crons):
- * - every minute: the embedding jobs (§2), quote expiry, and imports past their 30 days (D-221);
+ * - every minute: quote expiry, imports past their 30 days (D-221), then the embedding jobs (§2);
  * - daily: retention (§22).
  * Each part runs on its own, so one failing does not stop the others (logged, tried again on the
- * next run).
+ * next run). The embeddings come last: they wait for another company's answer, and a run that dies
+ * there has done the rest.
  */
 
 const DAY = 86_400_000;
@@ -105,9 +106,9 @@ export async function runEmbeddings(
 export async function runMinute(deps: Deps, correlationId: string): Promise<void> {
   const log = deps.logger(correlationId);
   for (const [name, work] of [
-    ["embeddings", () => runEmbeddings(deps, correlationId)],
     ["quote_expiry", () => expireQuotes(deps, correlationId)],
     ["import_expiry", () => expireImports(deps, correlationId)],
+    ["embeddings", () => runEmbeddings(deps, correlationId)],
   ] as const) {
     try {
       await work();
@@ -127,18 +128,18 @@ export async function runDaily(deps: Deps, correlationId: string): Promise<void>
   } catch (error) {
     log.error("job_failed", { job: "jobs_superseded", errorType: errorType(error) });
   }
-  try {
-    const counts = await deps.store.tx(
-      SYSTEM,
-      async (tx) => ({
-        quotes: await tx.eraseOldQuotes(new Date(now - QUOTE_TEXT_DAYS * DAY), new Date(now)),
-        keyed: await tx.pruneKeyed(new Date(now - DEDUPE_DAYS * DAY)),
-        events: await tx.pruneEvents(new Date(now - DEDUPE_DAYS * DAY)),
-      }),
-      "write",
-    );
-    log.info("retention_done", counts);
-  } catch (error) {
-    log.error("job_failed", { job: "retention", errorType: errorType(error) });
+  // Each in its own transaction: quotes that cannot be erased must not keep the rest for good.
+  const counts: Record<string, number> = {};
+  for (const [name, work] of [
+    ["quotes", (tx: Tx) => tx.eraseOldQuotes(new Date(now - QUOTE_TEXT_DAYS * DAY), new Date(now))],
+    ["keyed", (tx: Tx) => tx.pruneKeyed(new Date(now - DEDUPE_DAYS * DAY))],
+    ["events", (tx: Tx) => tx.pruneEvents(new Date(now - DEDUPE_DAYS * DAY))],
+  ] as const) {
+    try {
+      counts[name] = await deps.store.tx(SYSTEM, work, "write");
+    } catch (error) {
+      log.error("job_failed", { job: `retention_${name}`, errorType: errorType(error) });
+    }
   }
+  log.info("retention_done", counts);
 }

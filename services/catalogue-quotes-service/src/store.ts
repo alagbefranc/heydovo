@@ -338,8 +338,8 @@ export interface Tx {
   insertQuote(row: QuoteRow): Promise<void>;
   /** Writes status, amount, validity, note, quoted and decided back. */
   saveQuote(row: QuoteRow): Promise<void>;
-  /** Quoted and past their validity (oldest first). */
-  expiredQuotes(now: Date, limit: number): Promise<QuoteRow[]>;
+  /** Quoted and past their validity, the longest past first: their ids. */
+  expiredQuotes(now: Date, limit: number): Promise<string[]>;
   /** Marks the user's account closed, for good (the system alone). */
   closeUser(userId: string, closedAt: Date): Promise<void>;
   /** Whether it is; the system and the user's own actor see it (RLS), anyone else reads `false`. */

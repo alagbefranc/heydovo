@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 import { uuidv7 } from "../src/lib/ids";
 import type { RestrictedWords } from "../src/restricted-words";
-import { DAY, key, listProduct, meta, must, productInput, setup } from "./helpers";
+import { DAY, key, listProduct, meta, MINUTE, must, productInput, setup } from "./helpers";
 import type { FakeVendor, Setup } from "./helpers";
 
 /**
@@ -1336,6 +1336,27 @@ describe("the clean-up every minute", () => {
     await s.t.h.runMinute(uuidv7());
     expect(s.t.memory.state.imports.map((i) => i.id)).toEqual(bad);
     expect(s.t.lines.filter((line) => line.includes("import_not_deleted"))).toHaveLength(60);
+  });
+
+  it("one that can never be deleted is tried three times a day, and named at error level (D-252)", async () => {
+    const s = shop();
+    const { importId } = await s.drafted([{ name: "Garri", printedPrice: "8.99" }]);
+    s.t.advance(IMPORT_DAYS * DAY);
+    s.t.memory.failFor("deleteImport", [importId]);
+    const failures = () =>
+      s.t.lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line["message"] === "import_not_deleted")
+        .map((line) => [line["level"], line["importId"]]);
+    for (let i = 0; i < 60; i += 1) {
+      await s.t.h.runMinute(uuidv7());
+      s.t.advance(MINUTE);
+    }
+    expect(failures()).toEqual(Array.from({ length: 3 }, () => ["error", importId]));
+    s.t.memory.failFor("deleteImport", []);
+    s.t.advance(DAY);
+    await s.t.h.runMinute(uuidv7());
+    expect(s.t.memory.state.imports).toEqual([]);
   });
 });
 

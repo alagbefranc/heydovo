@@ -405,11 +405,15 @@ export function createMemoryStore(now: () => number) {
       s.quotes = s.quotes.map((q) => (q.id === row.id && quoteVisible(actor, q) ? copy(row) : q));
     },
     expiredQuotes: (at, limit) =>
-      copy(
-        s.quotes
-          .filter((q) => q.status === "quoted" && q.validUntil !== undefined && q.validUntil < at)
-          .slice(0, limit),
-      ),
+      s.quotes
+        .flatMap((q) =>
+          q.status === "quoted" && q.validUntil !== undefined && q.validUntil < at
+            ? [{ id: q.id, until: q.validUntil.getTime() }]
+            : [],
+        )
+        .sort((a, b) => a.until - b.until)
+        .slice(0, limit)
+        .map((q) => q.id),
     closeUser: (userId, closedAt) => {
       if (actor.kind !== "system") throw rls();
       if (!s.closedUsers.has(userId)) s.closedUsers.set(userId, closedAt.getTime());

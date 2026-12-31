@@ -16,6 +16,7 @@ import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
 import type { QuoteRow, Tx } from "./store";
+import { countFailedTry, withTriesLeft } from "./tries";
 
 /**
  * Custom quotes (services/catalogue-quotes-service/CLAUDE.md): a customer asks one vendor (through
@@ -170,26 +171,66 @@ export async function acceptQuote(
   });
 }
 
-/** Quoted and past their validity → expired, with quote.expired (the minute job). */
-export async function expireQuotes(deps: Deps, correlationId: string): Promise<number> {
-  return deps.store.tx(
+/** Quotes tried in one run, and how far a run looks past those with no try left today. */
+const EXPIRY_BATCH = 100;
+const EXPIRY_LOOK = 1_600;
+
+type ExpiryDeps = Pick<Deps, "store" | "now" | "logger">;
+
+/** Quoted, past their validity and with a try left today, the longest past first. */
+async function quotesToExpire(deps: ExpiryDeps): Promise<string[]> {
+  for (let limit = EXPIRY_BATCH; ; limit *= 4) {
+    const past = await deps.store.tx(
+      SYSTEM,
+      (tx) => tx.expiredQuotes(new Date(deps.now()), limit),
+      "write",
+    );
+    const due = await withTriesLeft(deps, "expireQuote", past);
+    if (due.length >= EXPIRY_BATCH || past.length < limit || limit >= EXPIRY_LOOK) {
+      return due.slice(0, EXPIRY_BATCH);
+    }
+  }
+}
+
+/** One quote, in a transaction of its own; false when it was decided since the list was read. */
+const expireQuote = (deps: ExpiryDeps, quoteId: string, correlationId: string): Promise<boolean> =>
+  deps.store.tx(
     SYSTEM,
     async (tx: Tx) => {
-      const due = await tx.expiredQuotes(new Date(deps.now()), 100);
-      for (const q of due) {
-        await tx.saveQuote({ ...q, status: "expired", decidedAt: new Date(deps.now()) });
-        await emit(tx, deps.now, catalogueQuotesEvents["quote.expired"], {
-          data: {
-            ...ids(q),
-            ...(q.amountCents === undefined ? {} : { amountCents: q.amountCents }),
-          },
-          actor: { kind: "system" },
-          correlationId,
-          idempotencyKey: `quote.expired:${q.id}`,
-        });
-      }
-      return due.length;
+      const now = new Date(deps.now());
+      const q = await tx.quote(quoteId, true);
+      if (q?.status !== "quoted" || q.validUntil === undefined || q.validUntil >= now) return false;
+      await tx.saveQuote({ ...q, status: "expired", decidedAt: now });
+      await emit(tx, deps.now, catalogueQuotesEvents["quote.expired"], {
+        data: {
+          ...ids(q),
+          ...(q.amountCents === undefined ? {} : { amountCents: q.amountCents }),
+        },
+        actor: { kind: "system" },
+        correlationId,
+        idempotencyKey: `quote.expired:${q.id}`,
+      });
+      return true;
     },
     "write",
   );
+
+/**
+ * Quoted and past their validity → expired, with quote.expired (the minute job); how many. One that
+ * cannot be saved is named in an error by its id only and passed over: it stops no other quote, and
+ * is tried three times a day (src/tries.ts). Nobody can accept it meanwhile (`acceptQuote`).
+ */
+export async function expireQuotes(deps: ExpiryDeps, correlationId: string): Promise<number> {
+  const log = deps.logger(correlationId);
+  let expired = 0;
+  for (const quoteId of await quotesToExpire(deps)) {
+    try {
+      if (await expireQuote(deps, quoteId, correlationId)) expired += 1;
+    } catch (error) {
+      const errorType = error instanceof Error ? error.name : typeof error;
+      log.error("quote_not_expired", { quoteId, errorType });
+      await countFailedTry(deps, "expireQuote", quoteId);
+    }
+  }
+  return expired;
 }

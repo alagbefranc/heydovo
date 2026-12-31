@@ -918,8 +918,8 @@ export function postgresTx(db: Queryable): Tx {
         iso(q.decidedAt),
       ]);
     },
-    expiredQuotes: async (now, limit) =>
-      (await rows(QUOTES_EXPIRED_SQL, [iso(now), limit])).map((r) => QuoteRecord.parse(r)),
+    // Only their ids are read here: a row that cannot be read must not hold up the others.
+    expiredQuotes: (now, limit) => ids(QUOTES_EXPIRED_SQL, [iso(now), limit]),
     async closeUser(userId, closedAt) {
       await rows(USER_CLOSE_SQL, [userId, iso(closedAt)]);
     },

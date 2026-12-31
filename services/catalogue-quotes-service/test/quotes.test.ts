@@ -6,7 +6,7 @@ import { handleEvent } from "../src/events";
 import { runDaily, runMinute } from "../src/jobs";
 import { uuidv7 } from "../src/lib/ids";
 import { createQuoteRequest } from "../src/quotes";
-import { DAY, HOUR, key, meta, must, setup } from "./helpers";
+import { DAY, HOUR, key, listProduct, meta, MINUTE, must, setup } from "./helpers";
 
 async function requested(t: ReturnType<typeof setup>, userId = uuidv7()) {
   const v = t.addVendor({ kind: "service" });
@@ -165,6 +165,127 @@ describe("the quote lifecycle: request → quote → accept", () => {
       { quoteId, userId, vendorId: v.vendorId, amountCents: 24000 },
     ]);
     await expect(submit(t, v, quoteId)).rejects.toMatchObject({ code: "QUOTE_EXPIRED" });
+  });
+});
+
+describe("a quote that can never be saved (D-252)", () => {
+  type T = ReturnType<typeof setup>;
+  /** `saveQuote` fails for these quotes, whatever is tried; how often it was. */
+  function unsavable(t: T, bad: Set<string>): { tries: number } {
+    const seen = { tries: 0 };
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) =>
+          work({
+            ...q,
+            saveQuote: (row) => {
+              if (!bad.has(row.id)) return q.saveQuote(row);
+              seen.tries += 1;
+              return Promise.reject(new Error("refused: Water under the kitchen sink"));
+            },
+          }),
+        access,
+      );
+    return seen;
+  }
+  const minutes = async (t: T, n: number) => {
+    for (let i = 0; i < n; i += 1) {
+      await runMinute(t.deps, uuidv7());
+      t.advance(MINUTE);
+    }
+  };
+  const statusOf = (t: T, id: string) =>
+    must(t.memory.state.quotes.find((q) => q.id === id)).status;
+  const failures = (t: T) =>
+    t.lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l["message"] === "quote_not_expired");
+  /** Quoted, one after the other, and all past their validity. */
+  async function due(t: T, n: number): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const { v, quoteId } = await requested(t);
+      await submit(t, v, quoteId, { validUntil: new Date(t.now() + HOUR + i).toISOString() });
+      ids.push(quoteId);
+    }
+    t.advance(2 * HOUR);
+    return ids;
+  }
+
+  it("never holds up the others, is named at error level by its id, and is tried three times a day", async () => {
+    const t = setup();
+    const ids = await due(t, 3);
+    const bad = must(ids[0]);
+    const fails = new Set([bad]);
+    const seen = unsavable(t, fails);
+    await minutes(t, 1);
+    expect(ids.map((id) => statusOf(t, id))).toEqual(["quoted", "expired", "expired"]);
+    expect(t.events("quote.expired").map((e) => (e.data as { quoteId: string }).quoteId)).toEqual(
+      ids.slice(1),
+    );
+    expect(failures(t).map((l) => [l["level"], l["quoteId"]])).toEqual([["error", bad]]);
+    expect(t.lines.join("\n")).not.toMatch(/sink|Includes parts/);
+    // The rest of the day: two tries more, whatever the number of runs.
+    await minutes(t, 5 * 60);
+    expect(seen.tries).toBe(3);
+    expect(failures(t)).toHaveLength(3);
+    // The next day it is tried again, and once it can be saved it ends as any other, once.
+    t.advance(DAY);
+    await minutes(t, 60);
+    expect(seen.tries).toBe(6);
+    fails.clear();
+    t.advance(DAY);
+    await minutes(t, 2);
+    expect(statusOf(t, bad)).toBe("expired");
+    expect(t.events("quote.expired")).toHaveLength(3);
+  });
+
+  it("a hundred and more of them do not stand in front of the others", async () => {
+    const t = setup();
+    const ids = await due(t, 122);
+    unsavable(t, new Set(ids.slice(0, 120)));
+    await minutes(t, 5);
+    expect(ids.slice(120).map((id) => statusOf(t, id))).toEqual(["expired", "expired"]);
+  });
+
+  it("an embedding call that never answers does not hold quotes up", async () => {
+    let called: () => void = () => undefined;
+    const hanging = new Promise<void>((resolve) => {
+      called = resolve;
+    });
+    const t = setup({
+      embedder: {
+        model: "m",
+        embed: () => {
+          called();
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const [id] = await due(t, 1);
+    await listProduct(t, t.addVendor());
+    await Promise.race([runMinute(t.deps, uuidv7()), hanging]);
+    expect(statusOf(t, must(id))).toBe("expired");
+  });
+
+  it("the daily clean-up goes on when the old quotes cannot be erased", async () => {
+    const t = setup();
+    await requested(t);
+    t.memory.seed((s) => s.seen.set(uuidv7(), t.now()));
+    t.advance(31 * DAY);
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) => work({ ...q, eraseOldQuotes: () => Promise.reject(new Error("refused")) }),
+        access,
+      );
+    await runDaily(t.deps, uuidv7());
+    expect(t.memory.state.keyed.size).toBe(0);
+    expect(t.memory.state.seen.size).toBe(0);
+    expect(t.lines.filter((l) => l.includes("job_failed"))).toHaveLength(1);
   });
 });
 
