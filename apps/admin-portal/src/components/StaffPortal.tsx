@@ -101,7 +101,6 @@ export function StaffPortal({ children }: { children: ReactNode }): ReactNode {
       <div className="ap-page">
         {shown.signingOut === "failed" ? (
           <Banner
-            className="ap-notice"
             role="alert"
             status="error"
             title={WORDS.notSignedOut}

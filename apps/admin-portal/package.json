@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "e2e:serve": "ENVIRONMENT=local NEXT_PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA NEXT_PUBLIC_STAFF_PORTAL_ENABLED=true pnpm build:worker && wrangler dev --port 8850 --ip 127.0.0.1 --inspector-port 9050",
     "test:e2e:real": "playwright test --config playwright.real.config.ts"
   },
   "dependencies": {
