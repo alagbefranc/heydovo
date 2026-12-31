@@ -60,8 +60,19 @@ describe('"Are you a person?" (D-262)', () => {
         expect(words).toMatch(/blocker|bloqueur/);
         expect(words).toMatch(/weak connection|connexion faible/);
       }
-      for (const words of others) expect(words).not.toMatch(/block|bloqu|conne/i);
+      for (const words of others) {
+        expect(words).not.toMatch(/block|bloqu/i);
+        expect(words).not.toMatch(/weak|faible|cause/i);
+      }
     }
+  });
+
+  it("tells someone who may be offline to check, without calling it the cause", () => {
+    expect(MESSAGES.en.uncheckedBody).toMatch(/Check your connection/);
+    expect(MESSAGES.fr.uncheckedBody).toMatch(/Vérifiez votre connexion/);
+    // Still the words of a box that was not ticked.
+    expect(MESSAGES.en.uncheckedBody).toMatch(/[Tt]ick the box/);
+    expect(MESSAGES.fr.uncheckedBody).toMatch(/[Cc]ochez la case/);
   });
 
   it("asks for the tick in one plain line", () => {

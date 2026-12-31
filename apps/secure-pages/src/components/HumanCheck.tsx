@@ -28,28 +28,38 @@ export function HumanCheck({
   line: string;
 }): ReactNode {
   const area = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
 
-  // The focus goes to the box: the next Tab lands in it, and on a phone the keyboard, which may
-  // cover it, is put away. A box out of view is brought into it, also when another call comes to
-  // wait for it (someone went on without ticking); one in view moves nothing.
+  // Over: back to the button, unless the person has gone elsewhere. Not to a field, which would
+  // bring the keyboard up again.
+  useEffect(() => {
+    const here = area.current;
+    if (!asked || here === null) return;
+    return () => {
+      const now = document.activeElement;
+      if (now === document.body || here.contains(now))
+        button.current?.focus({ preventScroll: true });
+      button.current = null;
+    };
+  }, [asked]);
+
+  // The focus goes to the box, unless it is there already: the next Tab lands in it, and on a phone
+  // the keyboard, which may cover it, is put away. A box out of view is brought into it, also when
+  // another call comes to wait for it (someone went on without ticking); one in view moves nothing.
   useEffect(() => {
     const here = area.current;
     if (!asked || here === null) return;
     const before = document.activeElement;
-    if (before instanceof HTMLInputElement) before.blur();
-    here.focus({ preventScroll: true });
+    if (!here.contains(before)) {
+      button.current = pressed(before) ?? button.current;
+      if (before instanceof HTMLInputElement) before.blur();
+      here.focus({ preventScroll: true });
+    }
     const { top, bottom } = here.getBoundingClientRect();
     const seen = window.visualViewport;
     const from = seen?.offsetTop ?? 0;
     if (top < from || bottom > from + (seen?.height ?? window.innerHeight))
       here.scrollIntoView({ block: "center" });
-    return () => {
-      // Over: back to the button, unless the person has gone elsewhere. Not to a field, which would
-      // bring the keyboard up again.
-      const now = document.activeElement;
-      if (now === document.body || here.contains(now))
-        pressed(before)?.focus({ preventScroll: true });
-    };
   }, [asked, calls]);
 
   return (

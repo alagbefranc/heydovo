@@ -233,6 +233,45 @@ for (const lang of ["en", "fr"] as const) {
     await expectNoCspViolations(page, csp);
   });
 
+  test.describe(`on a narrow page (${lang})`, () => {
+    test.use({ locale: lang === "fr" ? "fr-CA" : "en-CA" });
+
+    // 320 px is the narrowest phone; 195 px is a 390 px one at 200 % zoom.
+    for (const width of [320, 195]) {
+      test(`the whole box fits a page ${String(width)} px wide (${lang})`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 640 });
+        await fakeServices(page, approveRoutes());
+        const cloudflare = await fakeTurnstile(page, "ask");
+        await page.goto(PAGE);
+        const line = page.getByText(t.checkAsk, { exact: true });
+        const expectFits = async () => {
+          await expectAsked(page, line, cloudflare.box);
+          const [box, column] = [
+            await cloudflare.box.boundingBox(),
+            await page.locator(".sp-check").boundingBox(),
+          ];
+          expect(box?.x ?? -1).toBeGreaterThanOrEqual(column?.x ?? 0);
+          expect((box?.x ?? 0) + (box?.width ?? width)).toBeLessThanOrEqual(
+            (column?.x ?? 0) + (column?.width ?? 0),
+          );
+        };
+        await expectFits();
+        if (width === 320) await shot(page, `open-asked-320-${lang}`);
+        await expectAccessible(page);
+        await cloudflare.does("pass");
+        await cloudflare.box.click();
+        await page.getByRole("button", { name: approve }).click();
+        await page.getByLabel(t.pinLabel, { exact: true }).fill(PIN);
+        await cloudflare.does("ask");
+        await page.getByRole("button", { name: confirm }).click();
+        await expectFits();
+        if (width === 320) await shot(page, `pin-asked-320-${lang}`);
+        await cloudflare.box.click();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.approveDoneTitle);
+      });
+    }
+  });
+
   test(`the PIN: silence asks for the PIN again, says why, and sends nothing (${lang})`, async ({
     page,
   }) => {
@@ -401,6 +440,106 @@ test("a PIN whose box nobody ticks is let go after 90 seconds and asked for agai
   expect(gw.calls.filter((c) => c.path === VERIFY_PIN)).toEqual([]);
 });
 
+/** A phone that slept: its clock went on and the page's timers stood still. */
+const sleeps = async (page: Page, ms: number) => {
+  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + ms);
+};
+
+test("a phone that slept an hour over the box sends no PIN, whether the box is ticked or not", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    "order-booking-service/getStatus": { body: ORDER },
+    ...ONE_CARD,
+    [VERIFY_PIN]: { body: { ok: true } },
+  });
+  const cloudflare = await fakeTurnstile(page, "pass");
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Approve $40.69" }).click();
+  const field = page.getByLabel(t.pinLabel, { exact: true });
+  const button = page.getByRole("button", { name: "Confirm $40.69" });
+  await cloudflare.does("ask");
+  for (const ends of ["looked at again", "ticked"] as const) {
+    await field.fill(PIN);
+    await button.click();
+    await expect(page.getByText(t.checkAsk)).toBeVisible();
+    // Away for a minute, and back: still theirs to tick.
+    const wakes = () =>
+      page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await sleeps(page, 60_000);
+    await wakes();
+    await expect(cloudflare.box).toBeVisible();
+    await sleeps(page, 3_600_000);
+    if (ends === "ticked") await cloudflare.box.click();
+    else await wakes();
+    // No box is left that no longer works: the PIN is asked for again, and says why.
+    await expect(cloudflare.box).toHaveCount(0);
+    await expect(page.locator("#pin-error")).toContainText(t.pinUnchecked);
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    expect(gw.calls.filter((c) => c.path === VERIFY_PIN)).toEqual([]);
+  }
+  await cloudflare.does("pass");
+  await field.fill(PIN);
+  await button.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.approveDoneTitle);
+  expect(gw.calls.filter((c) => c.path === VERIFY_PIN)).toHaveLength(1);
+});
+
+test("a French link opened in an English browser asks in French, words and box, once it is known", async ({
+  page,
+}) => {
+  const fr = MESSAGES.fr;
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069, locale: "fr" }),
+    "order-booking-service/getStatus": { body: ORDER },
+    ...ONE_CARD,
+  });
+  const cloudflare = await fakeTurnstile(page, "ask");
+  await page.goto(PAGE);
+  // Nothing says yet that the link is French.
+  await expect(page.getByText(t.checkAsk, { exact: true })).toBeVisible();
+  await expect(cloudflare.box).toHaveText("Verify you are human");
+  await cloudflare.box.click();
+  // The order is read next, and has its own check.
+  await expect(page.getByText(fr.checkAsk, { exact: true })).toBeVisible();
+  await expect(cloudflare.box).toHaveText("Vérifiez que vous êtes humain");
+  // The language is switched while the box waits: the words follow, the box is left alone.
+  const before = await cloudflare.checks();
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.getByText(t.checkAsk, { exact: true })).toBeVisible();
+  await expect(cloudflare.box).toHaveText("Vérifiez que vous êtes humain");
+  expect(await cloudflare.checks()).toBe(before);
+  await cloudflare.box.click();
+  await expect(cloudflare.box).toHaveText("Verify you are human");
+});
+
+test("someone already in the box is left there when another call comes to wait for it", async ({
+  page,
+}) => {
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_reset"),
+    [`${AUTH}/startEmailCode`]: { body: { ok: true } },
+  });
+  const cloudflare = await fakeTurnstile(page, "ask");
+  await page.goto(PAGE);
+  await cloudflare.box.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.resetTitle);
+  const passkeys = await page.evaluate(() => "PublicKeyCredential" in window);
+  test.skip(!passkeys, "This browser has no WebAuthn, so no call is made on this screen");
+  await expectAsked(page, page.getByText(t.checkAsk, { exact: true }), cloudflare.box);
+  await page.keyboard.press("Tab");
+  await expect(cloudflare.box).toBeFocused();
+  // A call of the page's own, not a press: the focus is not on any button.
+  await page.getByRole("button", { name: t.resetUseEmail }).evaluate((b: HTMLElement) => {
+    b.click();
+  });
+  await expect(page.getByRole("button", { name: t.resetUseEmail })).toBeDisabled();
+  await expect(cloudflare.box).toBeFocused();
+});
+
 test("a quiet action asks the same way: declining a final price", async ({ page }) => {
   const gw = await fakeServices(page, {
     [`${AUTH}/resolveLink`]: view("final_price", { summaryHash: FINAL_HASH }),
@@ -538,4 +677,76 @@ test("while a payment is being confirmed, a status check that needs a tick says 
   await page.clock.fastForward(3_000);
   await expect.poll(status).toBe(before + 2);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.payConfirmingTitle);
+});
+
+/** A pay link whose card Stripe has just authorised: the page asks for the order until it is confirmed. */
+async function toConfirming(page: Page) {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.assign(window, { __stripePays: true });
+  });
+  await fakeStripe(page);
+  const gw = await fakeServices(page, {
+    ...PAY,
+    [SESSION]: {
+      body: {
+        ...{ clientSecret: "pi_e2e_secret_e2e", amountCents: 4069 },
+        expiresAt: "2099-12-05T23:00:00Z",
+      },
+    },
+  });
+  const cloudflare = await fakeTurnstile(page, "pass");
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Pay $40.69" }).click();
+  await expect(page.getByText("Card form stand-in")).toBeVisible();
+  await page.clock.runFor(100);
+  await page.getByRole("button", { name: "Pay $40.69" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.payConfirmingTitle);
+  return {
+    cloudflare,
+    looks: () => gw.calls.filter((c) => c.path.endsWith("getStatus")).length,
+  };
+}
+
+test("after paying, two looks in a row nobody ticks end the wait on Almost done", async ({
+  page,
+}) => {
+  const { cloudflare, looks } = await toConfirming(page);
+  const heading = page.getByRole("heading", { level: 1 });
+  const asked = looks();
+  await cloudflare.does("ask");
+  await page.clock.fastForward(3_000);
+  await expect(cloudflare.box).toBeVisible();
+  await page.clock.fastForward(91_000);
+  await expect(cloudflare.box).toHaveCount(0);
+  await expect(heading).toHaveText(t.payConfirmingTitle);
+  await page.clock.fastForward(3_000);
+  await expect(cloudflare.box).toBeVisible();
+  await page.clock.fastForward(91_000);
+  await expect(heading).toHaveText(t.payPendingTitle);
+  await expect(page.getByText(t.payPendingBody)).toBeVisible();
+  await expect(cloudflare.box).toHaveCount(0);
+  expect(looks()).toBe(asked);
+});
+
+test("after paying, a look that went through starts that count again", async ({ page }) => {
+  const { cloudflare, looks } = await toConfirming(page);
+  const heading = page.getByRole("heading", { level: 1 });
+  const checked = await cloudflare.checks();
+  for (const [n, does] of (["silent", "pass", "silent"] as const).entries()) {
+    await cloudflare.does(does);
+    const before = looks();
+    await page.clock.fastForward(3_000);
+    await expect.poll(() => cloudflare.checks()).toBe(checked + n + 1);
+    if (does === "silent") await page.clock.fastForward(21_000);
+    else {
+      await page.clock.runFor(300);
+      await expect.poll(looks).toBe(before + 1);
+    }
+    await expect(heading).toHaveText(t.payConfirmingTitle);
+  }
+  await page.clock.fastForward(3_000);
+  await expect.poll(() => cloudflare.checks()).toBe(checked + 4);
+  await page.clock.fastForward(21_000);
+  await expect(heading).toHaveText(t.payPendingTitle);
 });

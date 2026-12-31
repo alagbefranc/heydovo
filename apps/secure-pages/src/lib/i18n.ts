@@ -65,7 +65,8 @@ const en = {
   // "Are you a person?" (D-262): right above Cloudflare's box, then what a check that failed says.
   checkAsk: "One quick check: tick the box to go on.",
   uncheckedTitle: "We couldn't confirm you're a person",
-  uncheckedBody: "Nothing was charged or changed. Try again, and tick the box if you see one.",
+  uncheckedBody:
+    "Nothing was charged or changed. Check your connection and try again. Tick the box if you see one.",
   checkSilentBody:
     "Nothing was charged or changed. A content or ad blocker, or a weak connection, can cause this.",
   retiredTitle: "This link is no longer used",
@@ -549,7 +550,7 @@ const fr: Messages = {
   checkAsk: "Petite vérification\u00a0: cochez la case pour continuer.",
   uncheckedTitle: "Nous n’avons pas pu confirmer que vous êtes une personne",
   uncheckedBody:
-    "Rien n’a été facturé ni modifié. Réessayez, et cochez la case si vous en voyez une.",
+    "Rien n’a été facturé ni modifié. Vérifiez votre connexion et réessayez. Cochez la case si vous en voyez une.",
   checkSilentBody:
     "Rien n’a été facturé ni modifié. Un bloqueur de contenu ou de publicités, ou une connexion faible, peut en être la cause.",
   retiredTitle: "Ce lien n’est plus utilisé",

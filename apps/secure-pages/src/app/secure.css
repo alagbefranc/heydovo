@@ -40,8 +40,10 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
+  /* Wraps when zoomed in so far that the wordmark and the language no longer fit side by side. */
   .sp-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -99,6 +101,7 @@
     flex-direction: column;
     gap: 12px;
     padding-block: 20px 24px;
+    container-type: inline-size;
   }
 
   /* It takes the focus only to lead to the box, which shows its own. */
@@ -116,6 +119,13 @@
 
   .sp-check[data-asked] .sp-turnstile {
     min-height: 65px;
+  }
+
+  /* Its small box, where the usual 300 px do not fit (src/lib/turnstile.ts, BOX_PX). */
+  @container (width < 300px) {
+    .sp-check[data-asked] .sp-turnstile {
+      min-height: 140px;
+    }
   }
 
   /* Nothing to show yet: the box takes the loading screen's place, since nothing loads meanwhile. */

@@ -9,6 +9,16 @@ import {
   loadTurnstileScript,
 } from "../src/lib/turnstile";
 
+/** The page's own document, as far as a check needs it: it tells when the page is looked at again. */
+let page: EventTarget;
+beforeEach(() => {
+  page = new EventTarget();
+  vi.stubGlobal("document", page);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 function fakeApi(outcome: "ok" | "error" = "ok") {
   let options: WidgetOptions | undefined;
   let n = 0;
@@ -21,26 +31,27 @@ function fakeApi(outcome: "ok" | "error" = "ok") {
     if (outcome === "ok") options?.callback(`token-${String(n)}`);
     else options?.["error-callback"]();
   });
-  const reset = vi.fn();
-  const api: TurnstileApi = { render, execute, reset, remove: vi.fn() };
-  return { api, render, reset, options: () => options };
+  const remove = vi.fn();
+  const api: TurnstileApi = { render, execute, remove };
+  return { api, render, remove, options: () => options };
 }
 
-const container = {} as HTMLElement;
+const container = { clientWidth: 350 } as HTMLElement;
 
 describe("createTurnstile", () => {
-  it("renders one widget, executes it per call and gives a fresh token each time", async () => {
-    const { api, render, reset, options } = fakeApi();
+  it("gives each call a widget of its own, gone once it ends, and a fresh token", async () => {
+    const { api, render, remove, options } = fakeApi();
     const t = createTurnstile({
       siteKey: "1x00000000000000000000AA",
       container,
       load: () => Promise.resolve(api),
-      locale: "fr",
+      locale: () => "fr",
     });
     expect(await t()).toBe("token-1");
+    expect(remove).toHaveBeenCalledOnce();
     expect(await t()).toBe("token-2");
-    expect(render).toHaveBeenCalledOnce();
-    expect(reset).toHaveBeenCalledTimes(2);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(2);
     expect(options()?.sitekey).toBe("1x00000000000000000000AA");
     expect(options()?.execution).toBe("execute");
     expect(options()?.appearance).toBe("interaction-only");
@@ -51,17 +62,17 @@ describe("createTurnstile", () => {
     const { api } = fakeApi("error");
     const load = () => Promise.resolve(api);
     await expect(
-      createTurnstile({ siteKey: "k", container, load, locale: "en" })(),
+      createTurnstile({ siteKey: "k", container, load, locale: () => "en" })(),
     ).rejects.toThrow();
     await expect(
-      createTurnstile({ siteKey: "", container, load, locale: "en" })(),
+      createTurnstile({ siteKey: "", container, load, locale: () => "en" })(),
     ).rejects.toThrow();
     await expect(
       createTurnstile({
         siteKey: "k",
         container,
         load: () => Promise.reject(new Error("blocked")),
-        locale: "en",
+        locale: () => "en",
       })(),
     ).rejects.toThrow();
   });
@@ -82,7 +93,6 @@ function silentApi() {
     execute: (id) => {
       at.push(id);
     },
-    reset: () => undefined,
     remove: (id) => {
       const widget = widgets[Number(id.slice(1)) - 1];
       if (widget !== undefined) widget.removed = true;
@@ -105,6 +115,23 @@ function press(solve: () => Promise<string>): { now: () => Outcome | undefined }
 
 const seconds = (n: number): Promise<unknown> => vi.advanceTimersByTimeAsync(n * 1000);
 
+/** A phone that sleeps: its clock goes on and its timers stand still. */
+const sleeps = (n: number): void => {
+  vi.setSystemTime(Date.now() + n * 1000);
+};
+
+/** Someone looks at the page again. */
+const looksAgain = async (): Promise<void> => {
+  page.dispatchEvent(new Event("visibilitychange"));
+  await seconds(0);
+};
+
+const NOT_TICKED = {
+  error: expect.objectContaining({
+    message: expect.stringMatching(/not ticked/) as unknown,
+  }) as unknown,
+};
+
 describe("when Cloudflare asks the person, or never answers", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -120,7 +147,7 @@ describe("when Cloudflare asks the person, or never answers", () => {
     const solve = createTurnstile({
       siteKey: "k",
       container,
-      locale: "en",
+      locale: () => "en",
       load: () => Promise.resolve(cloudflare.api),
       onAsk: (yes) => {
         asked.push(yes);
@@ -259,10 +286,215 @@ describe("when Cloudflare asks the person, or never answers", () => {
     await seconds(1);
     expect(first.now()).toEqual({ token: "one" });
     expect(second.now()).toBeUndefined();
-    expect(at).toEqual(["w1", "w1"]);
-    widgets[0]?.options.callback("two");
+    expect(at).toEqual(["w1", "w2"]);
+    widgets[1]?.options.callback("two");
     await seconds(0);
     expect(second.now()).toEqual({ token: "two" });
+  });
+});
+
+describe("a phone that slept while Cloudflare asked", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function setUp(load?: () => Promise<void>) {
+    const cloudflare = silentApi();
+    const asked: boolean[] = [];
+    const solve = createTurnstile({
+      siteKey: "k",
+      container,
+      locale: () => "en",
+      load: async () => {
+        await load?.();
+        return cloudflare.api;
+      },
+      onAsk: (yes) => {
+        asked.push(yes);
+      },
+    });
+    return { ...cloudflare, asked, solve };
+  }
+
+  it("sends nothing for a tick that comes an hour after the press", async () => {
+    const { widgets, asked, solve } = setUp();
+    const first = press(solve);
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    sleeps(3600);
+    widgets[0]?.options["after-interactive-callback"]();
+    widgets[0]?.options.callback("an hour late");
+    await seconds(0);
+    expect(first.now()).toEqual(NOT_TICKED);
+    expect(first.now()).not.toHaveProperty("error", expect.any(TurnstileSilent));
+    expect(asked).toEqual([true, false]);
+    expect(widgets[0]?.removed).toBe(true);
+  });
+
+  it("sends nothing for a token that comes unasked, an hour late", async () => {
+    const { widgets, solve } = setUp();
+    const first = press(solve);
+    await seconds(1);
+    sleeps(3600);
+    widgets[0]?.options.callback("an hour late");
+    await seconds(0);
+    expect(first.now()).toEqual(NOT_TICKED);
+  });
+
+  it("leaves no dead box: looked at again past the limit, the check is over", async () => {
+    const { widgets, asked, solve } = setUp();
+    const first = press(solve);
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    // Away for a moment (another app, a lock) and back in time: still theirs to tick.
+    sleeps(60);
+    await looksAgain();
+    expect(first.now()).toBeUndefined();
+    expect(widgets[0]?.removed).toBe(false);
+    sleeps(30);
+    await looksAgain();
+    expect(first.now()).toEqual(NOT_TICKED);
+    expect(asked).toEqual([true, false]);
+    expect(widgets[0]?.removed).toBe(true);
+    // The next press has its own time.
+    const second = press(solve);
+    await looksAgain();
+    widgets[1]?.options.callback("fresh");
+    await seconds(0);
+    expect(second.now()).toEqual({ token: "fresh" });
+  });
+
+  it("starts no check when the script itself came an hour late", async () => {
+    let comes = (): void => undefined;
+    const { at, widgets, solve } = setUp(() => new Promise((resolve) => (comes = resolve)));
+    const first = press(solve);
+    await seconds(1);
+    sleeps(3600);
+    comes();
+    await seconds(0);
+    expect(first.now()).toEqual(NOT_TICKED);
+    expect(at).toEqual([]);
+    expect(widgets).toEqual([]);
+  });
+
+  it("lets go of a call that waited for its turn meanwhile, and only of such a one", async () => {
+    const { widgets, at, solve } = setUp();
+    const [first, second] = [press(solve), press(solve)];
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    sleeps(3600);
+    await looksAgain();
+    expect(first.now()).toEqual(NOT_TICKED);
+    // The second press is an hour old too: its call may hold a PIN.
+    expect(second.now()).toEqual(NOT_TICKED);
+    expect(at).toEqual(["w1"]);
+
+    const [third, fourth] = [press(solve), press(solve)];
+    await seconds(1);
+    widgets[1]?.options["before-interactive-callback"]();
+    await seconds(80);
+    widgets[1]?.options.callback("three");
+    await seconds(1);
+    expect(third.now()).toEqual({ token: "three" });
+    widgets[2]?.options.callback("four");
+    await seconds(0);
+    expect(fourth.now()).toEqual({ token: "four" });
+  });
+});
+
+describe("each check has a widget of its own", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("so a token given twice answers no other check", async () => {
+    const { api, widgets } = silentApi();
+    const solve = createTurnstile({
+      siteKey: "k",
+      container,
+      locale: () => "en",
+      load: () => Promise.resolve(api),
+    });
+    const first = press(solve);
+    await seconds(0);
+    widgets[0]?.options.callback("one");
+    // Said twice at once, again once the check is over, and again while the next one runs.
+    widgets[0]?.options.callback("one");
+    await seconds(0);
+    expect(first.now()).toEqual({ token: "one" });
+    widgets[0]?.options.callback("one");
+    const second = press(solve);
+    await seconds(1);
+    widgets[0]?.options.callback("one");
+    // Another token the first widget may still bring is nobody's either.
+    widgets[0]?.options.callback("stray");
+    await seconds(0);
+    expect(second.now()).toBeUndefined();
+    // Cloudflare's test keys give every check the same token, so it is not told by its value.
+    widgets[1]?.options.callback("one");
+    await seconds(0);
+    expect(second.now()).toEqual({ token: "one" });
+  });
+
+  it("in the page's language as each check starts, never drawn anew while one waits", async () => {
+    const { api, widgets } = silentApi();
+    let locale: "en" | "fr" = "en";
+    const solve = createTurnstile({
+      siteKey: "k",
+      container,
+      locale: () => locale,
+      load: () => Promise.resolve(api),
+    });
+    const first = press(solve);
+    await seconds(1);
+    widgets[0]?.options["before-interactive-callback"]();
+    locale = "fr";
+    await seconds(5);
+    expect(widgets.map((w) => [w.options.language, w.removed])).toEqual([["en", false]]);
+    widgets[0]?.options.callback("one");
+    await seconds(0);
+    expect(first.now()).toEqual({ token: "one" });
+    const second = press(solve);
+    await seconds(1);
+    expect(widgets.map((w) => [w.options.language, w.removed])).toEqual([
+      ["en", true],
+      ["fr", false],
+    ]);
+    widgets[1]?.options.callback("two");
+    await seconds(0);
+    expect(second.now()).toEqual({ token: "two" });
+  });
+
+  it("small where the page is too narrow for the usual 300 px", async () => {
+    const { api, widgets } = silentApi();
+    const holder = { clientWidth: 280 };
+    const solve = createTurnstile({
+      siteKey: "k",
+      container: holder as HTMLElement,
+      locale: () => "en",
+      load: () => Promise.resolve(api),
+    });
+    for (const [width, size] of [
+      [280, "compact"],
+      [299, "compact"],
+      [300, "normal"],
+      [440, "normal"],
+      [155, "compact"],
+    ] as const) {
+      holder.clientWidth = width;
+      const one = press(solve);
+      await seconds(0);
+      expect(widgets.at(-1)?.options.size).toBe(size);
+      widgets.at(-1)?.options.callback("ok");
+      await seconds(0);
+      expect(one.now()).toEqual({ token: "ok" });
+    }
   });
 });
 
@@ -275,14 +507,14 @@ describe("Cloudflare's script", () => {
     remove: () => void;
   }
   let scripts: FakeScript[];
-  let page: { turnstile?: TurnstileApi };
+  let browser: { turnstile?: TurnstileApi };
 
   beforeEach(() => {
     vi.useFakeTimers();
     scripts = [];
-    page = {};
-    vi.stubGlobal("window", page);
-    vi.stubGlobal("document", {
+    browser = {};
+    vi.stubGlobal("window", browser);
+    Object.assign(page, {
       createElement: (): FakeScript => {
         const script: FakeScript = {
           inPage: false,
@@ -304,18 +536,17 @@ describe("Cloudflare's script", () => {
   afterEach(async () => {
     // Nothing kept from one test to the next: a script still on its way is given up on.
     await vi.runAllTimersAsync();
-    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
   const arrives = (n: number, api: TurnstileApi): void => {
-    page.turnstile = api;
+    browser.turnstile = api;
     scripts[n]?.onload?.();
   };
 
   it("is given up on within 20 seconds when it never loads, and a fresh press fetches it again", async () => {
     const { api, widgets } = silentApi();
-    const solve = createTurnstile({ siteKey: "k", container, locale: "en" });
+    const solve = createTurnstile({ siteKey: "k", container, locale: () => "en" });
     const first = press(solve);
     await seconds(19);
     expect(first.now()).toBeUndefined();
@@ -339,7 +570,7 @@ describe("Cloudflare's script", () => {
 
   it("has its own wait, so a slow one leaves the check its whole time", async () => {
     const { api, widgets } = silentApi();
-    const first = press(createTurnstile({ siteKey: "k", container, locale: "en" }));
+    const first = press(createTurnstile({ siteKey: "k", container, locale: () => "en" }));
     await seconds(15);
     arrives(0, api);
     await seconds(15);

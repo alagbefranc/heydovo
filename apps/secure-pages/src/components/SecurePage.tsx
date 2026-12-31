@@ -3,7 +3,15 @@
 import { Button } from "@astryxdesign/core/Button";
 import type { LinkPurpose, Locale } from "@heydovo/contracts";
 import { Wordmark } from "@heydovo/ui";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { createApi } from "../lib/api";
 import {
@@ -204,8 +212,12 @@ export function SecurePage({
   const t = MESSAGES[locale];
 
   const token = useMemo(() => (typeof window === "undefined" ? null : linkToken()), []);
-  // The widget keeps the language the page started with.
-  const widgetLocale = useRef(initialLocale);
+  // The page's language for Cloudflare's box, read as each check starts. Set before the page's own
+  // effects run, since a flow's first call is one of them.
+  const localeNow = useRef(initialLocale);
+  useLayoutEffect(() => {
+    localeNow.current = locale;
+  }, [locale]);
   const turnstile = useMemo(() => {
     let solve: (() => Promise<string>) | undefined;
     return () => {
@@ -213,7 +225,7 @@ export function SecurePage({
       solve ??= createTurnstile({
         siteKey: SITE_KEY,
         container: widget.current,
-        locale: widgetLocale.current,
+        locale: () => localeNow.current,
         onAsk: setAsked,
       });
       setCalls((n) => n + 1);
