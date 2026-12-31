@@ -777,7 +777,6 @@ The sign-in and an empty shell are built (apps/admin-portal), off and not deploy
 
 For the owner, before it can go on staging:
 
-- [ ] Claude, before it is deployed: `useTypedEarly` in its sign-in form and `CodeBoxes`, and `fieldStatus`, as in the vendor portal (D-266, D-268): the email typed before the page is ready is lost.
 - [ ] The Google account with 2-Step Verification, and Google as a login method in Cloudflare Zero Trust: "Admin sign-in" at the top of this file.
 - [ ] The staff accounts in staging Supabase with confirmed emails, `STAFF_ROLES`, and the staff-records workflow (plan, then apply): "Staging logins and staff" at the top of this file. The same email in all three places, and in the `ADMIN_EMAILS` secret.
 - [ ] **Set up the authenticator in the same sitting as you make each account.** Until it is set up, whoever has the password can set up their own first, and the person is then locked out.
@@ -786,6 +785,7 @@ For the owner, before it can go on staging:
 For Claude, after those:
 
 - [ ] The Access application in Terraform (`access_google_idp_id`), and its team domain and audience in api-gateway's staging configuration (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`).
+- [ ] `useTypedEarly` in its sign-in form and `CodeBoxes`, and `fieldStatus`, as in the vendor portal (D-266, D-268): the email typed before the page is ready is lost.
 - [ ] The three limits (`AP_AUTH_IP_LIMIT` 30, `AP_AUTH_ACCOUNT_LIMIT` 10, `AP_AUTH_CODE_LIMIT` 5, each a minute) and the admin host in infra/bindings/allow-list.json, and a staging block in apps/admin-portal/wrangler.jsonc.
 - [ ] `ALLOWED_ORIGINS`: api-gateway's staging value already names the admin portal's address. Check that it is the one used.
 - [ ] A deploy job with the flag on and a smoke check that a request without Access is refused. The address is added only once Access stands in front of it.
