@@ -723,6 +723,13 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude (Low, from the review): a sign-out in another tab that waits past its 5 seconds, while Supabase is slow with a code, can be undone by the code's late answer. The other tab should hear of the sign-out and drop its call.
 - [ ] A native speaker's look at the dialog's French.
 
+**The sign-in check that needs a tick (D-260, 2026-12-26), what is left:**
+- [ ] Owner, once it is on staging: sign in to the store portal on the iPhone where it kept loading. Expected: straight on, or a line asking to tick a box, or within 20 seconds (at most 40 on a slow line) a message that names a blocker or a weak connection. If it is the message, turn off Safari's content blocker for the page and say so.
+- [ ] Claude, apps/secure-pages, **before production**: the same fix. Its `src/lib/turnstile.ts` was byte for byte the portal's old one, and it is wider there: the check runs before every call, the first one on opening the link and the PIN included, under one box with no words. About five files; the one-minute limits on the PIN and pay screens have to be checked against a 90-second tick.
+- [ ] Claude, vendor portal (Low, from the review; older than D-260): a check on its way when the person leaves the form by a link is not dropped. Its token may still send the form, and a sign-in then opens the code page.
+- [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
+- [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
+
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).
 - [x] The bank page and Get started's step 4 ask `getPayoutSetup` when they open, with "Check again" and no timer (D-259).

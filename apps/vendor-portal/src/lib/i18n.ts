@@ -89,6 +89,8 @@ const en = {
   errEmailCode: "That code didn't work. Enter the one in our newest email, or send a new code.",
   errEmailCodeFormat: "Enter the 6 digits from our email.",
   errCaptchaSignUp: "We couldn't confirm you're a person. Try again.",
+  askSignUp: "One quick check: tick the box to create your account.",
+  askResend: "One quick check: tick the box to get your new code.",
   errSignUpUnavailable: "We can't create your account right now. Try again in a minute.",
 
   // Refusals
@@ -100,6 +102,8 @@ const en = {
   errEmailFormat: "That doesn't look like an email address. Check it and try again.",
   errPassword: "Enter your password.",
   errCaptcha: "We couldn't confirm this sign-in came from a person. Try again.",
+  askSignIn: "One quick check: tick the box to finish signing in.",
+  errCaptchaSilent: "A content or ad blocker, or a weak connection, can cause this.",
   errRateLimited: "Too many tries. Wait a few minutes, then try again.",
   errUnavailable: "We can't check your sign-in right now. Try again in a minute.",
   errNoFactor:
@@ -323,6 +327,7 @@ const en = {
   errPostalCode: "Enter a postal code like R3C 1A1.",
   errApplyFields: "Something in the form didn't go through. Check each field and try again.",
   errApplyCaptcha: "We couldn't confirm this came from a person. Try again.",
+  askApply: "One quick check: tick the box to send us your business details.",
   errApplyConflict:
     "This sign-in already belongs to another store. Apply with a different email, or write to {email}.",
   errApplyUnavailable: "We couldn't send this right now. Nothing was lost: try again in a minute.",
@@ -576,6 +581,8 @@ const fr: Messages = {
     "Ce code n'a pas fonctionné. Entrez celui de notre courriel le plus récent, ou envoyez un nouveau code.",
   errEmailCodeFormat: "Entrez les 6 chiffres de notre courriel.",
   errCaptchaSignUp: "Nous n'avons pas pu confirmer que vous êtes une personne. Réessayez.",
+  askSignUp: "Petite vérification\u00a0: cochez la case pour créer votre compte.",
+  askResend: "Petite vérification\u00a0: cochez la case pour recevoir un nouveau code.",
   errSignUpUnavailable:
     "Nous ne pouvons pas créer votre compte pour le moment. Réessayez dans une minute.",
 
@@ -588,6 +595,9 @@ const fr: Messages = {
   errEmailFormat: "Cette adresse courriel semble incomplète. Vérifiez-la et réessayez.",
   errPassword: "Entrez votre mot de passe.",
   errCaptcha: "Nous n'avons pas pu confirmer que cette connexion vient d'une personne. Réessayez.",
+  askSignIn: "Petite vérification\u00a0: cochez la case pour terminer la connexion.",
+  errCaptchaSilent:
+    "Un bloqueur de contenu ou de publicités, ou une connexion faible, peut en être la cause.",
   errRateLimited: "Trop d'essais. Attendez quelques minutes, puis réessayez.",
   errUnavailable:
     "Nous ne pouvons pas vérifier votre connexion pour le moment. Réessayez dans une minute.",
@@ -806,6 +816,8 @@ const fr: Messages = {
   errApplyFields: "Une partie du formulaire n'est pas passée. Vérifiez chaque champ et réessayez.",
   errApplyCaptcha:
     "Nous n'avons pas pu confirmer que cette demande vient d'une personne. Réessayez.",
+  askApply:
+    "Petite vérification\u00a0: cochez la case pour nous envoyer les renseignements sur votre entreprise.",
   errApplyConflict:
     "Cette connexion appartient déjà à un autre commerce. Faites votre demande avec un autre courriel, ou écrivez à {email}.",
   errApplyUnavailable: `Nous n'avons pas pu l'envoyer pour le moment. Rien n'est perdu${NBSP}: réessayez dans une minute.`,
