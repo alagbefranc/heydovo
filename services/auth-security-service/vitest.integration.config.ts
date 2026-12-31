@@ -42,6 +42,38 @@ async function telnyxBlocked(request: Request): Promise<Response> {
   return new Response("outbound blocked in tests", { status: 599 });
 }
 /**
+ * D-251: Email Service is never reached either. notification-service's EMAIL binding is a small
+ * Worker with the binding's one method, which hands each email here: taken and kept in `emails`, or
+ * refused with one of Email Service's own codes while its address is in `refused` (the test Worker
+ * puts it there and takes it out through CAPTURE).
+ */
+const emails: { to: string; text: string }[] = [];
+const refused = new Set<string>();
+const MAIL = `import { WorkerEntrypoint } from "cloudflare:workers";
+export class Mail extends WorkerEntrypoint {
+  async send(message) {
+    const res = await this.env.EDGE.fetch("http://mail/", {
+      method: "POST",
+      body: JSON.stringify(message),
+    });
+    const { code, messageId } = await res.json();
+    if (code !== undefined) throw Object.assign(new Error(code), { code });
+    return { messageId };
+  }
+}
+export default { fetch: () => new Response(null, { status: 404 }) };`;
+async function mailEdge(request: Request): Promise<Response> {
+  const { to, text } = await request.json<{ to: string; text: string }>();
+  if (refused.has(to)) return Response.json({ code: "E_RATE_LIMIT_EXCEEDED" });
+  emails.push({ to, text });
+  return Response.json({ messageId: `made-up-${String(emails.length)}` });
+}
+async function capture(request: Request): Promise<Response> {
+  if (request.method === "PUT") refused.add(await request.text());
+  if (request.method === "DELETE") refused.delete(await request.text());
+  return Response.json({ telnyx, printed, lanes, emails });
+}
+/**
  * The outbox publisher's lanes (D-058), as wrangler.jsonc binds them locally: real Miniflare queues
  * from this service's real Worker; a small sink Worker consumes them all and hands each message to
  * Node, which the test Worker reads through CAPTURE (`lanes`).
@@ -120,7 +152,7 @@ export default defineConfig({
             SECURE_PAGES: { name: "heydovo-auth-security-service", entrypoint: "SecurePagesApi" },
             // order-booking's one binding (the booking pages' links, consumeSecureLinks; D-169).
             ORDER_BOOKING: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
-            CAPTURE: () => Response.json({ telnyx, printed, lanes }),
+            CAPTURE: capture,
             // The default export, for its cron (the outbox publisher).
             AUTH_WORKER: { name: "heydovo-auth-security-service" },
           },
@@ -161,6 +193,11 @@ export default defineConfig({
                   name: "heydovo-messaging-gateway",
                   entrypoint: "AuthSecurityCodeApi",
                 },
+                // Not in wrangler.jsonc yet (docs/ENV.md): notification-service's real Worker.
+                NOTIFICATION_SERVICE: {
+                  name: "heydovo-notification-service",
+                  entrypoint: "AuthSecurityEmailApi",
+                },
               },
               queueProducers: Object.fromEntries(
                 producers.map((p) => [p.binding, { queueName: p.queue }]),
@@ -197,6 +234,26 @@ export default defineConfig({
                 LOG_LEVEL: "info",
               }),
               outboundService: blocked,
+            },
+            {
+              ...peer("heydovo-notification-service", it.notifyRoot, it.notifyDb, {
+                SERVICE_NAME: "notification-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "debug",
+                EMAIL_HASH_KEY_V1: "it-email-key-made-up-not-real-0123456789",
+              }),
+              serviceBindings: {
+                USER_SERVICE: { name: "heydovo-user-service", entrypoint: "NotificationEmailApi" },
+                EMAIL: { name: "mail-edge", entrypoint: "Mail" },
+              },
+              outboundService: blocked,
+            },
+            {
+              name: "mail-edge",
+              modules: true,
+              script: MAIL,
+              compatibilityDate: COMPATIBILITY_DATE,
+              serviceBindings: { EDGE: mailEdge },
             },
             {
               // Its local variables; the Telnyx key and hash key are made up (test only).

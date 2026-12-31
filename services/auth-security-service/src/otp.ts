@@ -81,6 +81,12 @@ export const noOtpSender: OtpSender = {
 /** Hashes a code for its challenge (keyed with OTP_PEPPER). */
 export interface OtpHasher {
   hash(challengeId: string, code: string): Promise<string>;
+  /**
+   * The code this challenge always gives (D-251, an emailed code asked for with a key): six digits,
+   * uniform, made from its id with OTP_PEPPER, so the same code can be handed over again without
+   * ever being kept. Without the pepper the id says nothing about it.
+   */
+  codeFor(challengeId: string): Promise<string>;
 }
 
 const encoder = new TextEncoder();
@@ -94,24 +100,32 @@ export function otpHasherFrom(pepper: string | undefined): OtpHasher | undefined
     false,
     ["sign"],
   );
+  const sign = async (text: string) => crypto.subtle.sign("HMAC", await key, encoder.encode(text));
   return {
-    async hash(challengeId, code) {
-      const mac = await crypto.subtle.sign(
-        "HMAC",
-        await key,
-        encoder.encode(`${challengeId}:${code}`),
-      );
-      return hex(mac);
+    hash: async (challengeId, code) => hex(await sign(`${challengeId}:${code}`)),
+    async codeFor(challengeId) {
+      for (let draw = 0; ; draw += 1) {
+        // Never a text `hash` signs: those start with the id.
+        const mac = await sign(`email-code:${challengeId}:${String(draw)}`);
+        const code = sixDigits(new DataView(mac).getUint32(0));
+        if (code !== undefined) return code;
+      }
     },
   };
 }
 
-/** Six digits, uniform: bytes at or above the largest multiple of 10^6 below 2^32 are drawn again. */
-export function newOtpCode(): string {
+/** Six digits, uniform: a number at or above the largest multiple of 10^6 below 2^32 gives none. */
+function sixDigits(value: number): string | undefined {
   const limit = 4_294_000_000; // 4294 × 10^6 ≤ 2^32
+  return value < limit ? String(value % 1_000_000).padStart(6, "0") : undefined;
+}
+
+/** A code drawn from the Workers CSPRNG. */
+export function newOtpCode(): string {
   for (;;) {
     const [value] = crypto.getRandomValues(new Uint32Array(1));
-    if (value !== undefined && value < limit) return String(value % 1_000_000).padStart(6, "0");
+    const code = value === undefined ? undefined : sixDigits(value);
+    if (code !== undefined) return code;
   }
 }
 

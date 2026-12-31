@@ -17,7 +17,8 @@ import type { TestProject } from "vitest/node";
  * - this service's real Worker, bundled by Wrangler from wrangler.jsonc as it is deployed, run
  *   beside the test Worker, which reaches its AgentApi through a real service binding; and
  *   messaging-gateway's and user-service's real Workers, bundled the same way, each on its own
- *   runtime role, bound to this service as deployed (MESSAGING_CODE, USER_SERVICE; D-142 item 1).
+ *   runtime role, bound to this service as deployed (MESSAGING_CODE, USER_SERVICE; D-142 item 1);
+ *   and notification-service's, for the emailed code (NOTIFICATION_SERVICE, D-094 item 4; D-251).
  * Without Docker nothing starts and the tests are skipped with the reason (never in CI).
  */
 
@@ -40,6 +41,9 @@ export type Integration =
       messagingRoot: string;
       userDb: string;
       userRoot: string;
+      /** notification-service (NOTIFICATION_SERVICE, D-251). */
+      notifyDb: string;
+      notifyRoot: string;
     };
 
 /** One file of the bundle: the entry first, then the argon2 `.wasm` it imports. */
@@ -144,10 +148,12 @@ export default function setup(project: TestProject): () => void {
     const inspectPassword = hex(16);
     const messagingPassword = hex(16);
     const userPassword = hex(16);
+    const notifyPassword = hex(16);
     psql(`
       alter role svc_auth_app password '${appPassword}';
       alter role svc_messaging_app password '${messagingPassword}';
       alter role svc_user_app password '${userPassword}';
+      alter role svc_notify_app password '${notifyPassword}';
       create role it_inspect login superuser password '${inspectPassword}';
     `);
 
@@ -182,6 +188,8 @@ export default function setup(project: TestProject): () => void {
       messagingRoot: bundle("messaging-gateway"),
       userDb: db("svc_user_app", userPassword),
       userRoot: bundle("user-service"),
+      notifyDb: db("svc_notify_app", notifyPassword),
+      notifyRoot: bundle("notification-service"),
       authRoot: out,
       authModules: [
         { type: "ESModule", path: join(out, "index.js") },

@@ -37,6 +37,10 @@ export interface StoredEmailChallenge extends EmailChallengeRow {
   passExpiresAt: Date | undefined;
   passUsedAt: Date | undefined;
   voidedAt: Date | undefined;
+  /** 0056 (D-251). */
+  idempotencyKey: string | undefined;
+  handovers: number;
+  handedOverAt: Date | undefined;
 }
 
 export interface MemoryEmailStore extends EmailStore {
@@ -159,15 +163,26 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
     },
     locked: (userId) => Promise.resolve(isLocked(userId)),
     startChallenge: (challenge: NewEmailChallenge, maxSends, since) => {
+      const { linkId, userId, idempotencyKey: key } = challenge;
+      const current = challenges.filter((row) => row.linkId === linkId && live(row)).at(-1);
+      const known = challenges.some(
+        (row) => row.linkId === linkId && row.userId === userId && row.idempotencyKey === key,
+      );
+      if (key !== undefined && known && current !== undefined) {
+        return Promise.resolve({ id: current.id, expiresAt: current.expiresAt });
+      }
       const sent = challenges.filter(
         (row) => row.userId === challenge.userId && row.createdAt.getTime() > since.getTime(),
       ).length;
       if (sent >= maxSends) return Promise.resolve("limit" as const);
       for (const row of challenges) {
-        if (row.linkId === challenge.linkId && live(row)) row.endedAt = new Date(now());
+        if (row.linkId === challenge.linkId) row.endedAt ??= new Date(now());
       }
       challenges.push({
         ...challenge,
+        idempotencyKey: key,
+        handovers: 0,
+        handedOverAt: undefined,
         attempts: 0,
         createdAt: new Date(now()),
         endedAt: undefined,
@@ -179,6 +194,25 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
         voidedAt: undefined,
       });
       return Promise.resolve("started" as const);
+    },
+    claimHandover: (id, max) => {
+      const row = challenges.find((c) => c.id === id);
+      if (
+        row?.idempotencyKey === undefined ||
+        row.handedOverAt !== undefined ||
+        !live(row) ||
+        row.handovers >= max
+      ) {
+        return Promise.resolve(undefined);
+      }
+      row.handovers += 1;
+      const { codeHash, expiresAt, handovers } = row;
+      return Promise.resolve({ codeHash, expiresAt, handovers });
+    },
+    markHandedOver: (id) => {
+      const row = challenges.find((c) => c.id === id && c.voidedAt === undefined);
+      if (row !== undefined) row.handedOverAt ??= new Date(now());
+      return Promise.resolve();
     },
     endChallenge: (id) => {
       const row = challenges.find((c) => c.id === id);

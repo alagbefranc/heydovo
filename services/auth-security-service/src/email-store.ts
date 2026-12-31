@@ -26,6 +26,16 @@ export interface NewEmailChallenge {
   linkId: string;
   codeHash: string;
   expiresAt: Date;
+  /** The tap that asks for it (D-251; migration 0056); undefined for a page that sends none. */
+  idempotencyKey?: string | undefined;
+}
+
+/** A code taken to be handed over to notification-service (D-251). */
+export interface HandoverClaim {
+  codeHash: string;
+  expiresAt: Date;
+  /** Which time this is, 1 for the first. */
+  handovers: number;
 }
 
 export interface EmailChallengeRow {
@@ -59,12 +69,24 @@ export interface EmailStore {
   /**
    * Starts a challenge under the person's lock: refused (`limit`) when `maxSends` were started
    * since `since`; otherwise the link's earlier live challenges end and this one is kept.
+   *
+   * With a key this link has used before and a live challenge on the link, nothing is made, ended or
+   * counted, and that challenge is answered instead, before the limit is asked (D-251): the key's
+   * own, or the newer one that replaced it. Two taps at once take turns under the same lock.
    */
   startChallenge(
     challenge: NewEmailChallenge,
     maxSends: number,
     since: Date,
-  ): Promise<"started" | "limit">;
+  ): Promise<"started" | "limit" | { id: string; expiresAt: Date }>;
+  /**
+   * Takes a challenge with a key to be handed over, and counts it, in one statement: undefined when
+   * there is nothing to hand over (no key, handed over already, ended, expired) or it was taken
+   * `max` times.
+   */
+  claimHandover(id: string, max: number): Promise<HandoverClaim | undefined>;
+  /** notification-service said it sent it: it is never handed over again. */
+  markHandedOver(id: string): Promise<void>;
   /** Ends a challenge whose email could not be sent: it can never pass. */
   endChallenge(id: string): Promise<void>;
   /** The link's live challenge (not ended, not past its time), the newest. */
