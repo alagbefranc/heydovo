@@ -37,7 +37,7 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
   }, [isBegun, bankAt]);
   if (failed) return <LoadFailed lang={lang} />;
   if (!ready || isBegun || (bankAt !== undefined && setup === undefined))
-    return <Loading label={t.payoutsOpening} />;
+    return <Loading lang={lang} label={t.payoutsOpening} />;
   const isShut = PAYOUTS_ENABLED && access !== "open";
   return (
     <>

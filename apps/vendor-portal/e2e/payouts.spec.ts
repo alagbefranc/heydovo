@@ -347,8 +347,11 @@ for (const lang of LANGS) {
       await expect(page.locator(".vp-gs__people img")).toHaveJSProperty("complete", true);
       const before = await places();
       if (isNext) await expectGood(page, `home-payouts-next-${lang}`, true);
+      await row.getByRole("link", { name: t.cta_payouts }).focus();
       answer();
       await expect(mark).toHaveCount(1);
+      // The button they stood on went out of sight: they go on from its step.
+      await expect(row).toBeFocused();
       await expect(row.getByRole("link")).toHaveCount(0);
       const total = 4;
       await expect(
@@ -460,16 +463,21 @@ test("asked once when the page opens and once a press, never by itself", async (
   await pressed.dblclick({ force: true });
   await page.waitForTimeout(500);
   expect(bank.checks).toBe(2);
-  // The same answer: the card stays, and the button works again.
+  // The same answer: the card stays, the button works again, and a screen reader is told.
+  const said = page.getByRole("main").getByRole("status");
+  await expect(said).toHaveText("");
   await expect(title(page, t.payoutsReviewTitle)).toBeVisible();
   answer();
   await expect(pressed).toHaveCount(0);
+  await expect(said).toHaveText(t.payoutsReviewTitle);
+  await expect(check(page, "en")).toBeFocused();
   bank.onCheck = undefined;
   bank.setup = { state: "ready" };
   await check(page, "en").focus();
   await page.keyboard.press("Enter");
   // Another one: the pressed button is gone, so its words take the focus and are read out.
   await expect(title(page, t.payoutsReadyTitle)).toBeFocused();
+  await expect(said).toHaveText("");
   await page.waitForTimeout(1_000);
   expect(bank.checks).toBe(3);
   expect(bank.keys).toEqual([]);
@@ -527,6 +535,37 @@ test("a slow answer shows the page loading, a lost one says so, and Stripe opens
   await expect(page).toHaveURL(STRIPE_PAGE);
   expect(bank.keys).toHaveLength(1);
 });
+
+for (const lang of LANGS) {
+  test(`${lang}: step 4 has the way out while it waits for the wallet (D-206)`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const t = MESSAGES[lang];
+    const csp = await watchCsp(page);
+    await fakeStore(context, { isOwner: true, status: "under_review" });
+    const bank = await fakeBank(context, originOf(baseURL));
+    let answer: () => void = () => undefined;
+    const late = new Promise<void>((resolve) => (answer = resolve));
+    bank.onCheck = async (route) => {
+      await late;
+      await route.fulfill({ json: { state: "not_started" } });
+    };
+    await page.goto(`/${lang}/setup/payouts`);
+    await expect.poll(() => bank.checks).toBe(1);
+    await expect(page.getByRole("status")).toHaveText(t.payoutsOpening);
+    const out = page.getByRole("button", { name: t.signOut });
+    await expect(out).toBeVisible();
+    const before = await out.boundingBox();
+    await expectGood(page, `step-4-loading-${lang}`, true);
+    answer();
+    await expect(title(page, t.payoutsTitle)).toBeVisible();
+    // The bar was there from the start: nothing in it moves.
+    expect(await out.boundingBox()).toEqual(before);
+    await expectNoCspViolations(page, csp);
+  });
+}
 
 test("Stripe opens while a check is on its way, and what went wrong there is not said of the answer", async ({
   page,
@@ -677,6 +716,39 @@ test("a page the browser kept as it was left has its button ready again", async 
   await again(page, "en").click();
   await expect(page).toHaveURL(STRIPE_PAGE);
   expect(new Set(bank.keys).size).toBe(2);
+});
+
+test("a check from before the trip to Stripe is not the answer after it", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const t = MESSAGES.en;
+  await fakeStore(context, { isOwner: true });
+  const bank = await fakeBank(context, originOf(baseURL));
+  bank.setup = { state: "unknown" };
+  await page.goto(bankPath("en"));
+  await expect(title(page, t.payoutsUnknownTitle)).toBeVisible();
+  let answer: () => void = () => undefined;
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  bank.onCheck = async (route) => {
+    await late;
+    await route.fulfill({ json: { state: "action_needed" } });
+  };
+  await check(page, "en").click();
+  await expect.poll(() => bank.checks).toBe(2);
+  // Kept by the browser on the way to Stripe, and brought back once they have finished there.
+  bank.onCheck = undefined;
+  bank.setup = { state: "in_review" };
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await expect(title(page, t.payoutsReviewTitle)).toBeVisible();
+  expect(bank.checks).toBe(3);
+  answer();
+  await page.waitForTimeout(500);
+  await expect(title(page, t.payoutsReviewTitle)).toBeVisible();
+  await expect(page.locator(".vp-bank [aria-busy=true]")).toHaveCount(0);
 });
 
 test("an address that is not Stripe's is never opened", async ({ page, context, baseURL }) => {

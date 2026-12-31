@@ -143,10 +143,11 @@ export function payoutSetup(body: unknown): PayoutSetup {
   const { state: word, dueBy } = body as { state?: unknown; dueBy?: unknown };
   const state = STATES.find((one) => one === word);
   if (state === undefined) return UNKNOWN;
-  if (state !== "action_needed" || dueBy === undefined) return { state };
+  if (dueBy === undefined) return { state };
   const isTime =
     typeof dueBy === "string" && UTC_TIME.test(dueBy) && !Number.isNaN(Date.parse(dueBy));
-  return isTime ? { state, dueBy } : UNKNOWN;
+  if (!isTime) return UNKNOWN;
+  return state === "action_needed" ? { state, dueBy } : { state };
 }
 
 /** The gateway gives the wallet three tries of 3 seconds. Longer is no answer: the page goes on. */
@@ -163,10 +164,15 @@ export async function askPayoutSetup({
   post: (path: string) => Promise<Answer>;
   renew: () => Promise<void>;
 }): Promise<PayoutSetup | "ended"> {
+  // Once the page has been told, nothing more is asked in its name.
+  let isTold = false;
+  const isOver = (): boolean => isTold;
   const ask = async (): Promise<PayoutSetup | "ended"> => {
     let answer = await post(SETUP_LINK);
     if (!answer.ok && answer.code === "OWNER_ONLY") {
+      if (isOver()) return UNKNOWN;
       await renew();
+      if (isOver()) return UNKNOWN;
       answer = await post(SETUP_LINK);
     }
     if (answer.ok) return payoutSetup(answer.body);
@@ -180,6 +186,7 @@ export async function askPayoutSetup({
   try {
     return await Promise.race([ask(), late]);
   } finally {
+    isTold = true;
     clearTimeout(timer);
   }
 }
@@ -288,16 +295,16 @@ export function bankCard(
   }
 }
 
-/** The day of a moment on the store's own calendar: "January 14, 2027". */
-const dayAt = (at: string, timeZone: string, lang: Lang): string =>
-  nbsp(
-    new Intl.DateTimeFormat(LOCALE[lang], {
-      timeZone,
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    }).format(Date.parse(at)),
-  );
+/** The day of a moment on the store's own calendar: "January 14, 2027"; in French the 1st is "1er". */
+const dayAt = (at: string, timeZone: string, lang: Lang): string => {
+  const day = new Intl.DateTimeFormat(LOCALE[lang], {
+    timeZone,
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(Date.parse(at));
+  return nbsp(lang === "fr" ? day.replace(/^1(?=\s)/, "1er") : day);
+};
 
 /** What a refusal says; `ref` apart, so the page keeps it on one line. */
 export interface Problem {

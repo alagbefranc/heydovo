@@ -88,7 +88,7 @@ export function LicenceWizard({ lang }: { lang: Lang }): ReactNode {
       }
     });
   }, [lang]);
-  if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
+  if (start === undefined) return <Loading lang={lang} label={MESSAGES[lang].loading} />;
   if (start === "failed") return <LoadFailed lang={lang} />;
   return <Licence lang={lang} start={start} />;
 }

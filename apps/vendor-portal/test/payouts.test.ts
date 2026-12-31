@@ -204,6 +204,8 @@ describe("where the set-up stands, read strictly", () => {
       ...["soon", "", "1", "2027-01-15", "2027-01-15T02:00:00-05:00", 1_799_884_800, null].map(
         (dueBy) => ({ state: "action_needed", dueBy }),
       ),
+      // Nor is one that says ready beside a time that cannot be read.
+      ...["soon", 42, null].map((dueBy) => ({ state: "ready", dueBy })),
     ]) {
       expect(payoutSetup(body), JSON.stringify(body)).toEqual({ state: "unknown" });
     }
@@ -287,6 +289,45 @@ describe("asking where it stands", () => {
     expect(ends).toHaveLength(1);
   });
 
+  it("asks nothing more once it has given up: a late no is not renewed", async () => {
+    vi.useFakeTimers();
+    let answer: (one: Answer) => void = () => undefined;
+    const log: string[] = [];
+    const end = askPayoutSetup({
+      post: (path) => {
+        log.push(path);
+        return new Promise((resolve) => (answer = resolve));
+      },
+      renew: () => {
+        log.push("renew");
+        return Promise.resolve();
+      },
+    });
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await end).toEqual({ state: "unknown" });
+    answer(no(403, "OWNER_ONLY"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual([SETUP_LINK]);
+  });
+
+  it("asks nothing more when it gives up while the session is renewed", async () => {
+    vi.useFakeTimers();
+    let renewed: () => void = () => undefined;
+    const log: string[] = [];
+    const end = askPayoutSetup({
+      post: (path) => {
+        log.push(path);
+        return Promise.resolve(no(403, "OWNER_ONLY"));
+      },
+      renew: () => new Promise((resolve) => (renewed = resolve)),
+    });
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await end).toEqual({ state: "unknown" });
+    renewed();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual([SETUP_LINK]);
+  });
+
   it("leaves no clock running once it is answered", async () => {
     vi.useFakeTimers();
     await ask(answered("ready"));
@@ -348,6 +389,11 @@ describe.each(["en", "fr"] as const)("what each state says and offers (%s)", (la
     // Two in the morning in UTC is still the evening before at the store.
     const day = lang === "en" ? "January\u00a014,\u00a02027" : "14\u00a0janvier\u00a02027";
     expect(cardOf(lang, due).body).toBe(t.payoutsNeedsBy.replace("{date}", day));
+    // Stripe's hour can be early that day, so finishing during it can be late.
+    expect(t.payoutsNeedsBy).toMatch(lang === "en" ? /before {date}/ : /avant le {date}/);
+    const first = lang === "en" ? "January\u00a01,\u00a02027" : "1er\u00a0janvier\u00a02027";
+    const newYear = { ...needs, dueBy: "2027-01-01T17:00:00Z" };
+    expect(cardOf(lang, newYear).body).toBe(t.payoutsNeedsBy.replace("{date}", first));
     // Nobody can say the store's own day without its zone: no date rather than another one.
     const nowhere = { arrival: undefined, isNotOpenYet: false, timezone: undefined };
     expect(bankCard(lang, due, nowhere).body).toBe(t.payoutsNeedsBody);

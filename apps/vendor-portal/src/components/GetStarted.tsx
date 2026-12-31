@@ -5,7 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Step, Stepper } from "@astryxdesign/core/Stepper";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { sentText } from "../lib/home";
 import { type Lang, MESSAGES, type Messages, SUPPORT_EMAIL, fill } from "../lib/i18n";
@@ -115,6 +115,11 @@ function SetupStepRow({
   const copy = portal.copy[step.id];
   const [toDo, setToDo] = useState<SetupStep | undefined>(undefined);
   if (!step.done && toDo !== step) setToDo(step);
+  const row = useRef<HTMLLIElement>(null);
+  // The button goes out of sight: someone who stood on it goes on from the step itself.
+  useLayoutEffect(() => {
+    if (step.done && row.current?.contains(document.activeElement)) row.current.focus();
+  }, [step.done]);
   /** The row's shape: the step as it was still to do; undefined when it came done. */
   const shape = step.done ? toDo : step;
   const main = shape?.next === true && shape.href !== undefined;
@@ -138,6 +143,8 @@ function SetupStepRow({
     );
   return (
     <Step
+      ref={row}
+      tabIndex={-1}
       className={`vp-step${step.done ? " is-done" : ""}${shape?.next ? " is-next" : ""}`}
       step={index}
       label={t[copy.title]}

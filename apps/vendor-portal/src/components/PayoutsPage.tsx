@@ -5,6 +5,7 @@ import { Button, type ButtonProps } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Heading, Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
@@ -188,21 +189,26 @@ function StripeCard({
   const t = MESSAGES[lang];
   const { open, isOpening, problem: refusal, dialog } = useStripe(lang);
   const heading = useRef<HTMLHeadingElement>(null);
-  const isPressed = useRef(false);
+  /** What the card said when "Check again" was pressed, while its answer is on the way. */
+  const before = useRef<string | undefined>(undefined);
+  const [said, setSaid] = useState("");
   /** What went wrong at Stripe before "Check again" is not said about the answer after it. */
   const [past, setPast] = useState<Problem | undefined>(undefined);
   const problem = refusal === past ? undefined : refusal;
 
   // The answer to a press may take the pressed button away: its words are where the person goes on.
+  // The same answer leaves the focus on the button, so it is read out instead.
+  const words = `${title} ${body}`;
   useEffect(() => {
-    if (!isPressed.current) return;
-    isPressed.current = false;
-    heading.current?.focus();
-  }, [title, body]);
+    if (isChecking || before.current === undefined) return;
+    if (before.current === words) setSaid(title);
+    else heading.current?.focus();
+    before.current = undefined;
+  }, [isChecking, words, title]);
 
   const toStripe = (): void => {
     // The person has gone on: a late answer to "Check again" leaves the focus where it is.
-    isPressed.current = false;
+    before.current = undefined;
     open();
   };
   const acts: Record<BankAct, Pick<ButtonProps, "label" | "href" | "isLoading" | "onClick">> = {
@@ -212,7 +218,8 @@ function StripeCard({
       label: t.payoutsCheck,
       isLoading: isChecking,
       onClick: () => {
-        isPressed.current = true;
+        before.current = words;
+        setSaid("");
         setPast(refusal);
         onCheck();
       },
@@ -277,6 +284,9 @@ function StripeCard({
         </div>
         <StudioObject name="jar" />
       </Card>
+      <VisuallyHidden>
+        <span role="status">{said}</span>
+      </VisuallyHidden>
       {dialog}
     </>
   );

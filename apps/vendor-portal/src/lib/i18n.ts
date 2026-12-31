@@ -422,7 +422,7 @@ const en = {
   // Where the set-up stands, as Stripe says it (D-256). Only "ready" may say that it is set up.
   payoutsNeedsTitle: "Stripe needs more from you",
   payoutsNeedsBody: "Stripe's page shows what's missing. Finish it there.",
-  payoutsNeedsBy: "Stripe's page shows what's missing. Finish it there by {date}.",
+  payoutsNeedsBy: "Stripe's page shows what's missing. Finish it there before {date}.",
   payoutsReviewTitle: "Stripe is checking your details",
   payoutsReviewBody:
     "There's nothing you need to do right now. If Stripe asks for more, you'll see it here.",
@@ -902,7 +902,7 @@ const fr: Messages = {
   payoutsNeedsTitle: "Stripe attend encore quelque chose de vous",
   payoutsNeedsBody: "La page de Stripe indique ce qui manque. Terminez-y la configuration.",
   payoutsNeedsBy:
-    "La page de Stripe indique ce qui manque. Terminez-y la configuration d'ici le {date}.",
+    "La page de Stripe indique ce qui manque. Terminez-y la configuration avant le {date}.",
   payoutsReviewTitle: "Stripe vérifie vos renseignements",
   payoutsReviewBody:
     "Vous n'avez rien à faire pour le moment. Si Stripe demande autre chose, vous le verrez ici.",
