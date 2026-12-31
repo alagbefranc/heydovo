@@ -3025,6 +3025,21 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the whole application was written as the system, past the store's own database rules; a hold placed while the files went did not keep the rows; this entry was missing. Accepted: a sign-in write that times out and lands later is put right at the next `apply`.
 - **Status:** applied. Left open: docs/PENDING.md "Step 9", under "D-244".
 
+### D-245 analytics-service on staging (2026-12-24)
+
+- **Owner (item 29, "yes to all six open questions", 2026-12-24):** a bigger staging database. analytics-service's deploy waited for it (D-227).
+- **Built:** deploy-staging.yml deploys the service after the binding check; it reads its inbox and the wallet's private lane and sends one event, `privacy.erasure_completed`, to user-service. It has no route and sends nothing to a person. No migration, no contract change.
+- **Order:** the database first (`show max_connections` says 90), then the merge, which deploys it.
+- **Readings (Claude):**
+  1. (C) A failure that is not the message's own (the database, a missing key) waits 30 s, 2.5 min, 12.5 min, then 1 h, as in D-211 and D-236. Every wait was 30 s before, so a short outage would have sent events, erasures included, to the dead-letter queue.
+  2. (C) A message it refuses keeps its 30 s wait: in one deploy run a sender can be new a few minutes before this service is.
+  3. (C) At most two batches at once per queue: with the daily job that is the five connections of D-227. A test adds them up.
+  4. (C) The deploy step stops when the Worker does not hold its key: without it everything waiting would end in the dead-letter queue after about 75 minutes.
+  5. (C) An erasure leaves one log line, a count and never who.
+- **To stop it:** pause delivery on both queues (`wrangler queues pause-delivery <queue>`). No flag, and reverting the change does not stop it: a deploy never removes a queue's consumer.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the merge deploys at once, and nothing said or checked what must be true first (4, and the order above); this entry and the open items were missing; an erasure left no line of its own, though docs/THREAT_MODEL.md says each one does (5).
+- **Status:** built. Open: docs/PENDING.md "Step 20".
+
 ### D-246 What a customer writes to a person on our team is kept (2026-12-24)
 
 - **Question:** while a person has the conversation, agent-orchestrator dropped what the customer wrote, so nobody on staff could ever read it (the staff portal's plan, step 19).
@@ -3039,6 +3054,27 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing; a yes or a photo past the limit on answers left the summary waiting; what came after the 24 hours was still marked as written to a person; a live check that proved little. Accepted: 1 and 6 above.
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
+
+### D-247 The staff portal's sign-in and empty shell (admin portal) (2026-12-31)
+
+- **Question:** the first part of the staff portal (step 19): how staff get in, before any page with data exists.
+- **Decision:** what was already decided is built, and nothing else: Google through Cloudflare Access, then email, password with the human check, and a 6-digit code (D-060, D-080, D-084; docs/AUTH.md §4). Behind `NEXT_PUBLIC_STAFF_PORTAL_ENABLED`, off. English only.
+- **Built (apps/admin-portal alone; no contract change, no migration, no new dependency):** the sign-in, the first set-up of an authenticator, the check that lets a person in, sign-out, 30 minutes without use, and a shell with Home and Sign out.
+- **Readings (Claude):**
+  1. (C) The browser never talks to Supabase or the gateway. The portal's Worker does, and keeps the tokens in HttpOnly `__Host-` cookies, as the store portal's does (D-167). A one-step token never becomes a session.
+  2. (C) Access's header goes unchanged to api-gateway, which decides (D-080). The portal never says why beyond the gateway's own code.
+  3. (C) The check asks `listBlocks` for a customer nobody has, a read all four roles may make, because the contract has no method that says who is signed in. So the page does not know the role, and the menu holds only what every role may open.
+  4. (C) No sign-up and no password reset, and no route for either: the owner makes the accounts. An account with a store cannot set up an authenticator here.
+  5. (C) A sign-out is shown only when the Worker confirmed it, and as one everywhere only when Supabase ended the session or said there is none. After it, a late answer cannot sign that browser in again.
+  6. (C) The page asks only when someone opened it or used it, never on a timer, because each check that lets a person in starts the server's 30 minutes again. The browser's tabs share those minutes.
+  7. (C) A banned account is told what a wrong password is told: Supabase says it is banned whatever the password was.
+  8. (C) A new sign-in ends the session it takes the place of at Supabase, and so does a gateway that says the session is over: after the answer, best effort.
+  9. (C) The staff check is limited per session and not per address, so an office behind one address can work. Every other call is limited per address as well.
+- **Tests:** unit; `e2e/` (the built Worker with the page's calls answered in the browser, 390 and 1440 px, axe, no blue, CSP); `e2e-real/` (Postgres with every migration, Supabase Auth, this portal, api-gateway and auth-security-service as real Workers; Access's published keys are a stand-in). Chromium only, and neither browser suite is in CI.
+- **Limits:** wrong codes are limited per Supabase session, with no count over an hour. Whoever has a new account's password can set up its authenticator first. Ten sign-in tries a minute that name a colleague block that colleague for the minute. With the flag off, the static files (code, words, pictures; no data) are still served, as the store portal's are.
+- **Review:** one independent Fable pass, general and security together: nothing Critical or High; three Medium, nine Low. Fixed: any 401 from Supabase counted as signed out; our own limit was told as Supabase's silence; the per-address limit could sign an office out; an idle tab dropped its page while another was in use; a banned account was told to try again in a minute; sessions left live at Supabase; six guards had no test; these documents were missing. Written down, not changed: the limits above.
+- **Files:** apps/admin-portal; docs/AUTH.md, docs/ENV.md and docs/THREAT_MODEL.md under D-052; docs/PENDING.md.
+- **Status:** built, off, not deployed. What staging needs and four questions for the owner: docs/PENDING.md, "The staff portal (D-247)".
 
 ### D-248 A store owner's bank set-up link works, behind a switch (wallet) (2026-12-24)
 
@@ -3070,6 +3106,24 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** apps/vendor-portal; docs/PENDING.md; docs/AUTH.md, docs/THREAT_MODEL.md and docs/ENV.md under D-052. No contract, service, migration, dependency or money change.
 - **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
 - **Status:** Built (branch `claude/vendor-portal-step-up`).
+
+### D-250 Ready for pickup, and no driver to be had (agent-orchestrator) (2026-12-31)
+
+- **Owner (items 29 to 34, "yes to all six open questions", 2026-12-24):** when no courier can be had, the customer chooses: pick the order up, or cancel with everything refunded. The contract is D-241. And a customer who picks up hears that the order is ready, with the code.
+- **This change:** agent-orchestrator only, behind `PICKUP_READY_ENABLED` (off; on for staging). `order.ready` for a pickup is texted with the store's address, the end of the hold and the pickup code. `delivery.no_courier` is texted as an offer with two buttons, and its answer goes to order-booking-service's `chooseOverCapOption`, which alone changes the order and its money.
+- **Readings (Claude):**
+  1. (C) The code is in that one text and nowhere else: never a log, the conversation's storage, the model's history or a dead-letter queue. One text per readiness (the order and its `readyAt`), so an order ready again later is told again.
+  2. (C) Our code reads the answer, never the model: a button, or the whole message in plain English or French, straight after the offer. Once anything else was said, by the customer or by us, words must name the order. An answer that is not clear is asked about once more, and only while order-booking-service says the order still waits.
+  3. (C) While a person on our team has the conversation, only the button or words that name the order answer: "yes cancel it" may be meant for that person.
+  4. (C) An opt-out closes the offer and withdraws a waiting summary, whatever the flag. The agent cancels nothing: order-booking-service does, on the same event (D-112, unchanged).
+  5. (C) An offer belongs to the person it was texted to. If the number changes hands it is neither answered nor named.
+  6. (C) The refund reason `no_courier` says nothing by itself (the cancellation's text covers it); `no_courier_pickup` is told, since that order goes on.
+- **Before real customers:** order-booking-service publishes `delivery.no_courier` last, after it takes this answer, sends a fresh `order.ready` after "pickup" (a new `readyAt`, `fulfilment: "pickup"`, the code) and cancels on an opt-out; and the text gets a one-tap link, since by SMS a lone "Cancel" is an opt-out word (as D-111 item 2). Until then nothing publishes the offer's event; the ready text works now.
+- **Unchanged:** the money, the PIN, order states, the contract, the limits on answers.
+- **Tests:** unit (`no-courier`, `pickup-ready`, `vault`; 482 in all) and integration on real bindings; fifteen of the rules above broken on purpose, each caught. Not run: the 14 integration tests that need Telnyx or Stripe test keys.
+- **Review:** one independent pass, general and security together (Fable). Fixed: two High ("cancel it" about something else could cancel the offer's order, after a change of subject and during a handoff), one Medium (an opt-out made the agent cancel, against D-112) and five Low. Two Medium are requirements on order-booking-service and the link above (docs/PENDING.md).
+- **Files:** services/agent-orchestrator, docs/ENV.md (D-052) and these docs. No contract, migration or dependency.
+- **Status:** built; not yet on staging.
 
 ### D-251 One emailed code per tap (2026-12-31)
 
@@ -3184,6 +3238,26 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
 
+### D-259 The bank page says where the set-up stands (vendor portal) (2026-12-26)
+
+- **Owner:** "Do all those things you said for me" (2026-12-25, UTC), a yes to the read-only `getPayoutSetup` (D-256) and so to the page that shows it (docs/PENDING.md, "The bank page").
+- **Decision:** the bank page and Get started's step 4 say where the set-up stands, from `getPayoutSetup` alone. Coming back from Stripe proves nothing, and only `ready` is ever called set up.
+- **Readings (Claude):**
+  1. (C) An answer that cannot be read whole (an unknown word, a deadline that is not a UTC time) is `unknown`. So is no answer within ten seconds (after which nothing more is asked in its name), a 429 or a 5xx. A 403 other than the Worker's `OWNER_ONLY` leaves the card as it was before this method.
+  2. (C) Asked once when a page opens and once a press of "Check again", with no timer. A page the browser kept and shows again (Back from Stripe) counts as opened, because what it said may be over; a check still on its way from before is not listened to.
+  3. (C) While "Check again" is on its way the button is busy and the card stays; the page's loading state is for the first answer only. If the answer is another one, its title takes the focus, so it is read out; the same answer leaves the focus on the button and is said to a screen reader.
+  4. (C) Step 4's own page keeps only the first press. Once anything is begun it gives way to the bank page, so the words live in one place.
+  5. (C) `in_review`, for a store that is not open yet: "Back to Get started" is the lime step, with "Check again" and "Open Stripe again" quieter. For an open store nothing is lime. The same for `ready`.
+  6. (C) `blocked`: "Write to support" is the lime step and nothing leads to Stripe.
+  7. (C) The deadline is shown as the store's own day, "before January 14, 2027", because Stripe's hour can be early that day. When the store's time zone is not known (an applicant whose session does not carry the store yet), no date is shown rather than one that may be a day off.
+  8. (C) Get started asks for the owner of a store in `applied` or `under_review` only (step 4 and the bank page also ask for an applicant, renewing the session once if it does not carry the store yet). An applicant whose session does not carry the store is not asked for: opening Stripe renews that session, so such a store has not begun from this browser. If they began on another device, step 4 is marked once the session renews.
+  9. (C) Step 4 marked while the page shows keeps its line and the room of its button, so nothing moves; someone standing on that button goes on from its step. The next visit shows the short row.
+  10. (C) A setup step still loading has the setup bar, so "Sign out" is there while it waits (D-206).
+- **Tests:** unit (the reading against the contract's own words, the asking, each state's words and buttons in both languages, the step-4 rule, the Worker's two routes); `e2e/payouts.spec.ts` (every state in English and French at 390 and 1440 px with axe, no blue and the CSP; one request per opening and per press and none after ten seconds; slow, lost and refused answers; nothing moves on Get started); `e2e-real/payout-setup.spec.ts` (the real wallet: `not_started` with no account, `unknown` with one, a manager refused).
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High; 1 Medium and 7 Low, all fixed: the same answer was silent to a screen reader; an ask given up on could go on; a check from before the trip to Stripe could be shown after it; `ready` beside an unreadable deadline was believed; "by" a day whose hour may be early; French "1 janvier"; focus lost on Get started; no "Sign out" on a step still loading; this entry.
+- **Files:** apps/vendor-portal; docs/ENV.md under D-052. No contract, migration, dependency or configuration change; still behind `NEXT_PUBLIC_VP_PAYOUTS_ENABLED`, off on staging.
+- **Status:** Built. Off on staging until the bank page opens (docs/PENDING.md, "The bank page").
+
 ### D-260 The store portal says when Cloudflare wants a tick, and stops waiting for silence (vendor portal) (2026-12-26)
 
 - **Owner:** the store portal's sign-in "just keeps loading" on their iPhone (2026-12-26).
@@ -3210,3 +3284,24 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Readings applied:** ws reaches the repository only through miniflare, under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin: tools that build and test. Next.js, Playwright and Vite carry their own bundled copies, which no pin reaches and the scan does not see: they serve only local development and tests, and @opennextjs/cloudflare replaces Next.js's with an empty file in what is deployed.
 - **Checked:** CI's own suites on the pull request, which run on miniflare with this ws; vendor-service's 145 tests ran on it here.
 - **Status:** Applied in `pnpm-workspace.yaml` and `pnpm-lock.yaml`. Remove the pin once miniflare pins ws 8.23.4 or later (its newest, 5.20261217.1, pins 8.23.1).
+
+### D-262 The payment and PIN pages say when Cloudflare wants a tick, and stop waiting for silence (secure pages) (2026-12-31)
+
+- **Owner:** the fault met on their iPhone in the store portal (D-260). The same fix here was due before production (docs/PENDING.md).
+- **Found:** the check runs before every call, opening the link and the PIN included. Its box stood under a spinning button or a loading screen with no words, and silence lasted 90 seconds.
+- **Decision:** as D-260. One plain line says to tick the box, the box is in view under it, and the page stops looking busy. Ticked, the same call goes on by itself. Silence ends in a message.
+- **Readings (Claude):**
+  1. (C) 20 seconds for Cloudflare's script, then 20 for its answer. The 90 seconds cover the whole check from its start, unlike the portal's, because the waiting call may hold a PIN. They are counted by the clock too: after a phone's sleep nothing old is sent and no dead box is left.
+  2. (C) A blocker or a weak connection is named as the cause only when nothing answered. A box not ticked, or a token refused, says to check the connection and try again.
+  3. (C) A press after a failure starts from nothing (`&try=2`). Each check has a widget of its own, so a late or repeated token answers no other call.
+  4. (C) The box opens under the step and its button and moves nothing in the page; the page scrolls to it. While only a loading screen shows, it takes that screen's place. It is Cloudflare's small one where 300 px do not fit, and in the page's language as the check starts.
+  5. (C) A PIN is not kept when the check fails (the portal keeps a password): the emptied field takes the focus, says why, and nothing is sent until the PIN is typed again.
+  6. (C) While asked, the focus is right before the box, or stays in it; once over, it goes back to the button, or to the form's button after Enter in a field.
+  7. (C) After paying, two looks at the order in a row that end in the check go to the screen the 20 looks end on, instead of up to 31 minutes on "This takes a few seconds".
+  8. (C) Each step's heading takes the focus as the step is drawn, not a moment later. Older than this change, found by a WebKit test that failed now and then: someone quick into the next field lost the focus to the heading, and the digits they typed went nowhere.
+- **Unchanged:** what is verified, when a token is asked for, every limit, idempotency keys, the CSP. No call is added; after paying, the page may stop asking sooner. Whoever Cloudflare does not doubt sees nothing.
+- **Tests:** unit (turnstile, run, pay, api, flow, i18n; 960 in all); `e2e/human-check.spec.ts` (320 px and 200 % zoom included) and `e2e/no-blue.spec.ts` with Cloudflare stood in for; the real box ticked through a PIN approval with Cloudflare's test key, in Chromium. CI runs the suites in WebKit and Firefox too. The two tests on the PIN reset screen give the browser passkeys where it has none (Playwright's WebKit), instead of skipping.
+- **Limits:** every call has its own check, so a doubted person may be asked more than once: opening an approve link makes three. A language switched while a box waits changes the words, not the box.
+- **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: two Medium (a PIN sent long after its press when the phone slept; up to 31 minutes of waiting after paying) and five Low (narrow pages, the box's language, words for someone offline, the focus, a token given twice). Left open: docs/PENDING.md.
+- **Files:** apps/secure-pages and these docs. No contract, migration, dependency or protected doc.
+- **Status:** Built. To confirm on the owner's iPhone after the staging deploy.

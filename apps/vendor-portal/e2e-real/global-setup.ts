@@ -440,8 +440,9 @@ export default async function setup(): Promise<() => Promise<void>> {
       ],
       [
         // Home's week (D-207): getVendorEarnings reads Postgres only. The Stripe values are made up,
-        // of the shape the Worker checks at start: a press on "Continue to Stripe" (D-255) is the one
-        // thing that asks Stripe, which knows no such key.
+        // of the shape the Worker checks at start: a press on "Continue to Stripe" (D-255), and
+        // where the set-up of a store with an account stands (D-256), are the only things that ask
+        // Stripe, which knows no such key.
         "wallet-payments-service",
         REAL_PORT + 5,
         {

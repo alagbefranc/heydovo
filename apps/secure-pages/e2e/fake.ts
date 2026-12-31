@@ -151,7 +151,12 @@ window.Stripe = function (key, options) {
       if (!window.__stripeHold) return Promise.resolve(done);
       return new Promise((resolve) => { window.__stripeRelease = () => resolve(done); });
     },
-    confirmPayment() { return Promise.resolve({ error: { type: "api_error" } }); },
+    // window.__stripePays: the card is authorised; otherwise Stripe answers with an error.
+    confirmPayment() {
+      return Promise.resolve(window.__stripePays
+        ? { paymentIntent: { status: "requires_capture" } }
+        : { error: { type: "api_error" } });
+    },
   };
 };`;
 
@@ -169,7 +174,7 @@ export async function fakeStripe(page: Page): Promise<string[]> {
 const FAKE_TURNSTILE = `
 window.turnstile = {
   render(el, o) { window.__ts = o; return "w1"; },
-  reset() {},
+  remove() {},
   execute() { const o = window.__ts; setTimeout(() => o.callback("ts-" + Math.random().toString(36).slice(2)), 0); },
 };`;
 

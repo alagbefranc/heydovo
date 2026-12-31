@@ -112,7 +112,9 @@ describe("failureState", () => {
     ["RATE_LIMITED", "slow_down"],
     ["OTP_SEND_LIMIT", "slow_down"],
     ["NETWORK", "retry"],
-    ["TURNSTILE", "retry"],
+    ["TURNSTILE", "unchecked"],
+    ["TURNSTILE_FAILED", "unchecked"],
+    ["TURNSTILE_SILENT", "check_silent"],
     ["INTERNAL_ERROR", "retry"],
     ["SOMETHING_NEW", "retry"],
   ])("%s → %s", (code, state) => {
@@ -217,12 +219,17 @@ describe("approvableAmount (the amount the PIN approves is the one shown, golden
 });
 
 describe("transient (kept on the step, same idempotency key, to try again)", () => {
-  it.each(["NETWORK", "TURNSTILE", "UNAVAILABLE", "INTERNAL_ERROR", "RATE_LIMITED"])(
-    "%s is transient",
-    (code) => {
-      expect(transient(code)).toBe(true);
-    },
-  );
+  it.each([
+    "NETWORK",
+    "TURNSTILE",
+    "TURNSTILE_SILENT",
+    "TURNSTILE_FAILED",
+    "UNAVAILABLE",
+    "INTERNAL_ERROR",
+    "RATE_LIMITED",
+  ])("%s is transient", (code) => {
+    expect(transient(code)).toBe(true);
+  });
   it.each(["LINK_USED", "LINK_EXPIRED", "ACCOUNT_FROZEN", "PIN_LOCKED", "OTP_SEND_LIMIT"])(
     "%s is final",
     (code) => {

@@ -15,12 +15,15 @@ import { BaseEnv } from "./lib/env";
  * - BOOKINGS_ENABLED (D-177): trades offered; anything but "true" hides search_services and
  *   create_booking_draft and the prompt says bookings are coming soon. Mirrors order-booking's
  *   BOOKINGS_LIFECYCLE_ENABLED: on for staging, off in production until bookings launch.
+ * - PICKUP_READY_ENABLED (D-250): the "your order is ready" text with a pickup order's code;
+ *   anything but "true" acks `order.ready` with nothing sent.
  */
 export const Config = BaseEnv.extend({
   AGENT_ENABLED: z.enum(["true", "false"]).default("false"),
   HEYDOVO_NUMBER_E164: E164,
   VAULT_ENABLED: z.enum(["true", "false"]).default("false"),
   BOOKINGS_ENABLED: z.enum(["true", "false"]).default("false"),
+  PICKUP_READY_ENABLED: z.enum(["true", "false"]).default("false"),
 });
 
 export type Config = z.output<typeof Config>;

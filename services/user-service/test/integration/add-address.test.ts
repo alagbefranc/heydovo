@@ -10,6 +10,7 @@ import { checkEnv } from "../../src/lib/env";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import type { Integration } from "./global-setup";
+import { phonesOf } from "./phones";
 
 /**
  * addAddress end to end against Postgres as `svc_user_app` (RLS), with the Worker's real store.
@@ -49,6 +50,7 @@ function handlers(place = TORONTO) {
 
 const call = () => ({ correlationId: uuidv7() });
 const key = () => `it-${uuidv7()}`;
+const phone = phonesOf("add-address");
 const ADDRESS = {
   line1: "100 Queen St W",
   city: "Toronto",
@@ -63,7 +65,7 @@ describe.skipIf(setup.skip !== undefined)(
     it("saves the first address as the default, in a served city on staging", async () => {
       const h = handlers();
       const { user } = (await h.createPending(
-        { phoneE164: `+1204555${uuidv7().replace(/\D/g, "").slice(-4)}`, idempotencyKey: key() },
+        { phoneE164: phone(), idempotencyKey: key() },
         call(),
       )) as { user: { userId: string } };
       const saved = await h.addAddress(
@@ -84,7 +86,7 @@ describe.skipIf(setup.skip !== undefined)(
         province: "ON",
       });
       const { user } = (await h.createPending(
-        { phoneE164: `+1204555${uuidv7().replace(/\D/g, "").slice(-4)}`, idempotencyKey: key() },
+        { phoneE164: phone(), idempotencyKey: key() },
         call(),
       )) as { user: { userId: string } };
       await expect(

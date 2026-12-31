@@ -15,8 +15,9 @@ import { pseudonymiserFrom } from "../../src/pseudonym";
 
 /**
  * Helpers for test/integration: every event goes through this Worker's real queue handler, with its
- * real configuration (Postgres as `svc_analytics_app`). INSPECT_DB only looks at what it stored,
- * and empties the tables between tests.
+ * real configuration (Postgres as `svc_analytics_app`), handed to it (`deliver`, which says what
+ * became of each) or through the real local queues (`send`). INSPECT_DB only looks at what it
+ * stored, and empties the tables between tests.
  */
 
 export const MINUTE = 60_000;
@@ -25,6 +26,26 @@ export const DAY = 24 * HOUR;
 
 export const INBOX = "heydovo-local-analytics-service";
 export const WALLET_LANE = `${INBOX}-from-wallet`;
+
+/** For the tests alone (vitest.integration.config.ts). */
+const bindings = env as unknown as {
+  INSPECT_DB: Hyperdrive;
+  INBOX: Queue;
+  FROM_WALLET: Queue;
+  SINK: Fetcher;
+};
+
+/** Onto the real local queue the event travels on; the Worker's own consumer takes it from there. */
+export const send = ({ queue, body }: Event) =>
+  (queue === WALLET_LANE ? bindings.FROM_WALLET : bindings.INBOX).send(body);
+
+/** What reached user-service's inbox about this person. */
+export async function answersFor(userId: string): Promise<{ data: { userId: string } }[]> {
+  const arrived = await (
+    await bindings.SINK.fetch("http://sink/")
+  ).json<{ data: { userId: string } }[]>();
+  return arrived.filter(({ data }) => data.userId === userId);
+}
 
 export interface Event {
   queue: string;
@@ -156,8 +177,7 @@ export async function sql<Row = Record<string, unknown>>(
   text: string,
   values: unknown[] = [],
 ): Promise<Row[]> {
-  const hyperdrive = (env as unknown as { INSPECT_DB: Hyperdrive }).INSPECT_DB;
-  const client = new Client({ connectionString: hyperdrive.connectionString });
+  const client = new Client({ connectionString: bindings.INSPECT_DB.connectionString });
   client.on("error", () => undefined);
   await client.connect();
   try {

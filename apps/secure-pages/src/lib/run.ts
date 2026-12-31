@@ -12,7 +12,8 @@ import { type FailureState, failureState, inlineError, transient } from "./flow"
 /**
  * `carriesPin`: the call sends a PIN. A dropped answer is then never sent again by itself (the PIN
  * would wait in a retry, and a replay could count a second wrong try or meet a link the first one
- * used): the step stays, its field empty, and asks for the PIN again (PIN_RESEND).
+ * used): the step stays, its field empty, and asks for the PIN again (PIN_RESEND, or the reason
+ * when the "are you a person?" check is what failed, D-262).
  */
 export interface RunOptions {
   carriesPin?: boolean;
@@ -20,6 +21,17 @@ export interface RunOptions {
 
 /** For a call that sends a PIN (RunOptions). */
 export const PIN_CALL: RunOptions = { carriesPin: true };
+
+/** The error that asks for the PIN again after a dropped answer: the check's own reasons, else PIN_RESEND. */
+const PIN_AGAIN: Partial<Record<FailureState, string>> = {
+  unchecked: "PIN_UNCHECKED",
+  check_silent: "PIN_CHECK_SILENT",
+};
+
+/** Whether an error asks for the PIN again (its field is empty and takes the focus). */
+export function asksPinAgain(code: string | undefined): boolean {
+  return code === "PIN_RESEND" || Object.values(PIN_AGAIN).some((again) => again === code);
+}
 
 /** The page's state a step's call reports to (from `usePage` and `useAction`). */
 export interface RunDeps {
@@ -58,7 +70,8 @@ export async function runCall<T>(
     deps.pause(failureState(code), () => {
       deps.setError("PIN_RESEND");
     });
-  else if (transient(code) && options.carriesPin === true) deps.setError("PIN_RESEND");
+  else if (transient(code) && options.carriesPin === true)
+    deps.setError(PIN_AGAIN[failureState(code)] ?? "PIN_RESEND");
   else if (transient(code)) deps.pause(failureState(code), again);
   else if (inlineError(code)) deps.setError(code);
   else deps.fail(failureState(code));

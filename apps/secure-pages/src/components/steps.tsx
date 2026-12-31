@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { newIdempotencyKey } from "../lib/api";
 import { otpPurposeFor, validOtp, validPin } from "../lib/flow";
 import type { Messages } from "../lib/i18n";
+import { asksPinAgain } from "../lib/run";
 import {
   type CheckOptions,
   assertionToJson,
@@ -39,6 +40,10 @@ export function errorText(code: string | undefined, t: Messages): string | undef
       return t.pinIncorrect;
     case "PIN_RESEND":
       return t.pinResend;
+    case "PIN_UNCHECKED":
+      return t.pinUnchecked;
+    case "PIN_CHECK_SILENT":
+      return t.pinCheckSilent;
     case "PIN_WEAK":
       return t.pinWeak;
     case "PIN_MISMATCH":
@@ -144,7 +149,7 @@ export function NewPinStep({
   const [localError, setLocalError] = useState<string | undefined>(undefined);
   // Asked for the PIN again (see PinStep): both fields are empty, so focus goes to the first.
   useEffect(() => {
-    if (serverError === "PIN_RESEND") first.current?.focus();
+    if (asksPinAgain(serverError)) first.current?.focus();
   }, [serverError]);
 
   const clear = () => {
@@ -172,7 +177,7 @@ export function NewPinStep({
   const error = localError ?? serverError;
   // "Enter your PIN again" belongs to the first field, which takes focus; other errors stay under
   // the confirmation.
-  const resend = error === "PIN_RESEND";
+  const resend = asksPinAgain(error);
   return (
     <Screen title={title} lede={lede} art="key">
       <StepForm onSubmit={submit}>
@@ -222,11 +227,12 @@ export function PinStep({
   const pin = useRef("");
   const input = useRef<HTMLInputElement>(null);
   const [localError, setLocalError] = useState<string | undefined>(undefined);
-  // Asked for the PIN again (a lost answer, a spent pass, the wait after the rate limit): the field
-  // is empty, so focus goes to it. After the "slow down" screen nothing else would hold focus.
+  // Asked for the PIN again (a lost answer, a failed "are you a person?" check, a spent pass, the
+  // wait after the rate limit): the field is empty, so focus goes to it. After the "slow down"
+  // screen nothing else would hold focus.
   // NewPinStep does the same.
   useEffect(() => {
-    if (serverError === "PIN_RESEND") input.current?.focus();
+    if (asksPinAgain(serverError)) input.current?.focus();
   }, [serverError]);
   const submit = () => {
     if (!validPin(pin.current)) {

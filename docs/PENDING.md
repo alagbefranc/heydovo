@@ -664,8 +664,12 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 20 (analytics-service; D-216, 2026-12-23)
 
-- [ ] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging, before the first deploy (32 or more random characters, used nowhere else; docs/ENV.md). Without it the service refuses to serve.
-- [ ] Claude, then: apply migration 0049, add the service to deploy-staging.yml, and bind its queues together: consumers of `heydovo-<env>-analytics-service` and `-analytics-service-from-wallet` (each `max_batch_size` 10, `max_retries` 4, dead-letter queue `heydovo-<env>-analytics-service-dlq`) and the producer `TO_USER_SERVICE`. Until then events expire in its inbox after 14 days and that history is lost.
+- [x] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging: set 2026-12-23.
+- [ ] Claude, on staging (D-245): built; **merge it only once `show max_connections` says 90** (item 29, above): the merge itself deploys it. Migration 0049 is applied and `PSEUDONYM_KEY_V1` is set. Then: the backlog of both queues falls to 0, `heydovo-staging-analytics-service-dlq` stays empty, and after the next 06:41 UTC the log has `retention_done`. Its inbox keeps an event 4 days, so older ones are lost; the wallet's lane keeps 14.
+- [ ] Claude, infra (D-245): nobody is told when an event ends in `heydovo-staging-analytics-service-dlq`, and it is gone after 4 days. The planned check of every dead-letter queue must include it.
+- [ ] Claude, catalogue-quotes-service, after that merge: the comment in `src/publisher.ts` and a line in its CLAUDE.md say analytics-service does not read its queue yet.
+- [ ] Production (D-245): analytics-service has no production block in wrangler.jsonc yet (its own secret, database and queues).
+- [ ] Claude, when admin-service gets analytics' read methods: they need database connections too, and its five are all counted (D-227, D-245). Lower `max_concurrency` or raise the cap then.
 - [x] The contract half of the reports and their events: D-221 ("The menu import and the reports" below has what is left).
 - [ ] Claude, later: handoff rate, requests completed without a person, PIN lockouts and every order over the cap need events it does not get (not asked for yet).
 - [ ] Owner: how often `PSEUDONYM_KEY` is rotated. Every 90 days (docs/ENV.md rule 7) uses its nine versions in 27 months; recommended: once a year, and at once on suspicion.
@@ -729,19 +733,63 @@ For Claude (before slice 2, the orders queue):
 
 **The sign-in check that needs a tick (D-260, 2026-12-26), what is left:**
 - [ ] Owner, once it is on staging: sign in to the store portal on the iPhone where it kept loading. Expected: straight on, or a line asking to tick a box, or within 20 seconds (at most 40 on a slow line) a message that names a blocker or a weak connection. If it is the message, turn off Safari's content blocker for the page and say so.
-- [ ] Claude, apps/secure-pages, **before production**: the same fix. Its `src/lib/turnstile.ts` was byte for byte the portal's old one, and it is wider there: the check runs before every call, the first one on opening the link and the PIN included, under one box with no words. About five files; the one-minute limits on the PIN and pay screens have to be checked against a 90-second tick.
+- [x] Claude, apps/secure-pages, before production: the same fix (D-262, 2026-12-31).
+- [ ] Owner, once D-262 is on staging: open a payment link on the iPhone. Expected: straight on, or a line asking to tick a box, or a message within 20 seconds.
+- [ ] Owner to decide (D-262): someone Cloudflare doubts may be asked up to three times while an approve link opens, since every call has its own check. Asking once per visit would change when tokens are asked for. Recommended: leave it, and look again if customers meet it.
+- [ ] Claude, secure pages with order-booking-service and agent-orchestrator (D-262, older than it): "We'll text you. We couldn't confirm this payment from here" promises a text that nothing sends for an expired link, a payment sent back, or a booking's or an extra's link. Send one, or soften the words.
+- [ ] Claude, vendor portal (from D-262's review; its file is a copy of the portal's): a tick long after the press still signs in when the phone slept, because the 90 seconds are only a timer there, and one widget serves every check. Take `src/lib/turnstile.ts` from the secure pages, keeping the portal's 90 seconds from the box.
 - [ ] Claude, vendor portal (Low, from the review; older than D-260): a check on its way when the person leaves the form by a link is not dropped. Its token may still send the form, and a sign-in then opens the code page.
 - [ ] Claude, packages/ui: disabled labels are drawn in Astryx's own `--color-text-disabled`, a slightly blue grey, across the portal; CRAFT_RULES T4 wants warm greys. Older than D-260.
 - [ ] A native speaker's look at the new French words (`askSignIn` to `askApply`, `errCaptchaSilent` in `src/lib/i18n.ts`).
 
+**Ready for pickup, and no driver to be had (D-250, 2026-12-31), what is left:**
+- [ ] Claude, order-booking-service, in this order (item 30; the contract is D-241): consume `messaging.opted_out` and cancel the order that waits for an answer (D-112), deciding what to do when the opt-out is only Telnyx refusing our own text; take the answer to "no courier" in `chooseOverCapOption`; after "pickup" send a fresh `order.ready` (a new `readyAt`, `fulfilment: "pickup"`, the code), or that customer hears nothing; use a cancel reason the agent has words for; publish `delivery.no_courier` last. Before it: the consumers of `refund.issued` are live, and the wallet knows both refund reasons.
+- [ ] Owner to decide, before real customers: by SMS a lone "Cancel" is an opt-out word at the carriers, so someone who answers the offer that way unsubscribes. Recommended: a one-tap link in the text, as for the delivery price (D-111 item 2).
+- [ ] Owner to decide: may our automatic cancellation say why ("because we could not find a driver")? Recommended: yes; a small contract addition.
+- [ ] Owner to decide: do D-026's approval amounts apply when staff cancel for "no courier"? Recommended: no.
+- [ ] Owner to decide: should what our staff text reach the conversation, so that a plain "cancel it" during a handoff can be understood? Until then the customer has to name the order or tap.
+
 **The bank page (D-255, 2026-12-24), what is left:**
 - [x] A read-only `getPayoutSetup` in packages/contracts and the wallet (the owner, 2026-12-25; D-256).
-- [ ] Claude, apps/vendor-portal: the bank page and Get started's step 4 ask `getPayoutSetup` when they open and on the way back from Stripe, once, with "Check again" and no timer; `unknown` says Stripe could not tell us just now. Add it to the Worker's `API_ROUTES`. Until then the page only says "You're back from Stripe", and step 4 stays the next step after it is finished.
+- [x] The bank page and Get started's step 4 ask `getPayoutSetup` when they open, with "Check again" and no timer (D-259).
+- [ ] Claude, on staging once it is open: finish a test account at Stripe and see `in_review`, then `ready`, on the bank page, and step 4 marked on Get started. No suite here can: Stripe's key is made up in the real one.
+- [ ] Claude, vendor portal (Low): step 1's screen for the three parts still says of the bank "This part opens soon" (`part_3_body` in `src/lib/i18n.ts`). Change it in the pull request that turns the bank page on.
+- [ ] Claude, vendor portal (Low): from Get started, a store that has begun at Stripe is asked about twice, once by step 4 and once by the bank page it is sent to. Linking step 4 straight to the bank page once the state is known would save the first.
 - [ ] Claude, wallet: when the pinned Stripe v2 version moves (D-256), check in the sandbox that a closed and a rejected account read `blocked`.
 - [ ] Claude, wallet (Low): when the sandbox test of the bank link fails before the row is written, the test account Stripe made is not removed.
 - [ ] To open it on staging, in this order: the wallet can read the owner's email (vendor-service's Supabase key, pull requests 181 and 182), the wrong-codes question above, then one change with `PAYOUT_SETUP_ENABLED` `"true"` in the wallet's staging block and `NEXT_PUBLIC_VP_PAYOUTS_ENABLED: "true"` in deploy-staging.yml (`test/wrangler-config.test.ts` holds them equal).
 - [ ] Claude, on staging once it is open: to Stripe's real page and back in Safari on an iPhone, in both languages, and twice within half a minute.
-- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp` in `src/lib/i18n.ts`).
+- [ ] A native speaker's look at the new French words (`bankTitle` to `errPayoutsHelp`, and `payoutsNeedsTitle` to `payoutsSupport` from D-259, in `src/lib/i18n.ts`).
+
+### The staff portal (D-247, 2026-12-31)
+
+The sign-in and an empty shell are built (apps/admin-portal), off and not deployed.
+
+For the owner, before it can go on staging:
+
+- [ ] The Google account with 2-Step Verification, and Google as a login method in Cloudflare Zero Trust: "Admin sign-in" at the top of this file.
+- [ ] The staff accounts in staging Supabase with confirmed emails, `STAFF_ROLES`, and the staff-records workflow (plan, then apply): "Staging logins and staff" at the top of this file. The same email in all three places, and in the `ADMIN_EMAILS` secret.
+- [ ] **Set up the authenticator in the same sitting as you make each account.** Until it is set up, whoever has the password can set up their own first, and the person is then locked out.
+- [ ] Cloudflare dashboard → Turnstile → the staging widget: add the admin portal's address to its hostnames.
+
+For Claude, after those:
+
+- [ ] The Access application in Terraform (`access_google_idp_id`), and its team domain and audience in api-gateway's staging configuration (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`).
+- [ ] The three limits (`AP_AUTH_IP_LIMIT` 30, `AP_AUTH_ACCOUNT_LIMIT` 10, `AP_AUTH_CODE_LIMIT` 5, each a minute) and the admin host in infra/bindings/allow-list.json, and a staging block in apps/admin-portal/wrangler.jsonc.
+- [ ] `ALLOWED_ORIGINS`: api-gateway's staging value already names the admin portal's address. Check that it is the one used.
+- [ ] A deploy job with the flag on and a smoke check that a request without Access is refused. The address is added only once Access stands in front of it.
+
+Questions for the owner:
+
+- [ ] Count a staff member's wrong codes over an hour, as the store portal does for people already signed in (D-257)? Today it is five a minute for each sign-in, with no longer count. Recommended: yes. It needs a count kept on the server.
+- [ ] A contract method `getMyAccess` that says who is signed in and in which role, so the menu shows each person only their pages? Recommended: yes, before the first page that not every role may open.
+- [ ] Whoever has a new account's password can set up its authenticator first. Accept it for the pilot? Recommended: yes, with the same-sitting rule above.
+- [ ] A lost authenticator is reset by hand in the Supabase dashboard. Accept it for the pilot? Recommended: yes.
+
+Left open:
+
+- [ ] Claude: the portal's two browser suites run in Chromium only and are not in CI. Try the sign-in once in Safari on staging.
+- [ ] Claude, Low: when Supabase refuses to renew a session because its refresh token was used somewhere else, the portal signs that browser out but does not end the session at Supabase. Whoever used the token still needs the person's own Google sign-in to get in.
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

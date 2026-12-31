@@ -27,6 +27,7 @@ export { ConversationDO } from "./conversation";
  *   dead-letter queue and never acted on;
  * - `message.received` → the sender's ConversationDO;
  * - `user.closed` → erasure (src/privacy.ts), whatever the flag;
+ * - `messaging.opted_out` → closes any "no courier" offer open then (src/offers.ts; D-112);
  * - order.*, booking.*, delivery.*, refund.issued and payment.failed → a templated update
  *   (src/updates.ts); pin.locked and pin.reset → a notice to the person (src/notices.ts);
  * - `user.verified` → the Vault offer after sign-up (src/vault.ts; D-158 item 1, behind
@@ -37,6 +38,7 @@ export { ConversationDO } from "./conversation";
  */
 
 const MessageReceived = envelopeFor(EVENTS["message.received"]);
+const OptedOut = envelopeFor(EVENTS["messaging.opted_out"]);
 
 export default {
   fetch(request, env): Response {
@@ -66,6 +68,7 @@ export default {
     try {
       config = loadEnv(Config, env, log);
     } catch {
+      for (const message of batch.messages) if (keepsACode(message, log)) message.ack();
       batch.retryAll({ delaySeconds: 30 });
       return;
     }
@@ -85,7 +88,8 @@ export default {
               queue: batch.queue.slice(0, 80),
               type: typeof type === "string" ? type.slice(0, 60) : "none",
             });
-            message.retry({ delaySeconds: 30 });
+            if (type === "order.ready") message.ack();
+            else message.retry({ delaySeconds: 30 });
             return;
           }
           if (type === "user.closed") {
@@ -120,6 +124,10 @@ export default {
             await handleReceived(message, env, config, logFor, log);
             return;
           }
+          if (type === "messaging.opted_out") {
+            await handleOptedOut(message, env, config, logFor, log);
+            return;
+          }
           // Not ours to act on yet (PLAN-step16.md: the events still to handle): never retried.
           log.info("event_ignored", {
             type: typeof type === "string" ? type.slice(0, 60) : "none",
@@ -127,6 +135,10 @@ export default {
           message.ack();
         } catch (error) {
           log.error("event_failed", { errorType: error instanceof Error ? error.name : "unknown" });
+          if (keepsACode(message, log)) {
+            message.ack();
+            return;
+          }
           if (message.attempts >= 5) {
             // max_retries is 4: this retry sends it to the dead-letter queue.
             log.error("event_dead_lettered", {
@@ -162,6 +174,21 @@ export default {
 
 type QueueMessage = Message;
 
+/**
+ * An `order.ready` on its last try (max_retries is 4): its next retry would put it in our
+ * dead-letter queue, which keeps it, and it carries a pickup code (docs/ALGORITHMS.md §16: never
+ * stored). It is dropped instead, and ops is told which order, whose customer has no code.
+ */
+function keepsACode(message: QueueMessage, log: Logger): boolean {
+  if ((message.body as { type?: unknown } | null)?.type !== "order.ready") return false;
+  if (message.attempts < 5) return false;
+  const event = parseUpdate(message.body);
+  log.error("pickup_ready_dropped", {
+    orderId: event === undefined || "invalid" in event ? "unknown" : event.refId,
+  });
+  return true;
+}
+
 async function handleReceived(
   message: QueueMessage,
   env: Env,
@@ -176,7 +203,7 @@ async function handleReceived(
     message.ack();
     return;
   }
-  const { data, correlationId } = parsed.data;
+  const { data, correlationId, occurredAt } = parsed.data;
   const mlog = logFor(correlationId);
   if (config.AGENT_ENABLED !== "true") {
     mlog.info("agent_disabled");
@@ -198,9 +225,40 @@ async function handleReceived(
       type: data.type,
       textRedacted: data.textRedacted,
       redactions: data.redactions,
+      at: Date.parse(occurredAt),
       ...(data.buttonId === undefined ? {} : { buttonId: data.buttonId }),
     },
   });
+  message.ack();
+}
+
+/**
+ * An opt-out (STOP, a lone CANCEL and the rest, src/keywords.ts in messaging-gateway) reaches us only
+ * as this event, never as a message. Telnyx's one reply tells the customer that any order waiting
+ * for their answer is cancelled (D-060, D-111), so nothing said later may answer one: the
+ * ConversationDO closes its open offers and withdraws a waiting summary, whatever
+ * PICKUP_READY_ENABLED says. order-booking cancels the order, on the same event (D-112). Nothing is
+ * texted. The agent off, or an event that breaks its contract: acked.
+ */
+async function handleOptedOut(
+  message: QueueMessage,
+  env: Env,
+  config: Config,
+  logFor: (correlationId: string) => Logger,
+  log: Logger,
+): Promise<void> {
+  const parsed = OptedOut.safeParse(message.body);
+  if (!parsed.success) {
+    log.warn("event_invalid", { fields: parsed.error.issues.map((i) => i.path.join(".")) });
+    message.ack();
+    return;
+  }
+  const { correlationId, occurredAt, data } = parsed.data;
+  if (config.AGENT_ENABLED === "true") {
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(data.phoneE164));
+    const out = await stub.optedOut({ occurredAt });
+    logFor(correlationId).info("opted_out", { outcome: out });
+  }
   message.ack();
 }
 
@@ -240,6 +298,17 @@ async function handleUpdate(
       message.ack();
       return;
     }
+  }
+  if (
+    (event.type === "order.ready" &&
+      (config.PICKUP_READY_ENABLED !== "true" || event.data["fulfilment"] !== "pickup")) ||
+    (event.type === "delivery.no_courier" && config.PICKUP_READY_ENABLED !== "true")
+  ) {
+    // A delivery order's customer hears of its driver's pick-up instead (delivery.picked_up). The
+    // "no courier" offer needs the ready text: whoever answers "pickup" gets their code in it.
+    log.info("update_not_told", { type: event.type });
+    message.ack();
+    return;
   }
   const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
   const route = await db.transaction((tx) => routeFor(tx, event.refId));

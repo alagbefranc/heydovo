@@ -1278,6 +1278,41 @@ test("unfreeze: a wrong PIN spent the pass, so the check runs again before the n
   ]);
 });
 
+test("a new step has the focus as it is drawn, so digits typed at once are not lost", async ({
+  page,
+}) => {
+  // Read right after each change to the page, before the browser does anything else.
+  await page.addInitScript(() => {
+    const steps: [string, boolean][] = [];
+    Object.assign(window, { __steps: steps });
+    let last = "";
+    new MutationObserver(() => {
+      const heading = document.querySelector("h1");
+      const title = heading?.textContent ?? "";
+      if (title === last) return;
+      last = title;
+      steps.push([title, document.activeElement === heading]);
+    }).observe(document, { childList: true, characterData: true, subtree: true });
+  });
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("unfreeze"),
+    ...CODE_ROUTES,
+    ...EMAIL_PASS_ROUTES,
+  });
+  await page.goto(PAGE);
+  await passCode(page);
+  await passEmailCheck(page);
+  await expect(page.getByLabel(en.pinLabel, { exact: true })).toBeVisible();
+  const steps = await page.evaluate(
+    () => (window as { __steps?: [string, boolean][] }).__steps ?? [],
+  );
+  expect(steps.slice(-3)).toEqual([
+    [en.unfreezeTitle, true],
+    [en.emailCodeTitle, true],
+    [en.unfreezeTitle, true],
+  ]);
+});
+
 test.describe("factor page: a spent pass", () => {
   test("a PIN sent again after a dropped answer, whose pass was spent, goes back to the check, then adds", async ({
     page,
