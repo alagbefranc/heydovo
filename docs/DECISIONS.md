@@ -3025,6 +3025,21 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the whole application was written as the system, past the store's own database rules; a hold placed while the files went did not keep the rows; this entry was missing. Accepted: a sign-in write that times out and lands later is put right at the next `apply`.
 - **Status:** applied. Left open: docs/PENDING.md "Step 9", under "D-244".
 
+### D-245 analytics-service on staging (2026-12-24)
+
+- **Owner (item 29, "yes to all six open questions", 2026-12-24):** a bigger staging database. analytics-service's deploy waited for it (D-227).
+- **Built:** deploy-staging.yml deploys the service after the binding check; it reads its inbox and the wallet's private lane and sends one event, `privacy.erasure_completed`, to user-service. It has no route and sends nothing to a person. No migration, no contract change.
+- **Order:** the database first (`show max_connections` says 90), then the merge, which deploys it.
+- **Readings (Claude):**
+  1. (C) A failure that is not the message's own (the database, a missing key) waits 30 s, 2.5 min, 12.5 min, then 1 h, as in D-211 and D-236. Every wait was 30 s before, so a short outage would have sent events, erasures included, to the dead-letter queue.
+  2. (C) A message it refuses keeps its 30 s wait: in one deploy run a sender can be new a few minutes before this service is.
+  3. (C) At most two batches at once per queue: with the daily job that is the five connections of D-227. A test adds them up.
+  4. (C) The deploy step stops when the Worker does not hold its key: without it everything waiting would end in the dead-letter queue after about 75 minutes.
+  5. (C) An erasure leaves one log line, a count and never who.
+- **To stop it:** pause delivery on both queues (`wrangler queues pause-delivery <queue>`). No flag, and reverting the change does not stop it: a deploy never removes a queue's consumer.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the merge deploys at once, and nothing said or checked what must be true first (4, and the order above); this entry and the open items were missing; an erasure left no line of its own, though docs/THREAT_MODEL.md says each one does (5).
+- **Status:** built. Open: docs/PENDING.md "Step 20".
+
 ### D-246 What a customer writes to a person on our team is kept (2026-12-24)
 
 - **Question:** while a person has the conversation, agent-orchestrator dropped what the customer wrote, so nobody on staff could ever read it (the staff portal's plan, step 19).
