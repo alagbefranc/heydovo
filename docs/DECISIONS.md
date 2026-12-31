@@ -3081,6 +3081,7 @@ each service's name, how many events wait and since when, and emails staff when 
   3. (C) On a phone, one button writes START to Dovo's number, which is printed on every device. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
   4. (C) The page says what the owner decided STOP does (D-060, D-111), and the code does not do two parts of it yet: nothing cancels an order waiting for an answer, and off SMS and iMessage only low-priority messages are refused. Both are launch claims (`stop-is-everything`, `stop-cancels-waiting` in `src/config/launch.ts`), so a production build fails until they are true.
 - **Docs aligned (D-052):** docs/CONVERSATION.md §7 rule 10, with D-111 and D-114.
+- **Tests:** unit (the words of both languages, the number on every device, START alone behind the button, the two claims); the browser suite's legal and no-blue files with axe in Chromium at 390 and 1440 px. CI has no job for the website's browser suite yet (docs/PENDING.md, "Step 4"), so WebKit and Firefox did not run.
 - **Review:** one independent pass (Fable). Fixed: the two claims above, the number missing on a computer, three French wordings, the rule in CONVERSATION.md.
 - **Status:** built. The French waits for a native speaker, like the rest of the site.
 
