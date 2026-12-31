@@ -14,6 +14,7 @@ import {
   pass,
   view,
 } from "./fake";
+import { fakeTurnstile } from "./fake-turnstile";
 
 /**
  * No blue anywhere (D-178): no rendered element computes to a blue, the focus ring included (the
@@ -102,6 +103,23 @@ test.describe("no blue (D-178)", () => {
       await expectNoBlueWhileTabbing(page);
     });
   }
+
+  test("Cloudflare's box asked for, on opening the link and over the PIN (D-262)", async ({
+    page,
+  }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("vault"),
+    });
+    const cloudflare = await fakeTurnstile(page, "ask");
+    await page.goto(PAGE);
+    await expect(page.getByText(en.checkAsk)).toBeVisible();
+    await expectNoBlueWhileTabbing(page);
+    await cloudflare.box.click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.vaultOpenButton }).click();
+    await expect(page.getByText(en.checkAsk)).toBeVisible();
+    await expectNoBlueWhileTabbing(page);
+  });
 
   test("the final price's decline confirm: no blue, its focus ring included", async ({ page }) => {
     await fakeServices(page, {

@@ -56,6 +56,8 @@ const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]
   blocked: ["blockedTitle", "blockedBody"],
   slow_down: ["slowDownTitle", "slowDownBody"],
   retry: ["retryTitle", "retryBody"],
+  unchecked: ["uncheckedTitle", "uncheckedBody"],
+  check_silent: ["uncheckedTitle", "checkSilentBody"],
   vault_closed: ["vaultClosedTitle", "vaultClosedBody"],
 };
 
@@ -71,6 +73,8 @@ const STATE_ART: Readonly<Record<FailureState, SketchName>> = {
   blocked: "closed",
   slow_down: "hourglass",
   retry: "unplugged",
+  unchecked: "unplugged",
+  check_silent: "unplugged",
   vault_closed: "wallet",
 };
 
