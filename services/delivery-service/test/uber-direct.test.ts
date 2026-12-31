@@ -308,6 +308,133 @@ describe("Uber Direct adapter", () => {
     await expect(dropped.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
   });
 
+  /** Create Delivery's 400 as Uber's OpenAPI (Direct API 1.0.1) writes it: the field, then why. */
+  const invalid = (metadata: unknown, status = 400, code = "invalid_params") =>
+    Response.json(
+      { code, message: "The parameters of your request were invalid.", kind: "error", metadata },
+      { status },
+    );
+  const DROPOFF_PHONE = { dropoff_phone_number: "dropoff phone number is not valid." };
+  const PICKUP_PHONE = { pickup_phone_number: "pickup phone number is not valid." };
+
+  it("the customer's phone number, not taken by Uber, is a refusal of this request", async () => {
+    for (const metadata of [
+      DROPOFF_PHONE,
+      { dropoff_phone_number: "Dropoff phone number is not valid" },
+    ]) {
+      const t = setup(() => invalid(metadata));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(ProviderRefusal);
+      expect(failure).toMatchObject({ kind: "request_refused", fields: ["dropoff_phone"] });
+      expect(String(failure)).not.toMatch(/not valid|\+1204/);
+    }
+  });
+
+  it("the store's is not: it would end every order of that store at our cost, and its number can be put right", async () => {
+    for (const [metadata, fields] of [
+      [PICKUP_PHONE, ["pickup_phone"]],
+      [{ ...PICKUP_PHONE, ...DROPOFF_PHONE }, ["pickup_phone", "dropoff_phone"]],
+    ] as const) {
+      const t = setup(() => invalid(metadata));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure).toMatchObject({ kind: "rejected", fields });
+    }
+  });
+
+  it("a complaint under any other name counts, whatever the name", async () => {
+    for (const name of ["__proto__", "constructor", "toString"]) {
+      const body = `{"code":"invalid_params","metadata":{"dropoff_phone_number":"dropoff phone number is not valid.","${name}":"address is not valid."}}`;
+      const t = setup(() => new Response(body, { status: 400 }));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, name).toMatchObject({ kind: "rejected", fields: [] });
+    }
+  });
+
+  it("every other documented no to a Create stays `rejected`: our fault, the account's, or not certain", async () => {
+    for (const [status, code] of [
+      // The time or the quote we sent.
+      [400, "pickup_window_too_small"],
+      [400, "dropoff_deadline_too_early"],
+      [400, "dropoff_deadline_before_pickup_deadline"],
+      [400, "dropoff_ready_after_pickup_deadline"],
+      [400, "pickup_ready_too_early"],
+      [400, "pickup_deadline_too_early"],
+      [400, "pickup_ready_too_late"],
+      [400, "mismatched_price_quote"],
+      // The account: no billing, unpaid, blocked, unknown, limited, a refused token.
+      [400, "missing_payment"],
+      [400, "not_allowed"],
+      [400, "customer_limited"],
+      [401, "unauthorized"],
+      [402, "customer_suspended"],
+      [403, "customer_blocked"],
+      [404, "customer_not_found"],
+    ] as const) {
+      const t = setup(() => invalid(DROPOFF_PHONE, status, code));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, code).toMatchObject({ kind: "rejected", fields: [] });
+    }
+  });
+
+  it("a 400 that says a courier may be booked already is an unknown outcome for a Create, a no for a quote", async () => {
+    for (const code of ["used_quote", "request_timeout"]) {
+      const t = setup(() => error(400, code));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, code).toBeInstanceOf(Error);
+      expect(failure, code).not.toBeInstanceOf(ProviderRefusal);
+      // A quote books nothing.
+      const q = setup(() => error(400, code));
+      await expect(q.adapter.quote(quoteRequest)).rejects.toMatchObject({ kind: "rejected" });
+    }
+  });
+
+  it("invalid_params is a refusal of this request only for a phone number alone, in Uber's documented words", async () => {
+    for (const metadata of [
+      undefined,
+      null,
+      {},
+      "dropoff phone number is not valid.",
+      ["dropoff phone number is not valid."],
+      // Our own mistake: a field we did not send, or sent wrong.
+      { dropoff_phone_number: "This field is required." },
+      { address: "This field is required." },
+      { ...DROPOFF_PHONE, address: "This field is required." },
+      { dropoff_phone_number: "pickup phone number is not valid." },
+      { dropoff_phone_number: { text: "dropoff phone number is not valid." } },
+      { param_details: "dropoff phone number is not valid." },
+      // Uber took these addresses at the quote; its geocoder failing now is an outage.
+      { param_details: "unable to resolve provided address through geocoding" },
+      { param_details: "cannot determine pickup address" },
+      { param_details: "Pickup Address and provided Long/Lat distance too far" },
+      { param_details: "No geocoding result found" },
+      { param_details: "invalid pickup location" },
+      { param_details: "delivery location changed" },
+      { param_details: "Invalid restaurant gateway request" },
+      { param_details: "The provided fields cannot be updated in the current job state." },
+      { param_details: "The dropoff ready time needs to be at least 10 minutes from now." },
+      { dropoff_phone_number: "dropoff phone number is not valid. Your account is on hold." },
+      { something_new: "not valid" },
+      { constructor: "dropoff phone number is not valid." },
+    ]) {
+      const t = setup(() => invalid(metadata));
+      const failure = await t.adapter.create(createRequest).catch((e: unknown) => e);
+      expect(failure, JSON.stringify(metadata)).toMatchObject({ kind: "rejected", fields: [] });
+    }
+  });
+
+  it("a phone refusal under any status but 400 is not believed: as today for each", async () => {
+    for (const status of [401, 402, 403, 404, 422]) {
+      const t = setup(() => invalid(DROPOFF_PHONE, status));
+      await expect(t.adapter.create(createRequest)).rejects.toMatchObject({ kind: "rejected" });
+    }
+    const limited = setup(() => invalid(DROPOFF_PHONE, 429));
+    await expect(limited.adapter.create(createRequest)).rejects.toMatchObject({ kind: "not_sent" });
+    for (const status of [408, 409, 500, 503]) {
+      const t = setup(() => invalid(DROPOFF_PHONE, status));
+      await expect(t.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
+    }
+  });
+
   it("a Create that never reached Uber (no token, a 429, the breaker open) is a refusal: not_sent", async () => {
     const noToken = [
       () => error(500, "internal"),

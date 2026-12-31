@@ -181,6 +181,7 @@ const isUniqueViolation = (error: unknown) =>
 const REFUSED_AS = {
   no_coverage: "NO_COVERAGE",
   quote_expired: "QUOTE_EXPIRED",
+  request_refused: "COURIER_REFUSED",
   not_cancellable: "UNAVAILABLE",
   rejected: "UNAVAILABLE",
   not_sent: "UNAVAILABLE",
@@ -197,8 +198,9 @@ const REFUSED_AS = {
  *    same delivery id, which is the provider's idempotency key: never a second courier.
  *    A retry touches the row (`updated_at`) under its lock; one it finds freed is reserved afresh.
  * 2. Create at the provider. On a first attempt a definite refusal frees the order (`refused`),
- *    and answers NO_COVERAGE, QUOTE_EXPIRED or UNAVAILABLE (any other 4xx, or a request that
- *    never reached the provider: no token, a 429, the breaker open); not when another call with
+ *    and answers NO_COVERAGE, QUOTE_EXPIRED, COURIER_REFUSED (the provider does not take this very
+ *    request, D-241) or UNAVAILABLE (any other 4xx, or a request that never reached the provider:
+ *    no token, a 429, the breaker open), logged `book_refused`; not when another call with
  *    the same key took the row up since, whose Create may be booking a courier: the row stays
  *    reserved and answers UNAVAILABLE (`book_unresolved`). After an unknown
  *    outcome a refusal is not trusted (the first try may have booked a courier): the row stays
@@ -333,7 +335,17 @@ export async function book(
       await tx.saveDelivery(current);
       return true;
     }, "write");
-    if (freed) throw refuse(REFUSED_AS[error.kind]);
+    if (freed) {
+      // Our words for what was refused, never the provider's nor the value. A store's number the
+      // provider does not take stops all of that store's deliveries: an error, for staff.
+      log[error.fields.includes("pickup_phone") ? "error" : "warn"]("book_refused", {
+        provider: q.provider,
+        kind: error.kind,
+        fields: error.fields,
+        deliveryId: row.id,
+      });
+      throw refuse(REFUSED_AS[error.kind]);
+    }
     // Another call took the row up meanwhile: our "no" says nothing about its courier.
     log.warn("book_unresolved", { provider: q.provider, kind: error.kind });
     throw refuse("UNAVAILABLE");
