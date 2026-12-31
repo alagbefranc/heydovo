@@ -304,7 +304,10 @@ export default {
     await publishNow(env);
   },
 
-  /** Every minute: embeddings, quote expiry, then the outbox; daily: retention (src/jobs.ts). */
+  /**
+   * Every minute: quote and import expiry, embeddings, then the outbox; daily: retention
+   * (src/jobs.ts).
+   */
   async scheduled(controller, env): Promise<void> {
     const handlers = handlersFor(env);
     if (controller.cron === MINUTE_CRON) {

@@ -19,7 +19,8 @@ export type Vendors = RpcClient<
 /**
  * The search embedding provider (§2). `model` names the vectors it makes; a query is compared
  * only with vectors of the same model and size. Throws when it cannot answer: search then falls
- * back to full text and the job tries again later.
+ * back to full text and the job tries again later. It must answer or throw well within 10 minutes,
+ * the job's first retry (src/db.ts JOBS_CLAIM_SQL): later, another run would pay for it again.
  */
 export interface Embedder {
   readonly model: string;

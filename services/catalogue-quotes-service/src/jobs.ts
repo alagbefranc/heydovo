@@ -21,8 +21,7 @@ const DAY = 86_400_000;
 export const EMBED_TRIES = 5;
 /**
  * Listings a run, one after another. Each is taken just before its own call, so a slow run holds
- * none it has not reached. An embedder's own timeout must stay under the first retry (10 minutes),
- * or another run takes the listing while its call is still out.
+ * none it has not reached.
  */
 const BATCH = 20;
 /**
