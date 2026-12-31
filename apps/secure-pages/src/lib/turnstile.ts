@@ -1,9 +1,10 @@
 import { TURNSTILE_SCRIPT } from "./security-headers";
 
 /**
- * Turnstile on every call (docs/SECURITY.md rule 4; every secure-page route asks for a token): one
- * widget in `execute` mode, run once per call, so each request carries a fresh single-use token.
- * `interaction-only` keeps it invisible unless Cloudflare needs the person to tick a box.
+ * Turnstile on every call (docs/SECURITY.md rule 4; every secure-page route asks for a token): a
+ * widget of its own for each call, so each request carries a fresh single-use token.
+ * `interaction-only` keeps it invisible unless Cloudflare needs the person to tick a box: `onAsk`
+ * then says so, and the page has to (D-260, D-262), or it only looks as if it keeps loading.
  */
 
 export interface WidgetOptions {
@@ -11,16 +12,23 @@ export interface WidgetOptions {
   execution: "execute";
   appearance: "interaction-only";
   language: string;
+  /** Normal is 300 by 65 px, compact 150 by 140. */
+  size: "normal" | "compact";
   callback: (token: string) => void;
   "error-callback": () => void;
   "expired-callback": () => void;
   "timeout-callback": () => void;
+  /** Before the box shows for the person to tick, and once it has been ticked. */
+  "before-interactive-callback": () => void;
+  "after-interactive-callback": () => void;
+  /** This browser cannot run the check at all. */
+  "unsupported-callback": () => void;
 }
 
 export interface TurnstileApi {
   render(container: HTMLElement, options: WidgetOptions): string | undefined;
   execute(widgetId: string): void;
-  reset(widgetId: string): void;
+  remove(widgetId: string): void;
 }
 
 declare global {
@@ -29,114 +37,186 @@ declare global {
   }
 }
 
-let scriptPromise: Promise<TurnstileApi> | undefined;
+/**
+ * Cloudflare never answered: its script did not come, or its check went silent. A content or ad
+ * blocker does this (a blocked check says nothing at all), and so does a lost connection.
+ */
+export class TurnstileSilent extends Error {}
+
+/**
+ * How long the script, and then the check, may take while nobody is asked for anything. The real
+ * check, script and all, took 10 seconds at 400 kbps on a phone six times slower than this machine.
+ */
+const SILENT_MS = 20_000;
+
+/**
+ * How long one check may take in all, the script and the person's tick included: long enough to
+ * notice the box and tick it, and no longer than before D-262, since the call waiting for the check
+ * may hold a PIN. By the clock too, not only by a timer: a sleeping phone's timers stand still.
+ */
+const WHOLE_MS = 90_000;
+
+/** Cloudflare's usual box is this wide. */
+const BOX_PX = 300;
+
+/** The script on its way: kept only until it has come or failed, so a failed one is fetched again. */
+let coming: Promise<TurnstileApi> | undefined;
+/** Ends that wait: whichever try brings the script, also one that was given up on, serves it. */
+let arrived: ((api: TurnstileApi) => void) | undefined;
+let failures = 0;
 
 /**
  * Loads Cloudflare's script once. A script element created by this (nonce-trusted) bundle runs
  * under 'strict-dynamic'; the CSP lists Turnstile's origin for CSP level 2 browsers.
  */
 export function loadTurnstileScript(): Promise<TurnstileApi> {
-  scriptPromise ??= new Promise<TurnstileApi>((resolve, reject) => {
-    if (window.turnstile !== undefined) {
-      resolve(window.turnstile);
-      return;
-    }
+  if (window.turnstile !== undefined) return Promise.resolve(window.turnstile);
+  coming ??= new Promise<TurnstileApi>((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = TURNSTILE_SCRIPT;
+    let over = false;
+    const done = (api: TurnstileApi | undefined, why: string): void => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      coming = arrived = undefined;
+      if (api !== undefined) {
+        resolve(api);
+        return;
+      }
+      failures += 1;
+      script.remove();
+      reject(new TurnstileSilent(why));
+    };
+    const timer = setTimeout(() => {
+      done(undefined, "Turnstile never loaded");
+    }, SILENT_MS);
+    // The browser joins a second request for the same address to a first one that still hangs, so a
+    // later try asks under its own (Cloudflare's script takes no notice of the extra word).
+    script.src =
+      failures === 0 ? TURNSTILE_SCRIPT : `${TURNSTILE_SCRIPT}&try=${String(failures + 1)}`;
     script.async = true;
     script.onload = () => {
-      if (window.turnstile === undefined) reject(new Error("Turnstile did not start"));
-      else resolve(window.turnstile);
+      if (window.turnstile !== undefined) arrived?.(window.turnstile);
+      else done(undefined, "Turnstile did not start");
     };
     script.onerror = () => {
-      scriptPromise = undefined;
-      reject(new Error("Turnstile could not load"));
+      done(undefined, "Turnstile could not load");
+    };
+    arrived = (api) => {
+      done(api, "");
     };
     document.head.appendChild(script);
   });
-  return scriptPromise;
+  return coming;
 }
 
 export interface TurnstileOptions {
   siteKey: string;
   container: HTMLElement;
-  locale: "en" | "fr";
+  /** The page's language, asked as each check starts: the first one starts before the link says it. */
+  locale: () => "en" | "fr";
+  /** Told `true` when the person has to tick the box, `false` once that is over, however it ends. */
+  onAsk?: (asked: boolean) => void;
   load?: () => Promise<TurnstileApi>;
-  /** A challenge (or the script) that never answers gives up after this long. */
-  timeoutMs?: number;
 }
 
-/** Long enough for a person to tick an interactive challenge; then the page offers "Try again". */
-const SOLVE_TIMEOUT_MS = 90_000;
+const notTicked = (): Error => new Error("Turnstile's box was not ticked");
 
 /** Returns a function that solves one challenge per call (calls are queued, one at a time). */
 export function createTurnstile({
   siteKey,
   container,
   locale,
+  onAsk,
   load = loadTurnstileScript,
-  timeoutMs = SOLVE_TIMEOUT_MS,
 }: TurnstileOptions): () => Promise<string> {
-  let widget: { api: TurnstileApi; id: string } | undefined;
-  let pending: { resolve: (t: string) => void; reject: (e: Error) => void } | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
-  const settle = (token: string | null) => {
-    const p = pending;
-    pending = undefined;
-    if (p === undefined) return;
-    if (token === null) p.reject(new Error("Turnstile challenge failed"));
-    else p.resolve(token);
-  };
-
-  const solve = async (): Promise<string> => {
+  const solve = async (called: number): Promise<string> => {
     if (siteKey === "") throw new Error("No Turnstile site key");
-    if (widget === undefined) {
-      const api = await load();
-      const id = api.render(container, {
-        sitekey: siteKey,
-        execution: "execute",
-        appearance: "interaction-only",
-        language: locale,
-        callback: (token) => {
-          settle(token);
-        },
-        "error-callback": () => {
-          settle(null);
-        },
-        "expired-callback": () => {
-          settle(null);
-        },
-        "timeout-callback": () => {
-          settle(null);
-        },
+    const began = Date.now();
+    // The phone slept while this call waited for its turn: its press is as old as that.
+    if (began - called > WHOLE_MS) throw notTicked();
+    const late = (): boolean => Date.now() - began >= WHOLE_MS;
+    const api = await load();
+    if (late()) throw notTicked();
+    let id = undefined as string | undefined;
+    let over = (): void => undefined;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        let silence: ReturnType<typeof setTimeout> | undefined;
+        let asking = false;
+        let ended = false;
+        const ask = (asked: boolean): void => {
+          if (asked === asking) return;
+          asking = asked;
+          onAsk?.(asked);
+        };
+        const wait = (asked: boolean): void => {
+          if (ended) return;
+          clearTimeout(silence);
+          if (!asked)
+            silence = setTimeout(() => {
+              reject(new TurnstileSilent("Turnstile never answered"));
+            }, SILENT_MS);
+          ask(asked);
+        };
+        const refused = (): void => {
+          reject(new Error("Turnstile challenge failed"));
+        };
+        const giveUp = (): void => {
+          reject(notTicked());
+        };
+        // Back after a sleep: no box is left that can no longer be ticked in time.
+        const lookedAt = (): void => {
+          if (late()) giveUp();
+        };
+        const whole = setTimeout(giveUp, began + WHOLE_MS - Date.now());
+        document.addEventListener("visibilitychange", lookedAt);
+        over = () => {
+          ended = true;
+          clearTimeout(silence);
+          clearTimeout(whole);
+          document.removeEventListener("visibilitychange", lookedAt);
+          ask(false);
+        };
+        id = api.render(container, {
+          sitekey: siteKey,
+          execution: "execute",
+          appearance: "interaction-only",
+          language: locale(),
+          size: container.clientWidth < BOX_PX ? "compact" : "normal",
+          callback: (token) => {
+            if (late()) giveUp();
+            else resolve(token);
+          },
+          "error-callback": refused,
+          "expired-callback": refused,
+          "timeout-callback": refused,
+          "unsupported-callback": refused,
+          "before-interactive-callback": () => {
+            wait(true);
+          },
+          "after-interactive-callback": () => {
+            wait(false);
+          },
+        });
+        if (id === undefined) throw new Error("Turnstile did not render");
+        wait(false);
+        api.execute(id);
       });
-      if (id === undefined) throw new Error("Turnstile did not render");
-      widget = { api, id };
+    } finally {
+      // Whatever this widget still says is nobody's: the next check has its own. Not told by the
+      // token itself, which Cloudflare's test keys give every time.
+      over();
+      if (id !== undefined) api.remove(id);
     }
-    const { api, id } = widget;
-    return new Promise<string>((resolve, reject) => {
-      pending = { resolve, reject };
-      api.reset(id);
-      api.execute(id);
-    });
-  };
-
-  const solveInTime = (): Promise<string> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        settle(null);
-        reject(new Error("Turnstile timed out"));
-      }, timeoutMs);
-    });
-    return Promise.race([solve(), expired]).finally(() => {
-      clearTimeout(timer);
-    });
   };
 
   return () => {
-    const next = queue.then(solveInTime, solveInTime);
+    const called = Date.now();
+    const turn = (): Promise<string> => solve(called);
+    const next = queue.then(turn, turn);
     queue = next.catch(() => undefined);
     return next;
   };

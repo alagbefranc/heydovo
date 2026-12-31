@@ -1,6 +1,8 @@
 import type { RPC } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import { TurnstileSilent } from "./turnstile";
+
 /**
  * The secure pages' API client (services/api-gateway/CLAUDE.md "Web API"; packages/contracts
  * WEB_API, D-080). Every call is `POST /l/api/<service>/<method>` on this origin, which the Worker
@@ -82,9 +84,9 @@ export type Output<N extends EndpointName> =
   Def<N> extends { output: infer O extends z.ZodType } ? z.output<O> : never;
 
 /**
- * Codes the page may get: the method's own (contracts), plus four of this client's:
- * NETWORK (no answer), UNAVAILABLE (an answer that is not the API's), TURNSTILE (no token solved)
- * and the gateway's generic ones.
+ * Codes the page may get: the method's own (contracts), plus five of this client's:
+ * NETWORK (no answer), UNAVAILABLE (an answer that is not the API's), TURNSTILE (no token solved),
+ * TURNSTILE_SILENT (Cloudflare never answered, D-262) and the gateway's generic ones.
  */
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: string };
 
@@ -117,8 +119,11 @@ export function createApi({ token, turnstile, fetch: fetchImpl = fetch }: ApiOpt
       let turnstileToken: string;
       try {
         turnstileToken = await turnstile();
-      } catch {
-        return { ok: false, code: "TURNSTILE" };
+      } catch (error) {
+        return {
+          ok: false,
+          code: error instanceof TurnstileSilent ? "TURNSTILE_SILENT" : "TURNSTILE",
+        };
       }
       let response: Response;
       try {
