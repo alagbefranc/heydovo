@@ -82,6 +82,7 @@ const clients = (bindings: Record<string, unknown>) => {
           "getTrackLink",
           "getFinalQuoteLink",
           "cancel",
+          "chooseOverCapOption",
         ],
       }),
   };
