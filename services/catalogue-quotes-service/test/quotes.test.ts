@@ -1,4 +1,4 @@
-import { userServiceEvents, vendorServiceEvents } from "@heydovo/contracts";
+import { catalogueQuotesMethods, userServiceEvents, vendorServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
@@ -6,7 +6,9 @@ import { handleEvent } from "../src/events";
 import { runDaily, runMinute } from "../src/jobs";
 import { uuidv7 } from "../src/lib/ids";
 import { createQuoteRequest } from "../src/quotes";
-import { DAY, HOUR, key, meta, must, setup } from "./helpers";
+import type { Tx } from "../src/store";
+import { TRY_JOBS } from "../src/tries";
+import { DAY, HOUR, key, listProduct, meta, MINUTE, must, setup } from "./helpers";
 
 async function requested(t: ReturnType<typeof setup>, userId = uuidv7()) {
   const v = t.addVendor({ kind: "service" });
@@ -165,6 +167,227 @@ describe("the quote lifecycle: request → quote → accept", () => {
       { quoteId, userId, vendorId: v.vendorId, amountCents: 24000 },
     ]);
     await expect(submit(t, v, quoteId)).rejects.toMatchObject({ code: "QUOTE_EXPIRED" });
+  });
+});
+
+describe("a quote that can never be saved (D-252)", () => {
+  type T = ReturnType<typeof setup>;
+  /** `saveQuote` fails for these quotes, whatever is tried; how often it was. */
+  function unsavable(t: T, bad: Set<string>): { tries: number } {
+    const seen = { tries: 0 };
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) =>
+          work({
+            ...q,
+            saveQuote: (row) => {
+              if (!bad.has(row.id)) return q.saveQuote(row);
+              seen.tries += 1;
+              return Promise.reject(new Error("refused: Water under the kitchen sink"));
+            },
+          }),
+        access,
+      );
+    return seen;
+  }
+  const minutes = async (t: T, n: number) => {
+    for (let i = 0; i < n; i += 1) {
+      await runMinute(t.deps, uuidv7());
+      t.advance(MINUTE);
+    }
+  };
+  const statusOf = (t: T, id: string) =>
+    must(t.memory.state.quotes.find((q) => q.id === id)).status;
+  const failures = (t: T) =>
+    t.lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l["message"] === "quote_not_expired");
+  /** Quoted, one after the other, and all past their validity. */
+  async function due(t: T, n: number): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const { v, quoteId } = await requested(t);
+      await submit(t, v, quoteId, { validUntil: new Date(t.now() + HOUR + i).toISOString() });
+      ids.push(quoteId);
+    }
+    t.advance(2 * HOUR);
+    return ids;
+  }
+
+  it("never holds up the others, is named at error level by its id, and is tried once an hour", async () => {
+    const t = setup();
+    const ids = await due(t, 3);
+    const bad = must(ids[0]);
+    const fails = new Set([bad]);
+    const seen = unsavable(t, fails);
+    await minutes(t, 1);
+    expect(ids.map((id) => statusOf(t, id))).toEqual(["quoted", "expired", "expired"]);
+    expect(t.events("quote.expired").map((e) => (e.data as { quoteId: string }).quoteId)).toEqual(
+      ids.slice(1),
+    );
+    expect(failures(t).map((l) => [l["level"], l["quoteId"]])).toEqual([["error", bad]]);
+    expect(t.lines.join("\n")).not.toMatch(/sink|Includes parts/);
+    // The rest of the hour: no other try, whatever the number of runs. Then one an hour.
+    await minutes(t, 59);
+    expect(seen.tries).toBe(1);
+    await minutes(t, 4 * 60);
+    expect(seen.tries).toBe(5);
+    expect(failures(t)).toHaveLength(5);
+  });
+
+  it("a fault of a few minutes costs an hour at most, not the rest of the day", async () => {
+    const t = setup();
+    const [id = ""] = await due(t, 1);
+    const fails = new Set([id]);
+    unsavable(t, fails);
+    await minutes(t, 5);
+    fails.clear();
+    // The fault began on the hour: 55 minutes more, then the next hour's first run.
+    await minutes(t, 55);
+    expect(statusOf(t, id)).toBe("quoted");
+    await minutes(t, 1);
+    expect(statusOf(t, id)).toBe("expired");
+    expect(t.events("quote.expired")).toHaveLength(1);
+  });
+
+  it("a run asks about a whole list at once, and never twice about one quote", async () => {
+    const t = setup();
+    const ids = await due(t, 122);
+    unsavable(t, new Set(ids.slice(0, 120)));
+    // Two runs try them all: 100, then the other 20 with the two that can be saved.
+    await minutes(t, 2);
+    const asked: string[][] = [];
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) =>
+          work({
+            ...q,
+            keyed: (method, one) => {
+              asked.push([one]);
+              return q.keyed(method, one);
+            },
+            keyedAmong: (method, keys) => {
+              asked.push([...keys]);
+              return q.keyedAmong(method, keys);
+            },
+          }),
+        access,
+      );
+    await minutes(t, 1);
+    expect(asked.map((keys) => keys.length)).toEqual([100, 20]);
+    expect(new Set(asked.flat()).size).toBe(120);
+  });
+
+  it("its tries are kept under a name no method of the contract has", async () => {
+    const t = setup();
+    unsavable(t, new Set(await due(t, 1)));
+    const before = new Set(t.memory.state.keyed.keys());
+    await minutes(t, 1);
+    const kept = [...t.memory.state.keyed.keys()].filter((k) => !before.has(k));
+    expect(kept.map((k) => k.split(":")[0])).toEqual(["jobExpireQuote"]);
+    for (const job of TRY_JOBS) expect(Object.keys(catalogueQuotesMethods)).not.toContain(job);
+  });
+
+  it("a hundred and more of them do not stand in front of the others", async () => {
+    const t = setup();
+    const ids = await due(t, 122);
+    unsavable(t, new Set(ids.slice(0, 120)));
+    await minutes(t, 5);
+    expect(ids.slice(120).map((id) => statusOf(t, id))).toEqual(["expired", "expired"]);
+  });
+
+  it("an embedding call that never answers does not hold quotes up", async () => {
+    let called: () => void = () => undefined;
+    const hanging = new Promise<void>((resolve) => {
+      called = resolve;
+    });
+    const t = setup({
+      embedder: {
+        model: "m",
+        embed: () => {
+          called();
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const [id] = await due(t, 1);
+    await listProduct(t, t.addVendor());
+    let sent: string[] = [];
+    const publish = () => {
+      sent = t.events("quote.expired").map((e) => (e.data as { quoteId: string }).quoteId);
+      return Promise.resolve();
+    };
+    await Promise.race([runMinute(t.deps, uuidv7(), publish), hanging]);
+    expect(statusOf(t, must(id))).toBe("expired");
+    // Nor its event: the outbox is published before the call.
+    expect(sent).toEqual([id]);
+  });
+
+  it("the expiries, the outbox and the embeddings: none stops when another fails", async () => {
+    const calls: string[] = [];
+    const t = setup({
+      embedder: {
+        model: "m",
+        embed: () => {
+          calls.push("embed");
+          return Promise.resolve([1]);
+        },
+      },
+    });
+    await listProduct(t, t.addVendor());
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    const down = () => Promise.reject(new Error("refused"));
+    t.deps.store.tx = (actor, work, access) =>
+      tx(actor, (q) => work({ ...q, expiredQuotes: down, expiredImports: down }), access);
+    await runMinute(t.deps, uuidv7(), () => {
+      calls.push("publish");
+      return down();
+    });
+    expect(calls).toEqual(["publish", "embed"]);
+    const failed = t.lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l["message"] === "job_failed");
+    expect(failed.map((l) => l["job"])).toEqual(["quote_expiry", "import_expiry", "outbox"]);
+  });
+
+  it("the daily clean-up goes on when the old quotes cannot be erased", async () => {
+    const t = setup();
+    await requested(t);
+    t.memory.seed((s) => s.seen.set(uuidv7(), t.now()));
+    t.advance(31 * DAY);
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) => work({ ...q, eraseOldQuotes: () => Promise.reject(new Error("refused")) }),
+        access,
+      );
+    await runDaily(t.deps, uuidv7());
+    expect(t.memory.state.keyed.size).toBe(0);
+    expect(t.memory.state.seen.size).toBe(0);
+    expect(t.lines.filter((l) => l.includes("job_failed"))).toHaveLength(1);
+  });
+
+  it("the daily clean-up says it is done only of the steps that ran", async () => {
+    const t = setup();
+    const down = () => Promise.reject(new Error("refused"));
+    const failing: Partial<Tx> = { eraseOldQuotes: down };
+    const tx = t.deps.store.tx.bind(t.deps.store);
+    t.deps.store.tx = (actor, work, access) => tx(actor, (q) => work({ ...q, ...failing }), access);
+    const done = () =>
+      t.lines
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .filter((l) => l["message"] === "retention_done");
+    await runDaily(t.deps, uuidv7());
+    expect(done()).toMatchObject([{ keyed: 0, events: 0 }]);
+    expect(done()[0]).not.toHaveProperty("quotes");
+    Object.assign(failing, { pruneKeyed: down, pruneEvents: down });
+    await runDaily(t.deps, uuidv7());
+    expect(done()).toHaveLength(1);
   });
 });
 

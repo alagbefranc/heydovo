@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 import { uuidv7 } from "../src/lib/ids";
 import type { RestrictedWords } from "../src/restricted-words";
-import { DAY, key, listProduct, meta, must, productInput, setup } from "./helpers";
+import { DAY, key, listProduct, meta, MINUTE, must, productInput, setup } from "./helpers";
 import type { FakeVendor, Setup } from "./helpers";
 
 /**
@@ -1336,6 +1336,56 @@ describe("the clean-up every minute", () => {
     await s.t.h.runMinute(uuidv7());
     expect(s.t.memory.state.imports.map((i) => i.id)).toEqual(bad);
     expect(s.t.lines.filter((line) => line.includes("import_not_deleted"))).toHaveLength(60);
+  });
+
+  it("one that can never be deleted is tried once an hour, and named at error level (D-252)", async () => {
+    const s = shop();
+    const { importId } = await s.drafted([{ name: "Garri", printedPrice: "8.99" }]);
+    s.t.advance(IMPORT_DAYS * DAY);
+    s.t.memory.failFor("deleteImport", [importId]);
+    const failures = () =>
+      s.t.lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line["message"] === "import_not_deleted")
+        .map((line) => [line["level"], line["importId"]]);
+    for (let i = 0; i < 120; i += 1) {
+      await s.t.h.runMinute(uuidv7());
+      s.t.advance(MINUTE);
+    }
+    expect(failures()).toEqual(Array.from({ length: 2 }, () => ["error", importId]));
+    expect([...s.t.memory.state.keyed.keys()].map((k) => k.split(":")[0])).toContain(
+      "jobExpireImport",
+    );
+    s.t.memory.failFor("deleteImport", []);
+    await s.t.h.runMinute(uuidv7());
+    expect(s.t.memory.state.imports).toEqual([]);
+  });
+
+  it("a run looks at 1,600 at most, however many have no try left (D-252)", async () => {
+    const s = shop();
+    let looked = 0;
+    const tx = s.t.deps.store.tx.bind(s.t.deps.store);
+    s.t.deps.store.tx = (actor, work, access) =>
+      tx(
+        actor,
+        (q) =>
+          work({
+            ...q,
+            // 5,000 of them, and every try of this hour is used.
+            expiredImports: (_now, _after, limit) => {
+              const n = Math.min(limit, 5_000 - looked);
+              looked += n;
+              return Promise.resolve(
+                Array.from({ length: n }, () => ({ id: uuidv7(), expiresAt: new Date(0) })),
+              );
+            },
+            keyed: () => Promise.resolve({ requestHash: "", response: {} }),
+            keyedAmong: (_method, keys) => Promise.resolve([...keys]),
+          }),
+        access,
+      );
+    await s.t.h.runMinute(uuidv7());
+    expect(looked).toBe(1_600);
   });
 });
 
