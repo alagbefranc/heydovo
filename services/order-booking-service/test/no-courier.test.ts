@@ -1,11 +1,4 @@
-import {
-  authSecurityEvents,
-  deliveryServiceEvents,
-  messagingGatewayEvents,
-  walletPaymentsEvents,
-} from "@heydovo/contracts";
-import type { Envelope } from "@heydovo/contracts";
-import { buildEnvelope } from "@heydovo/sdk";
+import { deliveryServiceEvents, walletPaymentsEvents } from "@heydovo/contracts";
 import { fakeError } from "@heydovo/sdk/testing";
 import { describe, expect, it } from "vitest";
 import wrangler from "../wrangler.jsonc?raw";
@@ -15,10 +8,8 @@ import { bookCourier, courierTries } from "../src/courier";
 import { checkEnv } from "../src/lib/env";
 import { uuidv7 } from "../src/lib/ids";
 import {
-  APPROVAL,
   bookingDraft,
   confirmedWith,
-  draft,
   keepingAnswers,
   key,
   meta,
@@ -755,6 +746,33 @@ describe("the customer's answer", () => {
       expect([releases(t), paid(t), cancels(t)]).toEqual([[], [], []]);
     });
   }
+
+  it("a courier's event names one: before the answer the delivery goes on, after it changes nothing", async () => {
+    const assigned = (t: T, orderId: string) =>
+      t.deliver(deliveryServiceEvents["delivery.assigned"], {
+        deliveryId: uuidv7(t.now()),
+        orderId,
+        provider: "uber_direct",
+        trackingUrl: "https://track.example.test/courier",
+      });
+    const t = setup();
+    const d = await offered(t);
+    await assigned(t, d.draftId);
+    expect(t.order(d.draftId).status).toBe("COURIER_ASSIGNED");
+    expect(offerOf(t, d.draftId)).toBeUndefined();
+    for (const choice of ["pickup", "cancel"] as const) {
+      expect((await refusal(choose(t, d.draftId, choice))).code).toBe("INVALID_TRANSITION");
+    }
+    await sweeps(t, 150);
+    expect(t.order(d.draftId).status).toBe("COURIER_ASSIGNED");
+
+    const u = setup();
+    const e = await offered(u);
+    await choose(u, e.draftId, "pickup");
+    const before = JSON.stringify(u.order(e.draftId));
+    await assigned(u, e.draftId);
+    expect(JSON.stringify(u.order(e.draftId))).toBe(before);
+  });
 
   it("the booking's answer lost, then cancelled: the customer's money first, then that courier", async () => {
     const t = setup();

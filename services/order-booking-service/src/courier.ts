@@ -466,15 +466,18 @@ const undecided = (order: OrderRow) =>
   order.deliveryId === undefined &&
   order.overCap === undefined;
 
+/** The order's over-cap choice while it is open: asked, and neither paid nor closed. */
+export function openOverCap(order: OrderRow): OrderRow["overCap"] {
+  const choice = order.overCap;
+  const open = order.status === "READY" && choice?.extraPaid !== true && choice?.closed !== true;
+  return open ? choice : undefined;
+}
+
 /** The open over-cap choice of `userId`'s order, or INVALID_TRANSITION. */
 function openChoice(order: OrderRow) {
-  const open =
-    order.status === "READY" &&
-    order.overCap !== undefined &&
-    order.overCap.extraPaid !== true &&
-    order.overCap.closed !== true;
-  if (!open || order.overCap === undefined) throw refuse("INVALID_TRANSITION");
-  return order.overCap;
+  const choice = openOverCap(order);
+  if (choice === undefined) throw refuse("INVALID_TRANSITION");
+  return choice;
 }
 
 /**
@@ -497,7 +500,7 @@ export function vendorCompensation(order: OrderRow, reasonKind?: "no_courier"): 
  * Cancels an over-cap order: everything back to the customer, the vendor paid for the prepared
  * items (`vendorCompensation`).
  */
-async function overCapCancel(
+export async function overCapCancel(
   tx: Tx,
   deps: Deps,
   order: OrderRow,

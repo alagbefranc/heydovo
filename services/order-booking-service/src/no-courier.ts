@@ -40,6 +40,10 @@ export function openOffer(deps: Deps, order: OrderRow): CourierTries["offer"] {
   return courierTries(order)?.offer;
 }
 
+/** When an open offer was made. */
+export const offeredAt = (offer: { replyBy: string }): number =>
+  Date.parse(offer.replyBy) - REPLY_MS;
+
 /** What goes back to the customer's card with `cents` of the order: its share, and the extra paid. */
 const toCard = (order: OrderRow, cents: number): number =>
   cardShare(order, cents) + (order.overCap?.extraPaid === true ? order.overCap.extraCents : 0);
