@@ -3137,3 +3137,13 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent pass, general and security together (Fable): nothing Critical or High. Fixed: staff, banned and half-finished sign-ins were not excluded; the undo half-way was untested; an error could have printed a sign-in's row; the docs that name who writes a store's claim.
 - **Files:** scripts, `.github/workflows/staging-seed.yml`, order-booking-service's `wrangler.jsonc` (env.staging); docs/ENV.md, AUTH.md, THREAT_MODEL.md and RLS_POLICIES.md under D-052. No contract, migration, dependency or production change.
 - **Status:** Built. To run after it merges: docs/PENDING.md "Staging seed and the staging conversation".
+
+### D-253 The page the STOP reply links to (website) (2026-12-24)
+
+- **Owner:** D-111 item 3 (2026-12-03): `heydovo.com/stop`, a public page with how to come back and how to reach Dovo. The reply has linked to it since; the page did not exist.
+- **Built (apps/website alone):** `/stop` and `/fr/stop`: how to come back, what STOP and START do, a person's address, and a line for stores.
+- **Readings (Claude):**
+  1. (C) START is the only word shown, in French too (D-114 came after D-111 and leaves REPRENDRE to stores).
+  2. (C) The page says that a lone CANCEL, END, QUIT or UNSUBSCRIBE counts as STOP (D-059). D-039's "only STOP / ARRÊT is ever shown" is about marketing messages; here it helps someone who stopped the texts without meaning to.
+  3. (C) On a phone, one button writes START to Dovo's number. The site's "Text Dovo" is left out of this page: its "Hi Dovo" would not bring the texts back.
+- **Status:** built. The French waits for a native speaker, like the rest of the site.
