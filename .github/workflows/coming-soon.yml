@@ -1,0 +1,48 @@
+name: Coming soon
+
+# Typecheck, build and prerender the standalone landing in coming-soon/.
+# Deploy is not part of this workflow and stays off.
+on:
+  push:
+    paths:
+      - "coming-soon/**"
+      - ".github/workflows/coming-soon.yml"
+  pull_request:
+    paths:
+      - "coming-soon/**"
+      - ".github/workflows/coming-soon.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coming-soon-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck, build, prerender
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: coming-soon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: coming-soon/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Install Playwright Chromium
+        run: PLAYWRIGHT_WITH_DEPS=1 bash scripts/setup-prerender.sh
+      - name: Prerender and assert 16 routes
+        run: npm run prerender
